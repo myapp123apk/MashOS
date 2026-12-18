@@ -1,0 +1,1135 @@
+import { filesystem } from '../core/filesystem.ts';
+import { openFileInApp, getFileAssociation } from '../core/fileAssociations.ts';
+import { osConfirm, osPrompt } from '../core/osDialog.ts';
+import type { AppDefinition, VNode } from '../core/types.ts';
+import { escapeHTML, refreshIcons } from '../core/utils.ts';
+
+let filesOutsideClickBound = false;
+
+export const filesApp: AppDefinition = {
+  id: 'files',
+  name: 'Files',
+  icon: 'folder-open',
+  width: '840px',
+  height: '540px',
+  render() {
+    const currentPath = filesystem.currentPath || 'Home';
+    const currentNode = filesystem.getNode(currentPath);
+    const isTrash = currentPath.endsWith('Trash');
+
+    // Breadcrumb segments
+    const pathParts = currentPath.split('/').filter(Boolean);
+    const breadcrumbHtml = pathParts.map((part, idx) => {
+      const fullSubPath = pathParts.slice(0, idx + 1).join('/');
+      const isLast = idx === pathParts.length - 1;
+      return `
+        <span class="flex items-center space-x-1">
+          <button data-path="${escapeHTML(fullSubPath)}" onclick="window.MashFilesUI.navigateTo(this.dataset.path)"
+            ondragover="window.MashFilesUI.handleFolderDragOver(event, this, this.dataset.path)"
+            ondragleave="window.MashFilesUI.handleFolderDragLeave(event, this)"
+            ondrop="window.MashFilesUI.handleFolderDrop(event, this, this.dataset.path)"
+            class="px-1.5 py-0.5 rounded hover:bg-black/10 ${isLast ? 'font-bold text-gray-900' : 'text-gray-600'} transition cursor-pointer">
+            ${escapeHTML(part)}
+          </button>
+          ${!isLast ? '<span class="text-gray-400">/</span>' : ''}
+        </span>
+      `;
+    }).join('');
+
+    // Child items
+    let entries: Array<{ name: string; node: VNode; fullPath: string }> = [];
+    if (currentNode && currentNode.type === 'dir') {
+      entries = Object.entries(currentNode.children).map(([name, node]) => ({
+        name,
+        node,
+        fullPath: `${currentPath}/${name}`
+      }));
+
+      // Sort entries
+      entries.sort((a, b) => {
+        if (a.node.type !== b.node.type) {
+          return a.node.type === 'dir' ? -1 : 1; // folders first
+        }
+        if (filesystem.sortBy === 'date') {
+          return filesystem.sortOrder === 'asc' ? a.node.modified - b.node.modified : b.node.modified - a.node.modified;
+        }
+        if (filesystem.sortBy === 'size') {
+          const sa = a.node.type === 'file' ? (a.node.size || 0) : 0;
+          const sb = b.node.type === 'file' ? (b.node.size || 0) : 0;
+          return filesystem.sortOrder === 'asc' ? sa - sb : sb - sa;
+        }
+        return filesystem.sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+      });
+    }
+
+    // Render items according to viewMode (grid or list)
+    let contentHtml = '';
+    if (entries.length === 0) {
+      contentHtml = `
+        <div id="files-empty-state" class="flex flex-col items-center justify-center min-h-full p-6 text-gray-400 space-y-2 select-none">
+          <i data-lucide="${isTrash ? 'trash' : 'folder'}" class="w-12 h-12 text-gray-300"></i>
+          <p class="text-xs font-medium text-gray-500">${isTrash ? 'Trash is empty' : 'This folder is empty'}</p>
+          ${!isTrash ? `
+            <p class="text-[11px] text-gray-400">Drag files here or right-click for folder options</p>
+            <button onclick="window.MashFilesUI.newFile()" class="text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg shadow-sm hover:bg-blue-700 transition cursor-pointer">Create a File</button>
+          ` : ''}
+        </div>
+      `;
+    } else if (filesystem.viewMode === 'grid') {
+      contentHtml = `
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 p-4">
+          ${entries.map(item => {
+            const isDir = item.node.type === 'dir';
+            const assoc = isDir ? null : getFileAssociation(item.name);
+            const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
+            const isSelected = filesystem.selectedPaths.has(item.fullPath);
+
+            return `
+              <div class="mash-file-card p-3 rounded-xl border ${isSelected ? 'bg-blue-100/80 border-blue-400 shadow-sm' : 'bg-white/60 hover:bg-white/90 border-black/5'} transition flex flex-col items-center text-center cursor-pointer select-none group relative"
+                data-path="${escapeHTML(item.fullPath)}"
+                data-type="${item.node.type}"
+                data-is-dir="${isDir ? 'true' : 'false'}"
+                draggable="true"
+                ondragstart="window.MashFilesUI.handleItemDragStart(event, this.dataset.path)"
+                ondragend="window.MashFilesUI.handleItemDragEnd()"
+                ${isDir ? `
+                ondragover="window.MashFilesUI.handleFolderDragOver(event, this, this.dataset.path)"
+                ondragleave="window.MashFilesUI.handleFolderDragLeave(event, this)"
+                ondrop="window.MashFilesUI.handleFolderDrop(event, this, this.dataset.path)"
+                ` : ''}
+                onclick="if(window.MashFilesUI.wasJustLongPressed()) return; window.MashFilesUI.selectItem(event, this.dataset.path)"
+                ondblclick="if(window.MashFilesUI.wasJustLongPressed()) return; window.MashFilesUI.handleDoubleClick(this.dataset.path)"
+                oncontextmenu="window.MashFilesUI.showContextMenu(event, this.dataset.path)"
+                ontouchstart="window.MashFilesUI.handleTouchStart(event, this.dataset.path)"
+                ontouchmove="window.MashFilesUI.handleTouchMove(event)"
+                ontouchend="window.MashFilesUI.handleTouchEnd()">
+                <div class="w-12 h-12 rounded-xl ${isDir ? 'bg-amber-100 text-amber-600' : 'bg-blue-50 text-blue-600'} flex items-center justify-center mb-2 group-hover:scale-105 transition shadow-sm">
+                  <i data-lucide="${iconName}" class="w-6 h-6"></i>
+                </div>
+                <div class="w-full text-xs font-semibold text-gray-800 truncate" title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</div>
+                <div class="text-[10px] text-gray-400 mt-0.5">
+                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes((item.node as any).size || 0)}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      // List view
+      contentHtml = `
+        <div class="divide-y divide-gray-100 p-2 text-xs">
+          <div class="grid grid-cols-12 px-3 py-1.5 text-gray-400 font-semibold uppercase text-[10px]">
+            <span class="col-span-6">Name</span>
+            <span class="col-span-3">Date Modified</span>
+            <span class="col-span-3 text-right">Size</span>
+          </div>
+          ${entries.map(item => {
+            const isDir = item.node.type === 'dir';
+            const assoc = isDir ? null : getFileAssociation(item.name);
+            const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
+            const isSelected = filesystem.selectedPaths.has(item.fullPath);
+            const modDate = new Date(item.node.modified).toLocaleDateString();
+
+            return `
+              <div class="mash-file-row grid grid-cols-12 px-3 py-2 rounded-lg items-center ${isSelected ? 'bg-blue-100/80 text-blue-900 font-medium' : 'hover:bg-black/5 text-gray-700'} transition cursor-pointer select-none"
+                data-path="${escapeHTML(item.fullPath)}"
+                data-type="${item.node.type}"
+                data-is-dir="${isDir ? 'true' : 'false'}"
+                draggable="true"
+                ondragstart="window.MashFilesUI.handleItemDragStart(event, this.dataset.path)"
+                ondragend="window.MashFilesUI.handleItemDragEnd()"
+                ${isDir ? `
+                ondragover="window.MashFilesUI.handleFolderDragOver(event, this, this.dataset.path)"
+                ondragleave="window.MashFilesUI.handleFolderDragLeave(event, this)"
+                ondrop="window.MashFilesUI.handleFolderDrop(event, this, this.dataset.path)"
+                ` : ''}
+                onclick="if(window.MashFilesUI.wasJustLongPressed()) return; window.MashFilesUI.selectItem(event, this.dataset.path)"
+                ondblclick="if(window.MashFilesUI.wasJustLongPressed()) return; window.MashFilesUI.handleDoubleClick(this.dataset.path)"
+                oncontextmenu="window.MashFilesUI.showContextMenu(event, this.dataset.path)"
+                ontouchstart="window.MashFilesUI.handleTouchStart(event, this.dataset.path)"
+                ontouchmove="window.MashFilesUI.handleTouchMove(event)"
+                ontouchend="window.MashFilesUI.handleTouchEnd()">
+                <div class="col-span-6 flex items-center space-x-2.5 truncate">
+                  <i data-lucide="${iconName}" class="w-4 h-4 ${isDir ? 'text-amber-500' : 'text-blue-500'} shrink-0"></i>
+                  <span class="truncate">${escapeHTML(item.name)}</span>
+                </div>
+                <div class="col-span-3 text-gray-400 text-[11px] truncate">${modDate}</div>
+                <div class="col-span-3 text-right text-gray-400 text-[11px]">
+                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes((item.node as any).size || 0)}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="flex flex-col h-full bg-slate-50/90 text-gray-800" id="mash-files-main">
+        <!-- Top Toolbar -->
+        <div class="p-2.5 bg-white/70 border-b border-gray-200/80 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+          <!-- Navigation buttons & breadcrumbs -->
+          <div class="flex items-center space-x-1.5 flex-1 min-w-[220px]">
+            <button onclick="window.MashFilesUI.goBack()" title="Back" class="p-1 rounded-md hover:bg-black/5 text-gray-600 transition cursor-pointer"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+            <button onclick="window.MashFilesUI.goForward()" title="Forward" class="p-1 rounded-md hover:bg-black/5 text-gray-600 transition cursor-pointer"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+            <button onclick="window.MashFilesUI.goUp()" title="Up one level" class="p-1 rounded-md hover:bg-black/5 text-gray-600 transition cursor-pointer"><i data-lucide="arrow-up" class="w-4 h-4"></i></button>
+            <div class="flex items-center bg-gray-100/80 px-2.5 py-1 rounded-lg text-xs flex-1 border border-gray-200/60 overflow-x-auto whitespace-nowrap">
+              ${breadcrumbHtml}
+            </div>
+          </div>
+
+          <!-- Action buttons -->
+          <div class="flex items-center space-x-1.5 text-xs">
+            ${isTrash ? `
+              <button onclick="window.MashFilesUI.emptyTrash()" class="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <span>Empty Trash</span>
+              </button>
+            ` : `
+              <button onclick="window.MashFilesUI.newFolder()" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
+                <i data-lucide="folder-plus" class="w-3.5 h-3.5 text-amber-500"></i>
+                <span class="hidden sm:inline">New Folder</span>
+              </button>
+              <button onclick="window.MashFilesUI.newFile()" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
+                <i data-lucide="file-plus" class="w-3.5 h-3.5 text-blue-500"></i>
+                <span class="hidden sm:inline">New File</span>
+              </button>
+              <label class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Upload</span>
+                <input type="file" multiple hidden onchange="window.MashFilesUI.handleUpload(this.files)">
+              </label>
+              <button onclick="window.MashFilesUI.syncCloudNow()"
+                title="Cloud Storage Status (Click to Force Cloud Sync)"
+                class="px-2 py-1 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs flex items-center space-x-1 transition cursor-pointer">
+                <i data-lucide="cloud" class="w-3.5 h-3.5 text-emerald-600"></i>
+                <span class="hidden sm:inline font-medium">Sync Cloud</span>
+              </button>
+            `}
+
+            <!-- Search recursive toggle -->
+            <button onclick="window.MashFilesUI.toggleSearch()" title="Search Files" class="p-1.5 rounded-lg border bg-white hover:bg-gray-100 text-gray-600 transition cursor-pointer">
+              <i data-lucide="search" class="w-4 h-4"></i>
+            </button>
+
+            <!-- View toggle (grid / list) -->
+            <button onclick="window.MashFilesUI.toggleViewMode()" title="Toggle View" class="p-1.5 rounded-lg border bg-white hover:bg-gray-100 text-gray-600 transition cursor-pointer">
+              <i data-lucide="${filesystem.viewMode === 'grid' ? 'list' : 'layout-grid'}" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Action Toolbar for Selected Files -->
+        <div id="files-quick-action-bar" class="px-3 py-1.5 bg-blue-50/90 border-b border-blue-200/80 flex items-center justify-between text-xs transition-all ${filesystem.selectedPaths.size > 0 ? 'flex' : 'hidden'}">
+          <div class="flex items-center space-x-2 text-blue-900 font-medium truncate">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
+            <span id="files-selected-count-label">${filesystem.selectedPaths.size} item(s) selected</span>
+          </div>
+          <div class="flex items-center space-x-1.5">
+            <button onclick="window.MashFilesUI.quickActionPreview()" title="Preview / Open" class="px-2.5 py-1 bg-white hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-300 flex items-center space-x-1 transition cursor-pointer shadow-xs font-medium">
+              <i data-lucide="eye" class="w-3.5 h-3.5 text-blue-600"></i>
+              <span>Preview</span>
+            </button>
+            <button onclick="window.MashFilesUI.quickActionDuplicate()" title="Duplicate" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="copy-plus" class="w-3.5 h-3.5 text-amber-600"></i>
+              <span>Duplicate</span>
+            </button>
+            <button onclick="window.MashFilesUI.quickActionShare()" title="Share / Copy Link" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="share-2" class="w-3.5 h-3.5 text-emerald-600"></i>
+              <span>Share</span>
+            </button>
+            <button onclick="window.MashFilesUI.deleteSelected()" title="Delete" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg border border-rose-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-600"></i>
+              <span>Delete</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search Bar (Collapsible) -->
+        <div id="files-search-bar" class="hidden px-3 py-2 bg-blue-50/80 border-b border-blue-200/60 flex items-center space-x-2">
+          <i data-lucide="search" class="w-4 h-4 text-blue-500"></i>
+          <input type="text" id="files-search-input" onkeyup="window.MashFilesUI.handleSearch(this.value)"
+            placeholder="Search all files recursively..." class="flex-1 bg-transparent text-xs text-gray-800 outline-none">
+          <button onclick="window.MashFilesUI.toggleSearch()" class="text-xs text-gray-500 hover:text-gray-800 cursor-pointer">Close</button>
+        </div>
+
+        <!-- Files list container -->
+        <div class="flex-1 overflow-y-auto" id="files-content-area"
+          onclick="window.MashFilesUI.handleBackgroundClick(event)"
+          oncontextmenu="window.MashFilesUI.showBackgroundContextMenu(event)"
+          ondragover="window.MashFilesUI.handleBackgroundDragOver(event, this)"
+          ondragleave="this.classList.remove('bg-blue-50/50');"
+          ondrop="window.MashFilesUI.handleDrop(event, this)">
+          ${contentHtml}
+        </div>
+
+        <!-- Bottom Status Bar -->
+        <div class="px-3 py-1.5 bg-white/80 border-t border-gray-200/80 text-[11px] text-gray-500 flex justify-between items-center">
+          <span>${entries.length} items ${filesystem.selectedPaths.size > 0 ? `(${filesystem.selectedPaths.size} selected)` : ''}</span>
+          <span>Cloud Storage Virtual Path: /${escapeHTML(currentPath)}</span>
+        </div>
+
+        <!-- Hidden upload input triggered from folder context menu -->
+        <input type="file" multiple id="files-context-upload-input" class="hidden" onchange="window.MashFilesUI.handleUpload(this.files); this.value='';">
+
+        <!-- Custom Context Menu Container -->
+        <div id="files-context-menu" class="hidden fixed z-[999] bg-white text-gray-800 rounded-xl shadow-2xl border border-gray-200/80 py-1.5 w-52 text-xs select-none"></div>
+
+        <!-- Properties Modal Container -->
+        <div id="files-properties-modal" class="hidden fixed inset-0 z-[1000] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"></div>
+      </div>
+    `;
+  },
+  onMount(winEl) {
+    // Bind keyboard shortcuts inside window
+    winEl.addEventListener('keydown', (e: KeyboardEvent) => {
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        const first = Array.from(filesystem.selectedPaths)[0];
+        if (first) filesystem.copy(first);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        const first = Array.from(filesystem.selectedPaths)[0];
+        if (first) filesystem.cut(first);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        filesystem.paste(filesystem.currentPath);
+        (window as any).MashFilesUI?.refresh();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        window.MashFilesUI?.selectAll();
+      } else if (e.key === 'Delete') {
+        window.MashFilesUI?.deleteSelected();
+      } else if (e.key === 'F2') {
+        const first = Array.from(filesystem.selectedPaths)[0];
+        if (first) window.MashFilesUI?.promptRename(first);
+      }
+    });
+
+    // Close context menu on outside click (bind once)
+    if (!filesOutsideClickBound) {
+      filesOutsideClickBound = true;
+      document.addEventListener('click', () => {
+        const menu = document.getElementById('files-context-menu');
+        if (menu) menu.classList.add('hidden');
+      });
+    }
+  }
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+// Global UI helper for Files operations
+(window as any).MashFilesUI = {
+  refresh() {
+    const body = document.getElementById('win-body-files');
+    if (body) {
+      body.innerHTML = filesApp.render();
+      refreshIcons(body);
+    }
+    // Also re-render desktop shortcuts in case Desktop items changed
+    (window as any).MashUI?.renderDesktopShortcuts();
+  },
+
+  navigateTo(path: string) {
+    filesystem.currentPath = path;
+    filesystem.selectedPaths.clear();
+    if (filesystem.history[filesystem.historyIndex] !== path) {
+      filesystem.history = filesystem.history.slice(0, filesystem.historyIndex + 1);
+      filesystem.history.push(path);
+      filesystem.historyIndex++;
+    }
+    this.refresh();
+  },
+
+  goBack() {
+    if (filesystem.historyIndex > 0) {
+      filesystem.historyIndex--;
+      filesystem.currentPath = filesystem.history[filesystem.historyIndex];
+      filesystem.selectedPaths.clear();
+      this.refresh();
+    }
+  },
+
+  goForward() {
+    if (filesystem.historyIndex < filesystem.history.length - 1) {
+      filesystem.historyIndex++;
+      filesystem.currentPath = filesystem.history[filesystem.historyIndex];
+      filesystem.selectedPaths.clear();
+      this.refresh();
+    }
+  },
+
+  goUp() {
+    const parts = filesystem.currentPath.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      parts.pop();
+      this.navigateTo(parts.join('/'));
+    }
+  },
+
+  handleDoubleClick(path: string) {
+    const node = filesystem.getNode(path);
+    if (!node) return;
+    if (node.type === 'dir') {
+      this.navigateTo(path);
+    } else {
+      openFileInApp(path);
+    }
+  },
+
+  selectItem(e: MouseEvent, path: string) {
+    if (e.ctrlKey || e.metaKey) {
+      if (filesystem.selectedPaths.has(path)) filesystem.selectedPaths.delete(path);
+      else filesystem.selectedPaths.add(path);
+    } else {
+      filesystem.selectedPaths.clear();
+      filesystem.selectedPaths.add(path);
+    }
+    this.refresh();
+  },
+
+  selectAll() {
+    const current = filesystem.getNode(filesystem.currentPath);
+    if (current && current.type === 'dir') {
+      filesystem.selectedPaths.clear();
+      for (const name of Object.keys(current.children)) {
+        filesystem.selectedPaths.add(`${filesystem.currentPath}/${name}`);
+      }
+      this.refresh();
+    }
+  },
+
+  async newFolder() {
+    const name = await osPrompt({
+      title: 'New Folder',
+      message: 'Enter folder name:',
+      defaultValue: 'New Folder',
+      confirmText: 'Create'
+    });
+    if (name && name.trim()) {
+      filesystem.createFolder(`${filesystem.currentPath}/${name.trim()}`);
+      this.refresh();
+    }
+  },
+
+  async newFile() {
+    const name = await osPrompt({
+      title: 'New File',
+      message: 'Enter file name:',
+      defaultValue: 'New Document.txt',
+      confirmText: 'Create'
+    });
+    if (name && name.trim()) {
+      filesystem.createFile(`${filesystem.currentPath}/${name.trim()}`, "");
+      this.refresh();
+    }
+  },
+
+  draggingPaths: [] as string[],
+
+  isInternalDrag(e: DragEvent): boolean {
+    if (this.draggingPaths.length > 0) return true;
+    const types = e.dataTransfer?.types ? Array.from(e.dataTransfer.types) : [];
+    return types.includes('application/x-mashos-paths');
+  },
+
+  getDraggedPaths(e: DragEvent): string[] {
+    if (this.draggingPaths.length > 0) return [...this.draggingPaths];
+    try {
+      const raw = e.dataTransfer?.getData('application/x-mashos-paths');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((p) => typeof p === 'string');
+      }
+    } catch { /* ignore */ }
+    return [];
+  },
+
+  canDropIntoFolder(dragPaths: string[], targetFolderPath: string): boolean {
+    const target = targetFolderPath.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+    if (!target) return false;
+    return dragPaths.some((srcRaw) => {
+      const src = srcRaw.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+      if (!src || src === 'Home' || src === 'Home/Trash') return false;
+      if (target === src || target.startsWith(`${src}/`)) return false;
+      const lastSlash = src.lastIndexOf('/');
+      const parent = lastSlash > 0 ? src.slice(0, lastSlash) : '';
+      return parent !== target;
+    });
+  },
+
+  handleItemDragStart(e: DragEvent, path: string) {
+    const paths = filesystem.selectedPaths.has(path) && filesystem.selectedPaths.size > 0
+      ? Array.from(filesystem.selectedPaths)
+      : [path];
+    this.draggingPaths = paths;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'copyMove';
+      e.dataTransfer.setData('application/x-mashos-paths', JSON.stringify(paths));
+      e.dataTransfer.setData('text/plain', path);
+    }
+  },
+
+  handleItemDragEnd() {
+    this.draggingPaths = [];
+    document.querySelectorAll('.mash-drop-target-active').forEach((el) => {
+      el.classList.remove('mash-drop-target-active', 'ring-2', 'ring-blue-500', 'bg-blue-50/90', 'border-blue-400');
+    });
+  },
+
+  handleFolderDragOver(e: DragEvent, el: HTMLElement, targetFolderPath: string) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const dragPaths = this.getDraggedPaths(e);
+    if (this.isInternalDrag(e)) {
+      if (!this.canDropIntoFolder(dragPaths, targetFolderPath)) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+        return;
+      }
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    } else if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'copy';
+    }
+
+    el.classList.add('mash-drop-target-active', 'ring-2', 'ring-blue-500', 'bg-blue-50/90', 'border-blue-400');
+  },
+
+  handleFolderDragLeave(e: DragEvent, el: HTMLElement) {
+    const related = e.relatedTarget as Node | null;
+    if (related && el.contains(related)) return;
+    el.classList.remove('mash-drop-target-active', 'ring-2', 'ring-blue-500', 'bg-blue-50/90', 'border-blue-400');
+  },
+
+  async handleFolderDrop(e: DragEvent, el: HTMLElement, targetFolderPath: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    el.classList.remove('mash-drop-target-active', 'ring-2', 'ring-blue-500', 'bg-blue-50/90', 'border-blue-400');
+
+    const dragPaths = this.getDraggedPaths(e);
+    this.draggingPaths = [];
+
+    if (dragPaths.length > 0) {
+      let movedCount = 0;
+      for (const srcPath of dragPaths) {
+        if (filesystem.move(srcPath, targetFolderPath)) {
+          movedCount++;
+        }
+      }
+      if (movedCount > 0) {
+        this.refresh();
+      }
+      return;
+    }
+
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const count = await filesystem.importFiles(e.dataTransfer.files, targetFolderPath);
+      if (count > 0) {
+        this.refresh();
+      }
+    }
+  },
+
+  handleBackgroundDragOver(e: DragEvent, el: HTMLElement) {
+    e.preventDefault();
+    if (!this.isInternalDrag(e)) {
+      el.classList.add('bg-blue-50/50');
+    }
+  },
+
+  handleBackgroundClick(e: MouseEvent) {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest('.mash-file-card, .mash-file-row, button, label, input, a')) return;
+    if (filesystem.selectedPaths.size > 0) {
+      filesystem.selectedPaths.clear();
+      this.refresh();
+    }
+  },
+
+  async handleUpload(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    await filesystem.importFiles(files, filesystem.currentPath);
+    this.refresh();
+  },
+
+  handleDrop(e: DragEvent, el?: HTMLElement) {
+    e.preventDefault();
+    if (el) el.classList.remove('bg-blue-50/50');
+    const wasInternal = this.isInternalDrag(e);
+    this.draggingPaths = [];
+    if (wasInternal) return;
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      this.handleUpload(e.dataTransfer.files);
+    }
+  },
+
+  triggerUpload() {
+    const input = document.getElementById('files-context-upload-input') as HTMLInputElement | null;
+    if (input) input.click();
+  },
+
+  pasteHere() {
+    if (filesystem.paste(filesystem.currentPath)) {
+      this.refresh();
+    }
+  },
+
+  setSortMode(mode: 'name' | 'date' | 'size') {
+    if (filesystem.sortBy === mode) {
+      filesystem.sortOrder = filesystem.sortOrder === 'asc' ? 'desc' : 'asc';
+    } else {
+      filesystem.sortBy = mode;
+      filesystem.sortOrder = 'asc';
+    }
+    this.refresh();
+  },
+
+  toggleViewMode() {
+    filesystem.viewMode = filesystem.viewMode === 'grid' ? 'list' : 'grid';
+    this.refresh();
+  },
+
+  toggleSearch() {
+    const bar = document.getElementById('files-search-bar');
+    if (bar) {
+      bar.classList.toggle('hidden');
+      if (!bar.classList.contains('hidden')) {
+        const input = document.getElementById('files-search-input') as HTMLInputElement | null;
+        if (input) input.focus();
+      }
+    }
+  },
+
+  handleSearch(query: string) {
+    if (!query.trim()) {
+      this.refresh();
+      return;
+    }
+    const results = filesystem.searchRecursive(query, filesystem.currentPath);
+    const contentArea = document.getElementById('files-content-area');
+    if (!contentArea) return;
+
+    if (results.length === 0) {
+      contentArea.innerHTML = `<div class="p-8 text-center text-xs text-gray-400">No matching files found.</div>`;
+      return;
+    }
+
+    contentArea.innerHTML = `
+      <div class="p-3">
+        <div class="text-xs font-semibold text-gray-500 mb-2">Search results for "${escapeHTML(query)}":</div>
+        <div class="space-y-1">
+          ${results.map(r => `
+            <div class="p-2.5 bg-white rounded-lg border border-gray-200/70 hover:bg-blue-50 transition cursor-pointer flex items-center justify-between text-xs"
+              data-path="${escapeHTML(r.path)}"
+              ondblclick="window.MashFilesUI.handleDoubleClick(this.dataset.path)">
+              <div class="flex items-center space-x-2 truncate">
+                <i data-lucide="${r.node.type === 'dir' ? 'folder' : 'file'}" class="w-4 h-4 text-blue-500 shrink-0"></i>
+                <span class="font-medium text-gray-800">${escapeHTML(r.node.name)}</span>
+                <span class="text-[10px] text-gray-400 truncate">(${escapeHTML(r.path)})</span>
+              </div>
+              <button data-path="${escapeHTML(r.path)}" onclick="window.MashFilesUI.handleDoubleClick(this.dataset.path)" class="text-xs text-blue-600 hover:underline">Open</button>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
+    refreshIcons(contentArea);
+  },
+
+  showContextMenu(e: MouseEvent, path: string) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    filesystem.selectedPaths.clear();
+    filesystem.selectedPaths.add(path);
+
+    const menu = document.getElementById('files-context-menu');
+    if (!menu) return;
+
+    const node = filesystem.getNode(path);
+    if (!node) return;
+
+    const isDir = node.type === 'dir';
+    const isTrash = path.includes('/Trash');
+    const assoc = !isDir ? getFileAssociation(node.name) : null;
+    const isCode = !isDir && /\.(js|ts|jsx|tsx|py|html|htm|css|json|sh|bash|sql|c|cpp|java|php|rb|rs|go|md|txt)$/i.test(node.name);
+    const safePath = escapeHTML(path);
+
+    let openWithHtml = '';
+    if (!isDir && assoc && assoc.compatibleAppIds.length > 1) {
+      openWithHtml = `
+        <div class="border-t border-gray-100 my-1"></div>
+        <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Open With</div>
+        ${assoc.compatibleAppIds.map(appId => `
+          <button data-path="${safePath}" data-app-id="${escapeHTML(appId)}"
+            onclick="window.MashFilesUI.openWith(this.dataset.path, this.dataset.appId)"
+            class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-600 transition flex items-center space-x-2 cursor-pointer">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            <span>${escapeHTML((window as any).MashCore?.apps?.registry[appId]?.name || appId)}</span>
+          </button>
+        `).join('')}
+      `;
+    }
+
+    menu.innerHTML = `
+      ${isTrash ? `
+        <button data-path="${safePath}" onclick="window.MashFilesUI.restoreItem(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 hover:text-emerald-700 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span>Restore</span>
+        </button>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.permanentDelete(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-red-50 hover:text-red-700 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5 text-red-600"></i>
+          <span>Delete Permanently</span>
+        </button>
+      ` : `
+        <!-- 1. OPEN -->
+        <button data-path="${safePath}" onclick="window.MashFilesUI.handleDoubleClick(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-600 transition flex items-center space-x-2 font-medium cursor-pointer">
+          <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+          <span>Open</span>
+        </button>
+
+        <!-- 2. DELETE -->
+        <button onclick="window.MashFilesUI.deleteSelected()"
+          class="w-full text-left px-3 py-1.5 hover:bg-red-50 hover:text-red-600 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-500"></i>
+          <span>Delete</span>
+        </button>
+
+        <!-- 3. RENAME -->
+        <button data-path="${safePath}" onclick="window.MashFilesUI.promptRename(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="edit-3" class="w-3.5 h-3.5 text-amber-500"></i>
+          <span>Rename</span>
+        </button>
+
+        ${isCode ? `
+          <div class="border-t border-gray-100 my-1"></div>
+
+          <!-- 4. EDIT (Code Files) -->
+          <button data-path="${safePath}" onclick="window.DesktopMgr.editCodeFile(this.dataset.path); document.getElementById('files-context-menu')?.classList.add('hidden');"
+            class="w-full text-left px-3 py-1.5 hover:bg-sky-50 text-sky-700 transition flex items-center space-x-2 font-medium cursor-pointer">
+            <i data-lucide="edit" class="w-3.5 h-3.5 text-sky-600"></i>
+            <span>Edit</span>
+          </button>
+
+          <!-- 5. TEST (Code Files) -->
+          <button data-path="${safePath}" onclick="window.DesktopMgr.testCodeFile(this.dataset.path); document.getElementById('files-context-menu')?.classList.add('hidden');"
+            class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 text-emerald-700 transition flex items-center space-x-2 font-bold cursor-pointer">
+            <i data-lucide="play" class="w-3.5 h-3.5 fill-current text-emerald-600"></i>
+            <span>Test</span>
+          </button>
+        ` : ''}
+
+        ${openWithHtml}
+        <div class="border-t border-gray-100 my-1"></div>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.copyItem(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+          <span>Copy</span>
+        </button>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.cutItem(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="scissors" class="w-3.5 h-3.5"></i>
+          <span>Cut</span>
+        </button>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.duplicateItem(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="copy-plus" class="w-3.5 h-3.5"></i>
+          <span>Duplicate</span>
+        </button>
+        ${!isDir ? `
+          <button data-path="${safePath}" onclick="window.MashFilesUI.downloadFile(this.dataset.path)"
+            class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Download</span>
+          </button>
+        ` : ''}
+        <button data-path="${safePath}" onclick="window.MashFilesUI.compressToZip(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-indigo-50 hover:text-indigo-600 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="archive" class="w-3.5 h-3.5 text-indigo-500"></i>
+          <span>Compress to ZIP</span>
+        </button>
+        <div class="border-t border-gray-100 my-1"></div>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.showProperties(this.dataset.path)"
+          class="w-full text-left px-3 py-1.5 hover:bg-gray-100 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="info" class="w-3.5 h-3.5"></i>
+          <span>Properties</span>
+        </button>
+      `}
+    `;
+
+    this.positionContextMenu(menu, e.clientX, e.clientY);
+  },
+
+  showBackgroundContextMenu(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('.mash-file-card, .mash-file-row')) return;
+
+    const menu = document.getElementById('files-context-menu');
+    if (!menu) return;
+
+    const currentPath = filesystem.currentPath || 'Home';
+    const currentNode = filesystem.getNode(currentPath);
+    const isTrash = currentPath === 'Home/Trash' || currentPath.endsWith('/Trash');
+    const itemCount = currentNode && currentNode.type === 'dir' ? Object.keys(currentNode.children).length : 0;
+    const clipboard = filesystem.clipboard;
+    const safeCurrentPath = escapeHTML(currentPath);
+
+    menu.innerHTML = isTrash ? `
+      <button onclick="window.MashFilesUI.emptyTrash()" ${itemCount === 0 ? 'disabled' : ''}
+        class="w-full text-left px-3 py-1.5 ${itemCount === 0 ? 'text-gray-300 cursor-not-allowed' : 'hover:bg-red-50 hover:text-red-700 text-red-600 cursor-pointer'} transition flex items-center space-x-2 font-medium">
+        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+        <span>Empty Trash</span>
+      </button>
+      ${itemCount > 0 ? `
+        <button onclick="window.MashFilesUI.selectAll()"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+          <span>Select All</span>
+        </button>
+      ` : ''}
+      <div class="border-t border-gray-100 my-1"></div>
+      <button onclick="window.MashFilesUI.refresh()"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh</span>
+      </button>
+      <button data-path="${safeCurrentPath}" onclick="window.MashFilesUI.showProperties(this.dataset.path)"
+        class="w-full text-left px-3 py-1.5 hover:bg-gray-100 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="info" class="w-3.5 h-3.5"></i>
+        <span>Properties</span>
+      </button>
+    ` : `
+      <button onclick="window.MashFilesUI.newFolder()"
+        class="w-full text-left px-3 py-1.5 hover:bg-amber-50 hover:text-amber-700 transition flex items-center space-x-2 font-medium cursor-pointer">
+        <i data-lucide="folder-plus" class="w-3.5 h-3.5 text-amber-500"></i>
+        <span>New Folder</span>
+      </button>
+      <button onclick="window.MashFilesUI.newFile()"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-700 transition flex items-center space-x-2 font-medium cursor-pointer">
+        <i data-lucide="file-plus" class="w-3.5 h-3.5 text-blue-500"></i>
+        <span>New File</span>
+      </button>
+      <button onclick="window.MashFilesUI.pasteHere()" ${!clipboard ? 'disabled' : ''}
+        class="w-full text-left px-3 py-1.5 ${clipboard ? 'hover:bg-blue-50 hover:text-blue-600 cursor-pointer' : 'text-gray-300 cursor-not-allowed'} transition flex items-center space-x-2">
+        <i data-lucide="clipboard-paste" class="w-3.5 h-3.5"></i>
+        <span class="truncate">${clipboard ? `Paste "${escapeHTML(clipboard.name)}"` : 'Paste'}</span>
+      </button>
+      <button onclick="window.MashFilesUI.triggerUpload()"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-600 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="upload" class="w-3.5 h-3.5 text-blue-600"></i>
+        <span>Upload Files...</span>
+      </button>
+      <div class="border-t border-gray-100 my-1"></div>
+      <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Sort By</div>
+      <button onclick="window.MashFilesUI.setSortMode('name')"
+        class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'name' ? 'text-blue-600 font-semibold' : ''}">
+        <span class="flex items-center space-x-2"><i data-lucide="arrow-up-a-z" class="w-3.5 h-3.5"></i><span>Name</span></span>
+        ${filesystem.sortBy === 'name' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+      </button>
+      <button onclick="window.MashFilesUI.setSortMode('date')"
+        class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'date' ? 'text-blue-600 font-semibold' : ''}">
+        <span class="flex items-center space-x-2"><i data-lucide="calendar" class="w-3.5 h-3.5"></i><span>Date Modified</span></span>
+        ${filesystem.sortBy === 'date' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+      </button>
+      <button onclick="window.MashFilesUI.setSortMode('size')"
+        class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'size' ? 'text-blue-600 font-semibold' : ''}">
+        <span class="flex items-center space-x-2"><i data-lucide="hard-drive" class="w-3.5 h-3.5"></i><span>Size</span></span>
+        ${filesystem.sortBy === 'size' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+      </button>
+      <div class="border-t border-gray-100 my-1"></div>
+      <button onclick="window.MashFilesUI.toggleViewMode()"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="${filesystem.viewMode === 'grid' ? 'list' : 'layout-grid'}" class="w-3.5 h-3.5"></i>
+        <span>${filesystem.viewMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}</span>
+      </button>
+      ${itemCount > 0 ? `
+        <button onclick="window.MashFilesUI.selectAll()"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+          <span>Select All</span>
+        </button>
+      ` : ''}
+      <button onclick="window.MashFilesUI.refresh()"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh</span>
+      </button>
+      <div class="border-t border-gray-100 my-1"></div>
+      <button data-path="${safeCurrentPath}" onclick="window.MashFilesUI.showProperties(this.dataset.path)"
+        class="w-full text-left px-3 py-1.5 hover:bg-gray-100 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="info" class="w-3.5 h-3.5"></i>
+        <span>Folder Properties</span>
+      </button>
+    `;
+
+    this.positionContextMenu(menu, e.clientX, e.clientY);
+  },
+
+  positionContextMenu(menu: HTMLElement, clientX: number, clientY: number) {
+    menu.classList.remove('hidden');
+    refreshIcons(menu);
+
+    const menuWidth = menu.offsetWidth || 210;
+    const menuHeight = menu.offsetHeight || 280;
+
+    let posX = clientX;
+    let posY = clientY;
+
+    if (clientY + menuHeight > window.innerHeight - 15) {
+      posY = Math.max(10, clientY - menuHeight);
+    } else {
+      posY = Math.max(10, Math.min(clientY, window.innerHeight - menuHeight - 15));
+    }
+
+    if (clientX + menuWidth > window.innerWidth - 15) {
+      posX = Math.max(10, clientX - menuWidth);
+    } else {
+      posX = Math.max(10, Math.min(clientX, window.innerWidth - menuWidth - 15));
+    }
+
+    menu.style.left = `${posX}px`;
+    menu.style.top = `${posY}px`;
+  },
+
+  touchTimer: null as any,
+  touchStartX: 0,
+  touchStartY: 0,
+  isLongPressTriggered: false,
+  lastLongPressTime: 0,
+
+  handleTouchStart(e: TouchEvent, path: string) {
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    this.touchStartX = touch.clientX;
+    this.touchStartY = touch.clientY;
+    this.isLongPressTriggered = false;
+
+    if (this.touchTimer) clearTimeout(this.touchTimer);
+    this.touchTimer = setTimeout(() => {
+      this.isLongPressTriggered = true;
+      this.lastLongPressTime = Date.now();
+      if (navigator.vibrate) {
+        try { navigator.vibrate(40); } catch {}
+      }
+      const fakeEvent = {
+        preventDefault: () => {},
+        stopPropagation: () => {},
+        clientX: this.touchStartX,
+        clientY: this.touchStartY
+      } as any;
+      this.showContextMenu(fakeEvent, path);
+      this.touchTimer = null;
+    }, 400);
+  },
+
+  handleTouchMove(e: TouchEvent) {
+    if (!this.touchTimer) return;
+    const touch = e.touches[0];
+    const dist = Math.hypot(touch.clientX - this.touchStartX, touch.clientY - this.touchStartY);
+    if (dist > 10) {
+      clearTimeout(this.touchTimer);
+      this.touchTimer = null;
+    }
+  },
+
+  handleTouchEnd() {
+    if (this.touchTimer) {
+      clearTimeout(this.touchTimer);
+      this.touchTimer = null;
+    }
+    setTimeout(() => {
+      this.isLongPressTriggered = false;
+    }, 350);
+  },
+
+  wasJustLongPressed(): boolean {
+    return this.isLongPressTriggered || (Date.now() - this.lastLongPressTime < 450);
+  },
+
+  compressToZip(path: string) {
+    (window as any).MashCore?.apps?.open('archivemanager');
+    setTimeout(() => {
+      (window as any).MashArchiveCtrl?.compressItem?.(path);
+    }, 100);
+  },
+
+  openWith(path: string, appId: string) {
+    openFileInApp(path, appId);
+  },
+
+  copyItem(path: string) {
+    filesystem.copy(path);
+  },
+
+  cutItem(path: string) {
+    filesystem.cut(path);
+  },
+
+  duplicateItem(path: string) {
+    filesystem.duplicate(path);
+    this.refresh();
+  },
+
+  async promptRename(path: string) {
+    const node = filesystem.getNode(path);
+    if (!node) return;
+    const newName = await osPrompt({
+      title: 'Rename Item',
+      message: `Rename "${node.name}" to:`,
+      defaultValue: node.name,
+      confirmText: 'Rename'
+    });
+    if (newName && newName.trim() && newName.trim() !== node.name) {
+      filesystem.rename(path, newName.trim());
+      this.refresh();
+    }
+  },
+
+  quickActionPreview() {
+    const first = Array.from(filesystem.selectedPaths)[0];
+    if (first) {
+      openFileInApp(first);
+    }
+  },
+
+  quickActionDuplicate() {
+    const first = Array.from(filesystem.selectedPaths)[0];
+    if (first) {
+      this.duplicateItem(first);
+    }
+  },
+
+  quickActionShare() {
+    const first = Array.from(filesystem.selectedPaths)[0];
+    if (first) {
+      const node = filesystem.getNode(first);
+      const url = `${window.location.origin}/?file=${encodeURIComponent(first)}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          (window as any).MashCore?.notifications?.add('Link Copied', `Shareable link for "${node?.name || first}" copied to clipboard!`, 'success');
+        }).catch(() => {
+          (window as any).MashCore?.notifications?.add('Share Link', url, 'info');
+        });
+      } else {
+        (window as any).MashCore?.notifications?.add('Share Link', url, 'info');
+      }
+    }
+  },
+
+  async syncCloudNow() {
+    const ok = await filesystem.syncToCloud(true);
+    if (!ok) {
+      (window as any).MashCore?.notifications?.add(
+        'Cloud Sync Unavailable',
+        'Sign in with a cloud account while online to sync files with Firestore and Cloud Storage.',
+        'warning'
+      );
+    }
+    this.refresh();
+  },
+
+  async downloadFile(path: string) {
+    const node = filesystem.getNode(path);
+    if (node && node.type === 'file') {
+      const content = await filesystem.ensureFileContent(path);
+      filesystem.triggerDownloadBlob(node.name, content, node.mime || 'text/plain');
+    }
+  },
+
+  async deleteSelected() {
+    if (filesystem.selectedPaths.size === 0) return;
+    const paths = Array.from(filesystem.selectedPaths);
+    filesystem.selectedPaths.clear();
+    for (const p of paths) {
+      await filesystem.deleteItemAndSync(p, true);
+    }
+    this.refresh();
+  },
+
+  restoreItem(path: string) {
+    filesystem.restore(path);
+    this.refresh();
+  },
+
+  async permanentDelete(path: string) {
+    const confirmed = await osConfirm({
+      title: 'Delete Permanently',
+      message: 'Are you sure you want to permanently delete this item? This action cannot be undone.',
+      confirmText: 'Delete Forever',
+      cancelText: 'Cancel',
+      danger: true
+    });
+    if (confirmed) {
+      await filesystem.deleteItemAndSync(path, false);
+      this.refresh();
+    }
+  },
+
+  async emptyTrash() {
+    const confirmed = await osConfirm({
+      title: 'Empty Trash',
+      message: 'Permanently empty all items in Trash? This cannot be undone.',
+      confirmText: 'Empty Trash',
+      cancelText: 'Cancel',
+      danger: true
+    });
+    if (confirmed) {
+      await filesystem.emptyTrash();
+      this.refresh();
+    }
+  },
+
+  showProperties(path: string) {
+    const props = filesystem.getProperties(path);
+    if (!props) return;
+
+    const modal = document.getElementById('files-properties-modal');
+    if (!modal) return;
+
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl p-5 shadow-2xl max-w-sm w-full text-xs space-y-4 border border-gray-200">
+        <div class="flex items-center space-x-3 border-b pb-3">
+          <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <i data-lucide="${props.type === 'dir' ? 'folder' : 'file'}" class="w-5 h-5"></i>
+          </div>
+          <div class="flex-1 min-w-0">
+            <h4 class="font-bold text-sm text-gray-800 truncate">${escapeHTML(props.name)}</h4>
+            <span class="text-gray-400 text-[10px]">${props.type === 'dir' ? 'Folder' : props.mime}</span>
+          </div>
+        </div>
+
+        <div class="space-y-2 text-gray-600">
+          <div class="flex justify-between"><span>Location:</span><span class="font-medium text-gray-800 truncate max-w-[180px]">${escapeHTML(props.path)}</span></div>
+          <div class="flex justify-between"><span>Size:</span><span class="font-medium text-gray-800">${props.sizeFormatted}</span></div>
+          ${props.itemCount !== undefined ? `<div class="flex justify-between"><span>Contents:</span><span class="font-medium text-gray-800">${props.itemCount} items</span></div>` : ''}
+          <div class="flex justify-between"><span>Created:</span><span class="font-medium text-gray-800">${props.createdFormatted}</span></div>
+          <div class="flex justify-between"><span>Modified:</span><span class="font-medium text-gray-800">${props.modifiedFormatted}</span></div>
+        </div>
+
+        <div class="pt-3 border-t flex justify-end">
+          <button onclick="document.getElementById('files-properties-modal').classList.add('hidden')"
+            class="px-4 py-1.5 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition cursor-pointer">
+            Close
+          </button>
+        </div>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
+    refreshIcons(modal);
+  }
+};

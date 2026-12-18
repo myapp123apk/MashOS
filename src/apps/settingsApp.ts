@@ -1,0 +1,1848 @@
+import { settings } from '../core/settings.ts';
+import { filesystem } from '../core/filesystem.ts';
+import { authManager, isStrictEmailAddress } from '../core/auth.ts';
+import { auth } from '../core/firebase.ts';
+import { desktopManager } from '../core/desktopManager.ts';
+import { notifications } from '../core/notifications.ts';
+import { backgroundRuntime } from '../core/backgroundRuntime.ts';
+import { tauriBridge } from '../core/tauriBridge.ts';
+import { soundSystem } from '../core/soundSystem.ts';
+import { userCloudSync } from '../core/userCloudSync.ts';
+import { syncContactsFromCloudNow } from './contactsApp.ts';
+import { syncCalendarCloudNow } from './calendarApp.ts';
+import { syncStickyNotesCloudNow } from './stickyNotesApp.ts';
+import type { AppDefinition } from '../core/types.ts';
+import { escapeHTML, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
+import { getVmSandboxOs, isVmSandboxMode } from '../core/vmSandbox.ts';
+
+export const settingsApp: AppDefinition = {
+  id: 'settings',
+  name: 'Settings',
+  icon: 'settings',
+  width: '760px',
+  height: '540px',
+  render() {
+    const inVm = isVmSandboxMode();
+    const vmOs = inVm ? getVmSandboxOs() : 'default';
+    const vmName = vmOs === 'win11' ? 'Windows 11 Guest' : vmOs === 'macos' ? 'macOS Guest' : 'Guest User';
+    const user: import('../core/types.ts').UserAccount = inVm
+      ? {
+          uid: 'vm-sandbox-guest',
+          username: 'guest',
+          cleanUsername: 'guest',
+          fullname: vmName,
+          email: 'Isolated Guest VM (No Host Account Data)',
+          userId: 'GUEST-VM',
+          createdAt: Date.now(),
+          photoURL: undefined,
+          emoji: vmOs === 'win11' ? '🪟' : vmOs === 'macos' ? '🍎' : '🖥️'
+        }
+      : (authManager.getCurrentUser() || {
+          uid: 'guest',
+          username: 'guest',
+          cleanUsername: 'guest',
+          fullname: 'Guest User',
+          email: 'guest@mashos.local',
+          userId: 'MO----',
+          createdAt: Date.now(),
+          photoURL: undefined,
+          emoji: '🧬'
+        });
+    const isCloudActive = !inVm && Boolean(auth?.currentUser && user.uid !== 'guest');
+    const authEmail = inVm ? '' : (auth?.currentUser?.email || user.email || '').trim().toLowerCase();
+    const isRealEmail = !inVm && Boolean(authEmail && isStrictEmailAddress(authEmail));
+    const isEmailVerified = isCloudActive && isRealEmail && authManager.isFirebaseEmailVerified();
+    const safePhoto = !inVm && user.photoURL && isSafeImageUrl(user.photoURL) ? user.photoURL : '';
+    const metrics = filesystem.getTotalStorageMetrics();
+
+    return `
+      <div class="flex h-full bg-white text-gray-800" id="mash-settings-main">
+        <!-- Settings Sidebar -->
+        <div class="w-56 bg-gray-50 border-r border-gray-200 p-3 space-y-1 select-none overflow-y-auto">
+          <div class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 py-1">Preferences</div>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('account')" id="set-tab-account"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 bg-blue-100/80 text-blue-900 transition cursor-pointer">
+            <i data-lucide="user" class="w-4 h-4"></i>
+            <span>Account</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('appearance')" id="set-tab-appearance"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="palette" class="w-4 h-4"></i>
+            <span>Appearance & Themes</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('wallpaper')" id="set-tab-wallpaper"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="image" class="w-4 h-4"></i>
+            <span>Wallpaper</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('icons')" id="set-tab-icons"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="grid" class="w-4 h-4"></i>
+            <span>Icon Sizing</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('windows')" id="set-tab-windows"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="app-window" class="w-4 h-4 text-sky-600"></i>
+            <span class="font-semibold text-gray-900">Window Controls</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('shortcuts')" id="set-tab-shortcuts"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center justify-between">
+            <div class="flex items-center space-x-2.5">
+              <i data-lucide="keyboard" class="w-4 h-4 text-indigo-600"></i>
+              <span class="font-semibold text-gray-900">Shortcuts</span>
+            </div>
+            <span class="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-mono font-bold">Ctrl+/</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('cloud')" id="set-tab-cloud"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="cloud" class="w-4 h-4"></i>
+            <span>Cloud Storage</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('notifications')" id="set-tab-notifications"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="bell" class="w-4 h-4 text-sky-600"></i>
+            <span>Notifications &amp; Background</span>
+          </button>
+
+          <button onclick="window.MashSettingsAppCtrl.switchTab('google')" id="set-tab-google"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="cloud" class="w-4 h-4"></i>
+            <span>Cloud Account</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('recovery')" id="set-tab-recovery"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="shield-alert" class="w-4 h-4"></i>
+            <span>Recovery & Reset</span>
+          </button>
+          <button onclick="window.MashSettingsAppCtrl.switchTab('about')" id="set-tab-about"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5">
+            <i data-lucide="info" class="w-4 h-4"></i>
+            <span>About MashOS</span>
+          </button>
+        </div>
+
+        <!-- Settings Content Pane -->
+        <div class="flex-1 overflow-y-auto p-6" id="settings-pane-container">
+          <!-- Account & Profile Section -->
+          <div id="set-pane-account" class="space-y-6">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">User Profile & Account</h3>
+                <p class="text-xs text-gray-500">Edit your display avatar, emoji, name, email, and view your MO ID</p>
+              </div>
+              <button onclick="window.MashCore.auth.logout()" class="px-3.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5">
+                <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                <span>Sign Out</span>
+              </button>
+            </div>
+
+            <!-- Current Profile Preview Card -->
+            <div class="flex items-center space-x-4 p-4 bg-gradient-to-r from-gray-50 to-amber-50/40 rounded-2xl border border-gray-200">
+              <div id="settings-profile-preview-avatar" class="w-16 h-16 rounded-full bg-gradient-to-tr from-amber-400 to-amber-600 text-white font-bold text-2xl flex items-center justify-center shadow-md overflow-hidden relative group">
+                ${safePhoto ? `<img src="${escapeHTML(safePhoto)}" class="w-full h-full object-cover" alt="avatar" />` : escapeHTML(user.emoji || user.fullname.substring(0, 2).toUpperCase())}
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center space-x-2">
+                  <h4 class="font-bold text-sm text-gray-900 truncate" id="settings-profile-preview-name">${escapeHTML(user.fullname)}</h4>
+                  <span class="px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-mono font-bold rounded-md border border-amber-300/80 shadow-xs" id="settings-profile-preview-id">
+                    ${escapeHTML(user.userId || 'MO----')}
+                  </span>
+                </div>
+                <p class="text-xs text-gray-500 mt-0.5" id="settings-profile-preview-email">${escapeHTML(user.email || user.username)}</p>
+                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span class="flex items-center space-x-1 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} font-medium">
+                    <i data-lucide="${isCloudActive ? 'shield-check' : 'hard-drive'}" class="w-3.5 h-3.5"></i>
+                    <span>${isCloudActive ? 'Firebase Cloud Auth Active' : 'Local Guest Mode'}</span>
+                  </span>
+                  ${isCloudActive && isRealEmail ? `
+                    <span id="settings-email-verify-controls" class="inline-flex flex-wrap items-center gap-1.5">
+                      ${isEmailVerified ? `
+                        <span id="settings-email-verify-badge" class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+                          <i data-lucide="badge-check" class="w-3 h-3"></i>
+                          <span>✓ Email Verified</span>
+                        </span>
+                      ` : `
+                        <span id="settings-email-verify-badge" class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                          Unverified (Optional)
+                        </span>
+                        <button id="settings-verify-email-btn" type="button" onclick="window.MashSettingsAppCtrl.verifyEmailOnce()"
+                          class="px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold transition cursor-pointer">
+                          Verify Email
+                        </button>
+                        <button id="settings-check-verify-btn" type="button" onclick="window.MashSettingsAppCtrl.checkOptionalEmailVerification()"
+                          class="px-2 py-0.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 text-[10px] font-semibold transition cursor-pointer">
+                          Check Status
+                        </button>
+                      `}
+                    </span>
+                  ` : ''}
+                  ${isRealEmail
+                    ? `<button type="button" onclick="window.MashSettingsAppCtrl.sendPasswordReset()" class="text-[10px] text-indigo-600 hover:underline font-semibold cursor-pointer">Reset Password</button>`
+                    : ''}
+                </div>
+                <div id="settings-email-verify-feedback" class="hidden mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border"></div>
+              </div>
+            </div>
+
+            <!-- Edit Form -->
+            <div class="p-5 bg-white border border-gray-200 rounded-2xl shadow-xs space-y-4">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Edit Profile Information</h4>
+
+              <!-- Emoji Avatar Picker -->
+              <div>
+                <label class="block text-xs font-semibold text-gray-700 mb-1.5">Choose Avatar Emoji</label>
+                <div class="flex flex-wrap gap-2 pt-1" id="profile-emoji-selector">
+                  ${['👨‍💻', '🚀', '⚡', '🧬', '👑', '🎯', '🔥', '🌟', '🎨', '🤖', '🐱', '🦊', '🧙‍♂️', '👾', '🦄', '🏄‍♂️', '💡', '🛡️'].map(emoji => `
+                    <button type="button" onclick="window.MashSettingsAppCtrl.selectEmoji('${emoji}')"
+                      class="w-9 h-9 rounded-xl bg-gray-50 hover:bg-amber-100 border border-gray-200 hover:border-amber-400 flex items-center justify-center text-lg transition cursor-pointer active:scale-95">
+                      ${emoji}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Or Custom Picture URL / Upload -->
+              <div>
+                <label class="block text-xs font-semibold text-gray-700 mb-1">Or Profile Picture URL / Upload</label>
+                <div class="flex items-center space-x-2">
+                  <input type="url" id="profile-input-photourl" value="${escapeHTML(user.photoURL || '')}" placeholder="https://... or upload below"
+                    class="flex-1 px-3 py-2 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-amber-500 bg-gray-50/50" />
+                  <label class="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1">
+                    <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                    <span>Upload</span>
+                    <input type="file" accept="image/*" class="hidden" onchange="window.MashSettingsAppCtrl.handlePhotoUpload(this)" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Full Name -->
+                <div>
+                  <label class="block text-xs font-semibold text-gray-700 mb-1">Display Name</label>
+                  <input type="text" id="profile-input-fullname" value="${escapeHTML(user.fullname)}" placeholder="Your full name"
+                    class="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-amber-500 bg-gray-50/50" />
+                </div>
+
+                <!-- Email Address -->
+                <div>
+                  <label class="block text-xs font-semibold text-gray-700 mb-1">Email Address</label>
+                  <input type="email" id="profile-input-email" value="${escapeHTML(user.email || '')}" placeholder="email@example.com"
+                    class="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs outline-none focus:ring-1 focus:ring-amber-500 bg-gray-50/50" />
+                </div>
+              </div>
+
+              <!-- Permanent MashOS ID (MOxxxx) - Once randomized, it's done -->
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block text-xs font-semibold text-gray-700">Permanent MashOS ID</label>
+                  <span class="text-[10px] text-emerald-700 font-semibold flex items-center space-x-1">
+                    <i data-lucide="lock" class="w-3 h-3"></i>
+                    <span>Immutable</span>
+                  </span>
+                </div>
+                <div class="flex items-center space-x-2">
+                  <div class="px-3.5 py-2 border border-amber-300 rounded-xl text-xs font-mono font-bold tracking-wider text-amber-950 bg-amber-50/80 select-all shadow-xs flex items-center space-x-2">
+                    <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600"></i>
+                    <span id="profile-display-userid">${escapeHTML(user.userId || 'MO----')}</span>
+                  </div>
+                  <input type="hidden" id="profile-input-userid" value="${escapeHTML(user.userId || 'MO----')}" />
+                  <button type="button" onclick="window.MashSettingsAppCtrl.copyUserId()"
+                    class="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1">
+                    <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                    <span>Copy</span>
+                  </button>
+                </div>
+                <p class="text-[11px] text-gray-400 mt-1">Your MashOS ID is assigned once upon account creation and is permanent across all your devices.</p>
+              </div>
+
+              <div id="profile-save-status" class="hidden text-xs py-1.5 px-3 rounded-lg font-medium"></div>
+
+              <!-- Save Action -->
+              <div class="pt-2 flex justify-end">
+                <button type="button" onclick="window.MashSettingsAppCtrl.saveProfile()"
+                  id="profile-save-btn"
+                  class="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-xs shadow-md transition cursor-pointer flex items-center space-x-2 active:scale-95">
+                  <i data-lucide="check" class="w-4 h-4"></i>
+                  <span>Save Profile</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Appearance & Advanced Theme Builder Section -->
+          <div id="set-pane-appearance" class="hidden space-y-6">
+            <div class="flex items-center justify-between border-b border-gray-200 pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">Appearance &amp; Theme Builder</h3>
+                <p class="text-xs text-gray-500">Customize system theme, accent color, glass blur intensity, window opacity, and UI audio</p>
+              </div>
+              <button type="button" onclick="window.MashSettingsAppCtrl.resetThemeBuilder()"
+                class="px-3 py-1.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 transition cursor-pointer flex items-center space-x-1.5">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                <span>Reset Defaults</span>
+              </button>
+            </div>
+
+            <!-- Base System Theme -->
+            <div class="space-y-2">
+              <label class="text-xs font-semibold text-gray-700">System Base Theme</label>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                ${['dark', 'light', 'matrix', 'cyber', 'ocean', 'amoled'].map(t => `
+                  <div onclick="window.MashSettingsAppCtrl.changeTheme('${t}')"
+                    class="p-3 rounded-xl border cursor-pointer transition flex items-center justify-between ${settings.theme === t ? 'bg-blue-50/70 shadow-xs' : 'border-gray-200 bg-gray-50 hover:bg-gray-100'}"
+                    style="${settings.theme === t ? `border-color: ${escapeHTML(settings.accentColor)};` : ''}">
+                    <span class="text-xs font-semibold text-gray-800 capitalize">${t}</span>
+                    <span class="w-4 h-4 rounded-full ${t === 'matrix' ? 'bg-green-500' : t === 'cyber' ? 'bg-pink-500' : t === 'ocean' ? 'bg-sky-500' : t === 'amoled' ? 'bg-black' : t === 'light' ? 'bg-white border' : 'bg-gray-800'}"></span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Advanced Theme Builder Card -->
+            <div class="p-4 bg-white border border-gray-200 rounded-2xl space-y-4">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-bold text-gray-900 flex items-center space-x-1.5">
+                  <i data-lucide="sliders" class="w-4 h-4 text-blue-600"></i>
+                  <span>Advanced Glass &amp; Accent Studio</span>
+                </div>
+                <span class="text-[10px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">Cloud Synced</span>
+              </div>
+
+              <!-- Live Miniature Window Preview -->
+              <div class="relative rounded-xl overflow-hidden border border-gray-200 p-4 flex items-center justify-center min-h-[126px]"
+                style="background-image: linear-gradient(135deg, #1e293b 0%, #312e81 45%, #0f172a 100%); background-size: cover;">
+                <div class="absolute inset-0 opacity-60 pointer-events-none"
+                  style="background: radial-gradient(circle at 22% 30%, ${escapeHTML(settings.accentColor)}, transparent 55%), radial-gradient(circle at 82% 72%, #38bdf8, transparent 50%);"
+                  id="tb-preview-ambient"></div>
+                <div id="tb-preview-window"
+                  class="relative w-full max-w-sm rounded-xl border border-white/30 overflow-hidden shadow-lg"
+                  style="background: rgba(${settings.theme === 'light' ? '248, 250, 255' : '20, 22, 30'}, ${settings.glassOpacity.toFixed(2)}); backdrop-filter: blur(${Math.round(settings.blurIntensity)}px); -webkit-backdrop-filter: blur(${Math.round(settings.blurIntensity)}px);">
+                  <div class="px-3 py-2 border-b border-white/15 flex items-center justify-between">
+                    <div class="flex items-center space-x-1.5">
+                      <span class="w-2.5 h-2.5 rounded-full bg-red-400"></span>
+                      <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                      <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                    </div>
+                    <span class="text-[10px] font-semibold ${settings.theme === 'light' ? 'text-slate-800' : 'text-white/90'}">Glass Window Preview</span>
+                    <span class="text-[10px] font-mono tabular-nums ${settings.theme === 'light' ? 'text-slate-500' : 'text-white/60'}" id="tb-preview-meta">${Math.round(settings.blurIntensity)}px · ${Math.round(settings.glassOpacity * 100)}%</span>
+                  </div>
+                  <div class="p-3 flex items-center justify-between gap-3">
+                    <div class="text-[11px] ${settings.theme === 'light' ? 'text-slate-700' : 'text-slate-200'}">
+                      Live window surface &amp; accent tint
+                    </div>
+                    <button id="tb-preview-cta" type="button"
+                      class="px-2.5 py-1 rounded-lg text-[10px] font-semibold text-white shrink-0 shadow-xs"
+                      style="background-color: ${escapeHTML(settings.accentColor)};">
+                      Active Accent
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Accent Color Picker -->
+              <div class="space-y-2 pt-1">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold text-gray-700">Accent Color</span>
+                  <span id="tb-accent-hex-label" class="font-mono text-[11px] font-bold text-gray-700 uppercase tabular-nums">${escapeHTML(settings.accentColor)}</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  ${['#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#10b981', '#0ea5e9', '#f59e0b', '#ef4444'].map(hex => `
+                    <button type="button" onclick="window.MashSettingsAppCtrl.setAccentColor('${hex}')"
+                      title="Accent ${hex}"
+                      class="w-7 h-7 rounded-lg border-2 transition cursor-pointer active:scale-95 ${settings.accentColor.toLowerCase() === hex ? 'border-gray-900 scale-105' : 'border-white shadow-xs hover:scale-105'}"
+                      style="background-color: ${hex};"></button>
+                  `).join('')}
+                  <label class="flex items-center space-x-1.5 ml-auto px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer text-[11px] font-medium text-gray-700">
+                    <input type="color" id="tb-accent-color-input" value="${escapeHTML(settings.accentColor)}"
+                      oninput="window.MashSettingsAppCtrl.previewAccentColor(this.value)"
+                      onchange="window.MashSettingsAppCtrl.setAccentColor(this.value)"
+                      class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0" />
+                    <span>Custom</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Blur Intensity Slider -->
+              <div class="space-y-1.5 pt-2 border-t border-gray-100">
+                <div class="flex items-center justify-between text-xs">
+                  <label for="tb-blur-slider" class="font-semibold text-gray-700">Glass Blur Intensity</label>
+                  <span id="tb-blur-value-label" class="font-mono text-[11px] font-bold text-gray-800 tabular-nums">${Math.round(settings.blurIntensity)}px</span>
+                </div>
+                <input id="tb-blur-slider" type="range" min="0" max="36" step="1" value="${Math.round(settings.blurIntensity)}"
+                  oninput="window.MashSettingsAppCtrl.previewBlurIntensity(Number(this.value))"
+                  onchange="window.MashSettingsAppCtrl.commitBlurIntensity(Number(this.value))"
+                  class="w-full h-1.5 bg-gray-200 rounded-lg cursor-pointer"
+                  style="accent-color: ${escapeHTML(settings.accentColor)};" />
+                <div class="flex justify-between text-[10px] text-gray-400">
+                  <span>0px (Crisp)</span>
+                  <span>18px (Balanced)</span>
+                  <span>36px (Deep Frost)</span>
+                </div>
+              </div>
+
+              <!-- Window Glass Opacity Slider -->
+              <div class="space-y-1.5 pt-2 border-t border-gray-100">
+                <div class="flex items-center justify-between text-xs">
+                  <label for="tb-opacity-slider" class="font-semibold text-gray-700">Window Glass Opacity</label>
+                  <span id="tb-opacity-value-label" class="font-mono text-[11px] font-bold text-gray-800 tabular-nums">${Math.round(settings.glassOpacity * 100)}%</span>
+                </div>
+                <input id="tb-opacity-slider" type="range" min="35" max="98" step="1" value="${Math.round(settings.glassOpacity * 100)}"
+                  oninput="window.MashSettingsAppCtrl.previewGlassOpacity(Number(this.value))"
+                  onchange="window.MashSettingsAppCtrl.commitGlassOpacity(Number(this.value))"
+                  class="w-full h-1.5 bg-gray-200 rounded-lg cursor-pointer"
+                  style="accent-color: ${escapeHTML(settings.accentColor)};" />
+                <div class="flex justify-between text-[10px] text-gray-400">
+                  <span>35% (Sheer)</span>
+                  <span>75% (Standard)</span>
+                  <span>98% (Opaque)</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- System Audio & Sound Effects Card -->
+            <div class="p-4 bg-white border border-gray-200 rounded-2xl space-y-3.5">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-bold text-gray-900 flex items-center space-x-1.5">
+                  <i data-lucide="volume-2" class="w-4 h-4 text-indigo-600"></i>
+                  <span>System Audio &amp; Window Sound Effects</span>
+                </div>
+                <button type="button" id="set-audio-mute-btn" onclick="window.MashSettingsAppCtrl.toggleAudioMute()"
+                  class="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${soundSystem.isMutedState() ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}">
+                  ${soundSystem.isMutedState() ? 'Unmute Audio' : 'Mute Audio'}
+                </button>
+              </div>
+
+              <label class="flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-1">
+                <span>Play Web Audio sound effects (window clicks, minimize, restore &amp; errors)</span>
+                <input id="set-sfx-enabled-toggle" type="checkbox" ${soundSystem.isSoundEffectsEnabled() ? 'checked' : ''}
+                  onchange="window.MashSettingsAppCtrl.toggleSfxEnabled(this.checked)"
+                  class="w-4 h-4 rounded cursor-pointer"
+                  style="accent-color: ${escapeHTML(settings.accentColor)};" />
+              </label>
+
+              <div class="space-y-1.5 pt-2 border-t border-gray-100">
+                <div class="flex items-center justify-between text-xs">
+                  <label for="set-master-volume-slider" class="font-semibold text-gray-700">Master Volume</label>
+                  <span id="set-master-volume-label" class="font-mono text-[11px] font-bold text-gray-800 tabular-nums">${Math.round(soundSystem.getRawVolume() * 100)}%</span>
+                </div>
+                <input id="set-master-volume-slider" type="range" min="0" max="100" step="1" value="${Math.round(soundSystem.getRawVolume() * 100)}"
+                  oninput="window.MashSettingsAppCtrl.previewMasterVolume(Number(this.value))"
+                  onchange="window.MashSettingsAppCtrl.commitMasterVolume(Number(this.value))"
+                  class="w-full h-1.5 bg-gray-200 rounded-lg cursor-pointer"
+                  style="accent-color: ${escapeHTML(settings.accentColor)};" />
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <span class="text-[11px] font-medium text-gray-500 mr-1">Preview SFX:</span>
+                <button type="button" onclick="window.MashSettingsAppCtrl.testSfx('click')"
+                  class="px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-[11px] font-semibold text-gray-700 transition cursor-pointer">
+                  Test Click
+                </button>
+                <button type="button" onclick="window.MashSettingsAppCtrl.testSfx('minimize')"
+                  class="px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-[11px] font-semibold text-gray-700 transition cursor-pointer">
+                  Test Minimize
+                </button>
+                <button type="button" onclick="window.MashSettingsAppCtrl.testSfx('error')"
+                  class="px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-[11px] font-semibold text-gray-700 transition cursor-pointer">
+                  Test Error
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Wallpaper Section -->
+          <div id="set-pane-wallpaper" class="hidden space-y-6">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">Desktop Wallpaper</h3>
+                <p class="text-xs text-gray-500">Choose from ${desktopManager.wallpaperPresets.length} high-resolution curated presets</p>
+              </div>
+              <button onclick="window.DesktopMgr.openWallpaperModal()" class="px-3 py-1 bg-sky-50 text-sky-600 hover:bg-sky-100 border border-sky-200 rounded-xl text-xs font-semibold cursor-pointer">
+                Personalize Modal
+              </button>
+            </div>
+            <div class="space-y-4">
+              <label class="text-xs font-semibold text-gray-700">Preset Wallpapers</label>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[300px] overflow-y-auto pr-1">
+                ${desktopManager.wallpaperPresets.map(preset => {
+                  const isCurrent = settings.wallpaper === preset.fullUrl;
+                  return `
+                    <div data-wallpaper-url="${escapeHTML(preset.fullUrl)}" onclick="window.MashSettingsAppCtrl.changeWallpaper(this.dataset.wallpaperUrl)"
+                      class="relative rounded-xl overflow-hidden border-2 cursor-pointer group shadow-2xs ${isCurrent ? 'border-sky-500 ring-2 ring-sky-500/40' : 'border-gray-200 hover:border-gray-400'}">
+                      <img src="${escapeHTML(preset.thumbUrl)}" class="object-cover h-20 w-full group-hover:scale-105 transition duration-200" alt="${escapeHTML(preset.name)}" loading="lazy" />
+                      <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-1.5 text-white">
+                        <span class="text-[10px] font-bold truncate">${escapeHTML(preset.name)}</span>
+                      </div>
+                      ${isCurrent ? `<span class="absolute top-1 right-1 w-4 h-4 rounded-full bg-sky-500 text-white flex items-center justify-center text-[9px] font-bold">✓</span>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+
+              <div>
+                <label class="text-xs font-semibold text-gray-700 block mb-1">Custom Wallpaper URL</label>
+                <div class="flex space-x-2">
+                  <input type="url" id="custom-wallpaper-input" placeholder="https://..." class="flex-1 px-3 py-1.5 border rounded-xl text-xs outline-none focus:ring-1 focus:ring-blue-500" />
+                  <button onclick="window.MashSettingsAppCtrl.applyCustomWallpaper()" class="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer">Apply</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Icon Sizing Section -->
+          <div id="set-pane-icons" class="hidden space-y-6">
+            <h3 class="text-base font-bold text-gray-900 border-b pb-2">Desktop & System Icon Scale</h3>
+            <p class="text-xs text-gray-500">Choose your preferred scale for desktop shortcuts and system icons.</p>
+            <div class="grid grid-cols-3 gap-3">
+              <div onclick="window.MashSettingsAppCtrl.changeIconSize('small')"
+                class="p-4 rounded-xl border text-center cursor-pointer hover:bg-gray-50 transition ${settings.iconSize === 'small' ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}">
+                <i data-lucide="grid" class="w-5 h-5 mx-auto text-gray-600 mb-2"></i>
+                <div class="font-bold text-xs">Small (85%)</div>
+              </div>
+              <div onclick="window.MashSettingsAppCtrl.changeIconSize('medium')"
+                class="p-4 rounded-xl border text-center cursor-pointer hover:bg-gray-50 transition ${settings.iconSize === 'medium' ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}">
+                <i data-lucide="grid" class="w-6 h-6 mx-auto text-blue-600 mb-2"></i>
+                <div class="font-bold text-xs">Medium (100% Default)</div>
+              </div>
+              <div onclick="window.MashSettingsAppCtrl.changeIconSize('large')"
+                class="p-4 rounded-xl border text-center cursor-pointer hover:bg-gray-50 transition ${settings.iconSize === 'large' ? 'border-blue-500 bg-blue-50' : 'border-gray-200'}">
+                <i data-lucide="grid" class="w-8 h-8 mx-auto text-purple-600 mb-2"></i>
+                <div class="font-bold text-xs">Large (120%)</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Window Controls & Interaction Section -->
+          <div id="set-pane-windows" class="hidden space-y-6">
+            <div class="border-b pb-2">
+              <h3 class="text-base font-bold text-gray-900">Window Controls & Interaction</h3>
+              <p class="text-xs text-gray-500">Configure window titlebar buttons and click/maximize behaviors</p>
+            </div>
+
+            <!-- Option Section 1: Window Control Buttons Style -->
+            <div class="space-y-3">
+              <label class="text-xs font-bold uppercase tracking-wider text-gray-600 block">Window Control Buttons Style</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Option 1A: macOS Style 🔴🟡🟢 -->
+                <div onclick="window.MashSettingsAppCtrl.changeWindowControlStyle('macos')"
+                  id="winstyle-card-macos"
+                  class="p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md ${settings.windowControlStyle === 'macos' ? 'border-sky-500 bg-sky-50/50 shadow-xs' : 'border-gray-200 bg-white hover:bg-gray-50'}">
+                  <div class="flex items-center justify-between mb-3">
+                    <span class="font-bold text-xs text-gray-900 flex items-center space-x-1.5">
+                      <span>macOS Traffic Lights</span>
+                      <span class="text-[10px] px-1.5 py-0.2 bg-sky-100 text-sky-800 rounded font-semibold">🔴🟡🟢</span>
+                    </span>
+                    <span id="winstyle-check-macos" class="${settings.windowControlStyle === 'macos' ? 'text-sky-600 font-bold' : 'hidden'} text-xs">✓ Active</span>
+                  </div>
+                  <!-- Visual preview of macOS titlebar -->
+                  <div class="h-9 bg-gray-200/80 rounded-xl px-3 flex items-center justify-between border border-gray-300 shadow-inner">
+                    <div class="flex items-center space-x-2">
+                      <span class="w-3 h-3 rounded-full bg-red-500 inline-block shadow-xs"></span>
+                      <span class="w-3 h-3 rounded-full bg-yellow-500 inline-block shadow-xs"></span>
+                      <span class="w-3 h-3 rounded-full bg-green-500 inline-block shadow-xs"></span>
+                    </div>
+                    <span class="text-[10px] text-gray-600 font-medium">Terminal Shell</span>
+                    <span class="text-[10px] text-gray-400">⊞</span>
+                  </div>
+                  <p class="text-[11px] text-gray-500 mt-2.5">
+                    Left-aligned 🔴 close, 🟡 minimize, and 🟢 maximize circular traffic light buttons with hover glyphs.
+                  </p>
+                </div>
+
+                <!-- Option 1B: Windows 11 Style - 🔳 x -->
+                <div onclick="window.MashSettingsAppCtrl.changeWindowControlStyle('windows11')"
+                  id="winstyle-card-windows11"
+                  class="p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md ${settings.windowControlStyle === 'windows11' ? 'border-sky-500 bg-sky-50/50 shadow-xs' : 'border-gray-200 bg-white hover:bg-gray-50'}">
+                  <div class="flex items-center justify-between mb-3">
+                    <span class="font-bold text-xs text-gray-900 flex items-center space-x-1.5">
+                      <span>Windows 11 Controls</span>
+                      <span class="text-[10px] px-1.5 py-0.2 bg-blue-100 text-blue-800 rounded font-mono font-bold">− 🔳 ✕</span>
+                    </span>
+                    <span id="winstyle-check-windows11" class="${settings.windowControlStyle === 'windows11' ? 'text-sky-600 font-bold' : 'hidden'} text-xs">✓ Active</span>
+                  </div>
+                  <!-- Visual preview of Windows 11 titlebar -->
+                  <div class="h-9 bg-gray-200/80 rounded-xl px-3 flex items-center justify-between border border-gray-300 shadow-inner">
+                    <span class="text-[10px] text-gray-700 font-medium">Terminal Shell</span>
+                    <div class="flex items-center border border-gray-300 rounded-lg overflow-hidden bg-white/70 shadow-xs">
+                      <span class="w-6 h-5 flex items-center justify-center text-gray-700 text-[10px] font-mono">−</span>
+                      <span class="w-6 h-5 flex items-center justify-center text-gray-700 text-[9px]">▢</span>
+                      <span class="w-6 h-5 flex items-center justify-center text-gray-700 text-[10px] font-bold">✕</span>
+                    </div>
+                  </div>
+                  <p class="text-[11px] text-gray-500 mt-2.5">
+                    Right-aligned modern Windows 11 control cluster: Minimize (−), Maximize (🔳), Close (✕).
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Option Section 2: Native OS Window & Multi-Touch / Trackpad Gestures -->
+            <div class="space-y-4 pt-2">
+              <div class="flex items-center justify-between">
+                <div>
+                  <label class="text-xs font-bold uppercase tracking-wider text-gray-600 block">Native OS Gestures &amp; Window Behavior</label>
+                  <p class="text-[11px] text-gray-500 mt-0.5">Standard desktop pointer, multi-touch, and trackpad gestures</p>
+                </div>
+                <label class="inline-flex items-center space-x-2 cursor-pointer select-none bg-gray-100 hover:bg-gray-200/70 px-3 py-1.5 rounded-xl border border-gray-200 transition">
+                  <input type="checkbox" id="set-native-gestures-toggle"
+                    ${settings.nativeGesturesEnabled ? 'checked' : ''}
+                    onchange="window.MashSettingsAppCtrl.toggleNativeGestures(this.checked)"
+                    class="w-4 h-4 accent-indigo-600 rounded cursor-pointer" />
+                  <span class="text-xs font-semibold text-gray-800">Multi-Touch &amp; Trackpad</span>
+                </label>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Native Window Pointer & Snap Gestures -->
+                <div class="p-4 rounded-2xl border border-gray-200 bg-gray-50/70 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-xs text-gray-900 flex items-center space-x-1.5">
+                      <i data-lucide="mouse-pointer" class="w-3.5 h-3.5 text-sky-600"></i>
+                      <span>Native Window Pointer</span>
+                    </span>
+                    <span class="text-[10px] font-semibold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">Always On</span>
+                  </div>
+                  <ul class="text-[11px] text-gray-600 space-y-1.5 bg-white p-3 rounded-xl border border-gray-200/80">
+                    <li><strong>Drag titlebar:</strong> Move window (auto-restores maximized windows)</li>
+                    <li><strong>Double-click titlebar:</strong> Maximize / Restore</li>
+                    <li><strong>Drag to edges / corners:</strong> Aero half &amp; quadrant snap</li>
+                    <li><strong>Drag window borders:</strong> Resize from side &amp; bottom edges</li>
+                  </ul>
+                </div>
+
+                <!-- Native Touchpad & Multi-Touch Gestures -->
+                <div class="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold text-xs text-gray-900 flex items-center space-x-1.5">
+                      <i data-lucide="hand" class="w-3.5 h-3.5 text-indigo-600"></i>
+                      <span>Trackpad &amp; Touch Gestures</span>
+                    </span>
+                    <button type="button" onclick="window.MashCore?.wm?.toggleOverview?.()"
+                      class="text-[10px] font-semibold text-indigo-700 bg-indigo-100 hover:bg-indigo-200 px-2 py-0.5 rounded-md cursor-pointer transition">
+                      Open Task View
+                    </button>
+                  </div>
+                  <ul class="text-[11px] text-gray-600 space-y-1.5 bg-white p-3 rounded-xl border border-indigo-100">
+                    <li><strong>3-finger swipe ← / →:</strong> Switch Virtual Desktops (1–4)</li>
+                    <li><strong>3-finger swipe ↓:</strong> Show Desktop (minimize open windows)</li>
+                    <li><strong>3-finger swipe ↑:</strong> Task View / Mission Control or Restore</li>
+                    <li><strong>Desktop trackpad swipe:</strong> Horizontal swipe on desktop switches workspace</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cloud Storage Section -->
+          <div id="set-pane-cloud" class="hidden space-y-6">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">Cloud Storage & Synchronization</h3>
+                <p class="text-[11px] text-gray-500">Persistent Firestore cloud backup for Files, Chat conversations, and Contacts</p>
+              </div>
+              <button onclick="window.MashSettingsAppCtrl.syncEverythingNow()"
+                class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold text-xs transition cursor-pointer flex items-center space-x-1.5 shadow-xs">
+                <i data-lucide="cloud" class="w-3.5 h-3.5"></i>
+                <span>Sync Everything Now</span>
+              </button>
+            </div>
+
+            <!-- Virtual Filesystem Cloud Metrics -->
+            <div class="space-y-2">
+              <div class="text-xs font-bold text-gray-700 flex items-center space-x-1.5">
+                <i data-lucide="folder" class="w-4 h-4 text-blue-500"></i>
+                <span>Virtual Filesystem</span>
+              </div>
+              <div class="grid grid-cols-3 gap-3">
+                <div class="p-3 bg-gray-50 border rounded-xl text-center">
+                  <div class="text-[10px] text-gray-500 font-semibold uppercase">Total Files</div>
+                  <div class="text-xl font-bold text-blue-600">${metrics.totalFiles}</div>
+                </div>
+                <div class="p-3 bg-gray-50 border rounded-xl text-center">
+                  <div class="text-[10px] text-gray-500 font-semibold uppercase">Folders</div>
+                  <div class="text-xl font-bold text-emerald-600">${metrics.totalFolders}</div>
+                </div>
+                <div class="p-3 bg-gray-50 border rounded-xl text-center">
+                  <div class="text-[10px] text-gray-500 font-semibold uppercase">Used Space</div>
+                  <div class="text-xl font-bold text-purple-600">${metrics.sizeFormatted}</div>
+                </div>
+              </div>
+              <div class="flex space-x-2 pt-1">
+                <button onclick="window.MashSettingsAppCtrl.syncFilesToCloud()"
+                  class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold text-xs transition cursor-pointer flex items-center space-x-1">
+                  <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+                  <span>Sync Files to Cloud</span>
+                </button>
+                <button onclick="window.MashSettingsAppCtrl.restoreFilesFromCloud()"
+                  class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 border rounded-lg font-semibold text-xs transition cursor-pointer flex items-center space-x-1">
+                  <i data-lucide="download-cloud" class="w-3 h-3"></i>
+                  <span>Restore from Cloud</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Chat & Contacts Cloud Storage -->
+            <div class="space-y-2 border-t pt-4">
+              <div class="text-xs font-bold text-gray-700 flex items-center space-x-1.5">
+                <i data-lucide="message-square" class="w-4 h-4 text-amber-500"></i>
+                <span>Chat & Contacts Cloud Storage</span>
+              </div>
+              <div class="p-4 bg-amber-50/50 rounded-xl border border-amber-200/80 space-y-2 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="font-semibold text-gray-800">Chat & Contacts Synchronization:</span>
+                  <span class="${isCloudActive ? 'text-emerald-700' : 'text-amber-700'} font-bold flex items-center space-x-1.5">
+                    <span class="w-2 h-2 rounded-full ${isCloudActive ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+                    <span>${isCloudActive ? 'Firestore Cloud Active' : 'Local Only (Sign In Required)'}</span>
+                  </span>
+                </div>
+                <p class="text-[11px] text-gray-600 leading-relaxed">
+                  Contacts created or edited in the Contacts App are automatically synchronized with Chat and backed up to Firestore. All chat messages, stories, and conversations are safely preserved across logins and devices.
+                </p>
+                <div class="pt-2 flex flex-wrap gap-2">
+                  <button onclick="window.MashChatCtrl?.forceCloudResync?.();"
+                    class="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-amber-950 font-bold rounded-lg text-xs transition cursor-pointer flex items-center space-x-1">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    <span>Backup Chat to Cloud</span>
+                  </button>
+                  <button onclick="window.MashContactsCtrl?.forceCloudSync?.();"
+                    class="px-3.5 py-1.5 bg-white hover:bg-gray-50 text-gray-800 border rounded-lg font-semibold text-xs transition cursor-pointer flex items-center space-x-1">
+                    <i data-lucide="users" class="w-3.5 h-3.5 text-blue-500"></i>
+                    <span>Sync Contacts App</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+
+
+          <!-- Cloud & Account Sync Section -->
+          <div id="set-pane-google" class="hidden space-y-6">
+            <h3 class="text-base font-bold text-gray-900 border-b pb-2">MashOS Cloud Account & Sync</h3>
+            <div class="space-y-4 text-xs">
+              <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-[11px] space-y-1">
+                <div class="font-semibold flex items-center space-x-1.5">
+                  <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-600"></i>
+                  <span>Managed Cloud Authentication & Server AI Proxy</span>
+                </div>
+                <p>Account sign-in uses Firebase Authentication and AI requests route securely through the server endpoint using server-side environment configuration.</p>
+              </div>
+
+              <div class="p-4 bg-gray-50 border rounded-xl space-y-3">
+                <div class="font-semibold text-gray-800 flex items-center justify-between">
+                  <span>Cloud Session Status</span>
+                  <span class="inline-flex items-center space-x-1.5 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} text-[11px] font-semibold">
+                    <span class="w-2 h-2 rounded-full ${isCloudActive ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+                    <span>${isCloudActive ? 'Synchronized' : 'Local Guest Mode'}</span>
+                  </span>
+                </div>
+                <p class="text-gray-600 text-xs">
+                  Your MashOS account profile and virtual files synchronize automatically across sessions using Firebase Authentication and Firestore cloud storage.
+                </p>
+                <div class="pt-2 border-t border-gray-200 flex items-center justify-between">
+                  <span class="text-gray-500">Cloud Storage Engine:</span>
+                  <span class="font-mono font-medium text-gray-800">Firebase Auth & Firestore</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recovery Section -->
+          <div id="set-pane-recovery" class="hidden space-y-6">
+            <h3 class="text-base font-bold text-gray-900 border-b pb-2">System Recovery & Cache Management</h3>
+            <div class="space-y-3">
+              <div class="p-3 bg-gray-50 border rounded-xl flex items-center justify-between">
+                <div>
+                  <h4 class="font-bold text-xs text-gray-800">Reset Window Positions</h4>
+                  <p class="text-[11px] text-gray-500">Restores default layout for all open windows</p>
+                </div>
+                <button onclick="window.MashCore.recovery.resetUI()" class="px-3 py-1.5 bg-white border hover:bg-gray-100 rounded-lg text-xs font-semibold cursor-pointer">Reset UI</button>
+              </div>
+
+              <div class="p-3 bg-amber-50/60 border border-amber-200 rounded-xl flex items-center justify-between">
+                <div>
+                  <h4 class="font-bold text-xs text-amber-900">Rebuild Local Cache from Cloud</h4>
+                  <p class="text-[11px] text-amber-700">Pulls authoritative cloud records without losing cloud data</p>
+                </div>
+                <button onclick="window.MashSettingsAppCtrl.rebuildCacheFromCloud()" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold cursor-pointer">Rebuild</button>
+              </div>
+
+              <div class="p-3 bg-red-50/60 border border-red-200 rounded-xl flex items-center justify-between">
+                <div>
+                  <h4 class="font-bold text-xs text-red-900">Factory Reset Local Storage</h4>
+                  <p class="text-[11px] text-red-700">Clears offline cache and resets MashOS preferences</p>
+                </div>
+                <button onclick="window.MashCore.recovery.factoryReset()" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold cursor-pointer">Factory Reset</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- About Section -->
+          <div id="set-pane-about" class="hidden space-y-6">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h3 class="text-base font-bold text-gray-900">About MashOS</h3>
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">v1.8.0 (2026)</span>
+            </div>
+
+            <!-- OS Header Card -->
+            <div class="p-5 bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl shadow-md space-y-4">
+              <div class="flex items-center space-x-4">
+                <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-3xl shadow-inner">
+                  🧬
+                </div>
+                <div>
+                  <h4 class="font-extrabold text-xl text-white tracking-tight">MashOS v1.8.0</h4>
+                  <p class="text-xs text-indigo-200">Cloud Web Operating Environment</p>
+                  <p class="text-[11px] text-gray-400 mt-0.5 font-mono">Kernel v1.8.0-virtual • Year 2026</p>
+                </div>
+              </div>
+              <p class="text-xs text-gray-300 leading-relaxed">
+                MashOS is an operating environment running inside your browser with authentic cloud filesystem operations, Google Workspace integrations, 3D gaming engines, and a full productivity suite.
+              </p>
+            </div>
+
+            <!-- Creator & Developer Profile Card -->
+            <div class="p-5 bg-white border border-gray-200 rounded-2xl shadow-sm space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center space-x-1.5">
+                  <i data-lucide="user-check" class="w-3.5 h-3.5 text-blue-600"></i>
+                  <span>Creator & Lead Architect</span>
+                </span>
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-100 text-emerald-800">Verified Author</span>
+              </div>
+
+              <div class="flex items-start space-x-4 pt-1">
+                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-purple-600 to-blue-600 flex items-center justify-center text-white font-bold text-xl shadow-md shrink-0">
+                  DM
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center space-x-2 flex-wrap">
+                    <h4 class="font-bold text-base text-gray-900">Darsh Mulgaonkar</h4>
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-purple-100 text-purple-700">13 year old (2026)</span>
+                  </div>
+                  
+                  <div class="mt-2 flex items-center space-x-2 text-xs text-gray-600">
+                    <i data-lucide="mail" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
+                    <a href="mailto:albus.severus.potter1239@gmail.com" class="text-blue-600 hover:underline truncate select-text">
+                      albus.severus.potter1239@gmail.com
+                    </a>
+                    <button onclick="navigator.clipboard?.writeText('albus.severus.potter1239@gmail.com');"
+                      title="Copy Email" class="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-gray-800 transition cursor-pointer">
+                      <i data-lucide="copy" class="w-3 h-3"></i>
+                    </button>
+                  </div>
+
+                  <p class="text-xs text-gray-500 mt-2 leading-relaxed">
+                    Designed and engineered by Darsh Mulgaonkar. Young builder pushing the boundaries of what web browsers can execute with modern TypeScript, WebGL 3D, and cloud computing.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- System Specifications Grid -->
+            <div class="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-3 text-xs">
+              <h5 class="font-bold text-gray-800 text-xs uppercase tracking-wider">System Specifications</h5>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] text-gray-600">
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">Edition:</span>
+                  <span class="font-semibold text-gray-800">MashOS 2026 Edition</span>
+                </div>
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">Kernel:</span>
+                  <span class="font-mono font-semibold text-gray-800">Sandbox v1.8.0</span>
+                </div>
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">Cloud Storage:</span>
+                  <span class="font-semibold text-emerald-600">Firebase Firestore</span>
+                </div>
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">Developer:</span>
+                  <span class="font-semibold text-gray-900">Darsh Mulgaonkar</span>
+                </div>
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">AI Assistant:</span>
+                  <span class="font-semibold text-indigo-600">ATLAS AI & Gemini</span>
+                </div>
+                <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
+                  <span class="text-gray-500">Graphics:</span>
+                  <span class="font-semibold text-gray-800">Three.js WebGL & Canvas 2D</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Notifications & Background Section -->
+          <div id="set-pane-notifications" class="hidden space-y-5">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">Notifications &amp; Background Runtime</h3>
+                <p class="text-xs text-gray-500">Configure desktop alerts, Do Not Disturb, workspace restoration, PWA installation, and desktop tray mode.</p>
+              </div>
+            </div>
+
+            <div class="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-3">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-bold text-gray-900">Real-Time Desktop Notifications</div>
+                  <div id="set-notif-perm-label" class="text-[11px] text-gray-500 mt-0.5">Checking permission status...</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="window.MashSettingsAppCtrl.enableDesktopNotifications()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer">
+                    Enable / Subscribe
+                  </button>
+                  <button onclick="window.MashSettingsAppCtrl.sendTestNotification()" class="px-3 py-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer">
+                    Test Alert
+                  </button>
+                </div>
+              </div>
+              <div id="set-notif-status-msg" class="hidden text-xs px-3 py-2 rounded-xl border"></div>
+              <div class="flex items-center justify-between pt-2 border-t border-gray-200">
+                <div>
+                  <div class="text-xs font-semibold text-gray-800">Do Not Disturb</div>
+                  <div class="text-[11px] text-gray-500">Silence desktop popups while still logging notifications in Notification Center.</div>
+                </div>
+                <input id="set-notif-dnd-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleDndFromSettings(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
+              </div>
+              <div class="flex items-center justify-between pt-2 border-t border-gray-200 text-[11px]">
+                <span id="set-push-status-label" class="text-gray-500">Web Push: Checking...</span>
+                <button id="set-push-unsub-btn" onclick="window.MashSettingsAppCtrl.disableWebPush()" class="hidden text-rose-600 hover:underline cursor-pointer font-medium">Unsubscribe Web Push</button>
+              </div>
+            </div>
+
+            <div class="p-4 bg-white border border-gray-200 rounded-2xl space-y-2.5">
+              <div class="text-xs font-bold text-gray-900">Per-Application Notification Preferences</div>
+              <div id="set-notif-app-prefs" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+            </div>
+
+            <div class="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <div class="text-xs font-bold text-gray-900">Background Work Permission</div>
+                    <span id="set-bg-perm-badge" class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">Permission Needed</span>
+                  </div>
+                  <div id="set-bg-perm-details" class="text-[11px] text-gray-500 mt-0.5">Checking browser background work permissions...</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button id="set-bg-perm-btn" onclick="window.MashSettingsAppCtrl.requestBackgroundWorkPermission()"
+                    class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0">
+                    Allow Background Work
+                  </button>
+                </div>
+              </div>
+              <div id="set-bg-perm-feedback" class="hidden text-xs px-3 py-2 rounded-xl border"></div>
+
+              <div class="text-xs font-bold text-gray-900 pt-2 border-t border-gray-200">Background &amp; Session Continuity</div>
+              <label class="flex items-center justify-between text-xs text-gray-700 cursor-pointer">
+                <span>Restore open windows &amp; workspace layout on startup</span>
+                <input id="set-bg-restore-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleRestoreWorkspace(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
+              </label>
+              <label class="flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
+                <div>
+                  <div>Background Cloud Sync (auto-refresh every 1 minute silently)</div>
+                  <div id="set-bg-sync-last" class="text-[10px] text-gray-500">Runs quietly without interrupting your work</div>
+                </div>
+                <input id="set-bg-sync-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleBackgroundSync(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
+              </label>
+              <label class="flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
+                <div>
+                  <div class="font-semibold text-gray-900">Atlas AI Voice System (All OS Launchers)</div>
+                  <div class="text-[10px] text-gray-500">Enable or disable the Atlas AI Voice waves bar &amp; live voice assistant across MashOS, Windows 11, and macOS</div>
+                </div>
+                <input id="set-atlas-voice-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleAtlasVoiceSystem(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
+              </label>
+              <div id="set-pwa-install-box" class="pt-2 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span id="set-pwa-status-text" class="text-gray-600">Checking PWA installability...</span>
+                <button id="set-pwa-install-btn" onclick="window.MashSettingsAppCtrl.triggerPwaInstall()" class="hidden px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer">
+                  Install MashOS App
+                </button>
+              </div>
+            </div>
+
+            <div class="p-4 bg-white border border-gray-200 rounded-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="text-xs font-bold text-gray-900">Desktop Wrapper (Tauri Shell)</div>
+                <span id="set-tauri-env-badge" class="text-[11px] font-medium text-gray-500">Web Browser Mode</span>
+              </div>
+              <label class="flex items-center justify-between text-xs text-gray-700">
+                <span>Keep running in system tray when closing window</span>
+                <input id="set-tauri-bg-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleTauriBackground(this.checked)" class="w-4 h-4 accent-blue-600" />
+              </label>
+              <label class="flex items-center justify-between text-xs text-gray-700 pt-2 border-t border-gray-200">
+                <span>Launch MashOS automatically on OS startup</span>
+                <input id="set-tauri-autostart-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleTauriAutostart(this.checked)" class="w-4 h-4 accent-blue-600" />
+              </label>
+              <p id="set-tauri-note" class="text-[11px] text-gray-500"></p>
+            </div>
+          </div>
+
+          <!-- Shortcuts Helper Section -->
+          <div id="set-pane-shortcuts" class="space-y-6 hidden">
+            <div class="flex items-center justify-between border-b pb-2">
+              <div>
+                <h3 class="text-base font-bold text-gray-900">Keyboard Shortcuts Guide</h3>
+                <p class="text-xs text-gray-500">Global shortcuts for app launching, quadrant snapping, and system actions</p>
+              </div>
+              <button onclick="window.MashSettingsAppCtrl.openShortcutsModal()"
+                class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center space-x-1.5 shadow-sm">
+                <i data-lucide="keyboard" class="w-3.5 h-3.5"></i>
+                <span>Open Shortcuts Modal</span>
+              </button>
+            </div>
+
+            <!-- Quadrant Snapping Quick Visual -->
+            <div class="p-4 bg-gradient-to-r from-blue-50 to-indigo-50/50 rounded-2xl border border-blue-200/80 space-y-2">
+              <div class="flex items-center space-x-2 text-xs font-bold text-blue-900">
+                <i data-lucide="layout" class="w-4 h-4 text-blue-600"></i>
+                <span>Screen Quadrant Snapping (Smooth Transitions)</span>
+              </div>
+              <p class="text-xs text-blue-800/80">Snap any active window with smooth CSS animations by dragging to screen corners or using Alt keys:</p>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px]">
+                <div class="p-2 bg-white rounded-xl border border-blue-200 shadow-xs flex flex-col items-center text-center">
+                  <span class="text-base mb-0.5">◰</span>
+                  <span class="font-bold text-gray-800">Top-Left</span>
+                  <span class="text-[10px] text-blue-600 font-semibold mt-0.5">Alt + 1</span>
+                </div>
+                <div class="p-2 bg-white rounded-xl border border-blue-200 shadow-xs flex flex-col items-center text-center">
+                  <span class="text-base mb-0.5">◳</span>
+                  <span class="font-bold text-gray-800">Top-Right</span>
+                  <span class="text-[10px] text-blue-600 font-semibold mt-0.5">Alt + 2</span>
+                </div>
+                <div class="p-2 bg-white rounded-xl border border-blue-200 shadow-xs flex flex-col items-center text-center">
+                  <span class="text-base mb-0.5">◱</span>
+                  <span class="font-bold text-gray-800">Bottom-Left</span>
+                  <span class="text-[10px] text-blue-600 font-semibold mt-0.5">Alt + 3</span>
+                </div>
+                <div class="p-2 bg-white rounded-xl border border-blue-200 shadow-xs flex flex-col items-center text-center">
+                  <span class="text-base mb-0.5">◲</span>
+                  <span class="font-bold text-gray-800">Bottom-Right</span>
+                  <span class="text-[10px] text-blue-600 font-semibold mt-0.5">Alt + 4</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- App Launcher Shortcuts -->
+            <div class="space-y-3">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Quick App Launchers</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Launch Notes</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + N</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Launch Terminal</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + T</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Open Files Explorer</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + E</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Launch Web Browser</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + B</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Open Code Studio</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + K</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Open Chat (Messaging)</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + Shift + M</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Documents Studio</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + D</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Spreadsheets</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + S</kbd>
+                </div>
+              </div>
+            </div>
+
+            <!-- Window & Navigation Actions -->
+            <div class="space-y-3">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Window & System Keys</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Snap Left Half / Right Half</span>
+                  <span class="space-x-1 font-mono text-[11px]">
+                    <kbd class="px-1.5 py-0.5 bg-white border rounded font-bold">Alt + ←</kbd>
+                    <kbd class="px-1.5 py-0.5 bg-white border rounded font-bold">Alt + →</kbd>
+                  </span>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Maximize / Restore</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Alt + ↑</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Spotlight Universal Search</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + Space</kbd>
+                </div>
+                <div class="flex items-center justify-between p-2.5 bg-gray-50 border rounded-xl">
+                  <span class="text-xs font-medium text-gray-700">Lock Session (macOS UI)</span>
+                  <kbd class="px-2 py-0.5 bg-white border border-gray-200 rounded font-mono text-[11px] font-bold text-gray-800 shadow-xs">Ctrl + L</kbd>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  },
+  onMount() {
+    (window as any).MashSettingsAppCtrl = {
+      openShortcutsModal() {
+        (window as any).ShortcutMgr?.openModal();
+      },
+
+      switchTab(tab: string) {
+        document.querySelectorAll('#mash-settings-main [id^="set-tab-"]').forEach(btn => {
+          btn.className = "w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5";
+        });
+        document.querySelectorAll('#mash-settings-main [id^="set-pane-"]').forEach(pane => {
+          pane.classList.add('hidden');
+        });
+
+        const activeBtn = document.getElementById(`set-tab-${tab}`);
+        const activePane = document.getElementById(`set-pane-${tab}`);
+        if (activeBtn) activeBtn.className = "w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 bg-blue-100/80 text-blue-900 transition cursor-pointer";
+        if (activePane) activePane.classList.remove('hidden');
+        if (tab === 'notifications') {
+          void this.refreshNotificationsPane();
+        }
+        refreshIcons(document.getElementById('mash-settings-main'));
+      },
+
+      async refreshNotificationsPane() {
+        const permEl = document.getElementById('set-notif-perm-label');
+        const perm = await notifications.getDesktopPermissionAsync();
+        const isTauriEnv = tauriBridge.isTauri();
+        if (permEl) {
+          permEl.textContent = isTauriEnv
+            ? perm === 'granted'
+              ? 'Native Desktop App notifications granted & active'
+              : perm === 'denied'
+                ? 'Blocked by OS — allow notifications for MashOS in System Settings'
+                : 'Desktop app notification permission not yet requested'
+            : perm === 'granted'
+              ? 'Browser desktop permission granted'
+              : perm === 'denied'
+                ? 'Blocked in browser site settings — enable notifications in browser address bar'
+                : perm === 'unsupported'
+                  ? 'Browser Notification API unavailable in this context'
+                  : 'Permission not yet requested';
+        }
+
+        const dndEl = document.getElementById('set-notif-dnd-toggle') as HTMLInputElement | null;
+        if (dndEl) dndEl.checked = notifications.isDnd();
+
+        const prefsContainer = document.getElementById('set-notif-app-prefs');
+        if (prefsContainer) {
+          prefsContainer.innerHTML = notifications.getManagedAppPrefs().map((a) => `
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-800 cursor-pointer">
+              <span>${escapeHTML(a.label)}</span>
+              <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="window.MashSettingsAppCtrl.toggleAppNotificationPref('${escapeHTML(a.id)}', this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
+            </label>
+          `).join('');
+        }
+
+        const pushLabel = document.getElementById('set-push-status-label');
+        const unsubBtn = document.getElementById('set-push-unsub-btn');
+        const subscribed = await notifications.isWebPushSubscribed();
+        if (pushLabel) {
+          pushLabel.textContent = tauriBridge.isTauri()
+            ? 'Push Transport: Tauri Native IPC'
+            : subscribed
+              ? 'Web Push: Subscribed (VAPID active)'
+              : 'Web Push: Not subscribed';
+        }
+        if (unsubBtn) unsubBtn.classList.toggle('hidden', !subscribed);
+
+        const bgDetails = await backgroundRuntime.getBackgroundPermissionDetails();
+        const bgBadge = document.getElementById('set-bg-perm-badge');
+        const bgDetailsEl = document.getElementById('set-bg-perm-details');
+        const bgBtn = document.getElementById('set-bg-perm-btn') as HTMLButtonElement | null;
+        if (bgBadge) {
+          bgBadge.textContent = bgDetails.granted ? 'Granted' : 'Permission Needed';
+          bgBadge.className = bgDetails.granted
+            ? 'inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200'
+            : 'inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200';
+        }
+        if (bgDetailsEl) {
+          const notifText = `Notifications: ${bgDetails.notificationPermission}`;
+          const persistText = `Persistent Storage: ${bgDetails.storagePersisted ? 'Granted' : 'Standard'}`;
+          const syncText = `Background Sync: ${bgDetails.swActive ? (bgDetails.backgroundSyncState === 'granted' ? 'Active' : 'Service Worker Ready') : bgDetails.backgroundSyncState}`;
+          bgDetailsEl.textContent = `${notifText} · ${persistText} · ${syncText}`;
+        }
+        if (bgBtn) {
+          bgBtn.textContent = bgDetails.granted ? 'Re-verify Permission' : 'Allow Background Work';
+        }
+
+        const restoreEl = document.getElementById('set-bg-restore-toggle') as HTMLInputElement | null;
+        if (restoreEl) restoreEl.checked = backgroundRuntime.isRestoreWorkspaceEnabled();
+        const syncEl = document.getElementById('set-bg-sync-toggle') as HTMLInputElement | null;
+        if (syncEl) syncEl.checked = backgroundRuntime.isBackgroundSyncEnabled();
+        const voiceEl = document.getElementById('set-atlas-voice-toggle') as HTMLInputElement | null;
+        if (voiceEl) voiceEl.checked = (window as any).AtlasVoice?.isSystemEnabled?.() !== false;
+        const syncLastEl = document.getElementById('set-bg-sync-last');
+        if (syncLastEl) {
+          const lastAt = backgroundRuntime.getLastBackgroundRefreshAt();
+          syncLastEl.textContent = lastAt > 0
+            ? `Runs quietly every 1 min · Last refreshed at ${new Date(lastAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+            : 'Runs quietly every 1 min without interrupting your work';
+        }
+
+        const installState = backgroundRuntime.getInstallState();
+        const pwaText = document.getElementById('set-pwa-status-text');
+        const pwaBtn = document.getElementById('set-pwa-install-btn');
+        if (pwaText) {
+          if (installState.isStandalone) {
+            pwaText.textContent = `Running as installed app · ${installState.online ? 'Online' : 'Offline Mode'}`;
+          } else if (installState.isIOS) {
+            pwaText.textContent = 'iOS Safari: Use Share -> Add to Home Screen to install MashOS.';
+          } else if (installState.canPromptInstall) {
+            pwaText.textContent = `Ready to install MashOS to your desktop · Service Worker ${installState.swReady ? 'Active' : 'Ready'}`;
+          } else {
+            pwaText.textContent = `Web Mode (${installState.online ? 'Online' : 'Offline'}) · Service Worker ${installState.swReady ? 'Active' : 'Registered on load'}`;
+          }
+        }
+        if (pwaBtn) pwaBtn.classList.toggle('hidden', !installState.canPromptInstall || installState.isStandalone);
+
+        const tauriBadge = document.getElementById('set-tauri-env-badge');
+        const tauriBg = document.getElementById('set-tauri-bg-toggle') as HTMLInputElement | null;
+        const tauriAuto = document.getElementById('set-tauri-autostart-toggle') as HTMLInputElement | null;
+        const tauriNote = document.getElementById('set-tauri-note');
+        const isTauri = tauriBridge.isTauri();
+        if (tauriBadge) tauriBadge.textContent = isTauri ? 'Tauri Desktop Active' : 'Web Browser Mode';
+        if (tauriBg) {
+          tauriBg.disabled = !isTauri;
+          tauriBg.checked = isTauri ? ((await tauriBridge.getBackgroundMode()) ?? true) : backgroundRuntime.isTauriBackgroundEnabled();
+        }
+        if (tauriAuto) {
+          tauriAuto.disabled = !isTauri;
+          tauriAuto.checked = isTauri ? ((await tauriBridge.getAutostart()) ?? false) : false;
+        }
+        if (tauriNote) {
+          tauriNote.textContent = isTauri
+            ? 'Tray minimize-on-close and OS startup launch are connected via native Tauri commands.'
+            : 'Tray hiding and OS login autostart only take effect when packaged in the Tauri desktop shell (src-tauri/).';
+        }
+      },
+
+      setNotifStatusMsg(tone: 'success' | 'error' | 'info', msg: string) {
+        const el = document.getElementById('set-notif-status-msg');
+        if (!el) return;
+        el.className = `text-xs px-3 py-2 rounded-xl border ${
+          tone === 'success'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            : tone === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-blue-50 border-blue-200 text-blue-800'
+        }`;
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      },
+
+      async enableDesktopNotifications() {
+        const res = await notifications.subscribeWebPush();
+        this.setNotifStatusMsg(res.ok ? 'success' : 'error', res.message);
+        await this.refreshNotificationsPane();
+      },
+
+      async disableWebPush() {
+        await notifications.unsubscribeWebPush();
+        this.setNotifStatusMsg('info', 'Unsubscribed from server Web Push alerts.');
+        await this.refreshNotificationsPane();
+      },
+
+      async sendTestNotification() {
+        const res = await notifications.sendTestNotification();
+        this.setNotifStatusMsg('info', res.message);
+      },
+
+      toggleDndFromSettings(checked: boolean) {
+        notifications.setDnd(checked);
+      },
+
+      toggleAppNotificationPref(appId: string, checked: boolean) {
+        notifications.setAppPref(appId, checked);
+      },
+
+      toggleRestoreWorkspace(checked: boolean) {
+        backgroundRuntime.setRestoreWorkspaceEnabled(checked);
+      },
+
+      toggleBackgroundSync(checked: boolean) {
+        backgroundRuntime.setBackgroundSyncEnabled(checked);
+      },
+
+      toggleAtlasVoiceSystem(checked: boolean) {
+        (window as any).AtlasVoice?.setSystemEnabled?.(checked, { notify: true, syncCloud: true });
+      },
+
+      async requestBackgroundWorkPermission() {
+        const btn = document.getElementById('set-bg-perm-btn') as HTMLButtonElement | null;
+        const feedback = document.getElementById('set-bg-perm-feedback');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await backgroundRuntime.requestBackgroundWorkPermission();
+          if (feedback) {
+            feedback.className = 'text-xs px-3 py-2 rounded-xl border bg-emerald-50 border-emerald-200 text-emerald-800';
+            feedback.textContent = `Background work enabled · Notifications: ${res.notificationPermission} · Persistent Storage: ${res.storagePersisted ? 'Granted' : 'Requested'}`;
+            feedback.classList.remove('hidden');
+          }
+          (window as any).MashCore?.notifications?.add(
+            'Background Work Allowed',
+            'MashOS background sync, storage persistence, and task continuity are now active.',
+            'success'
+          );
+          await this.refreshNotificationsPane();
+        } catch (err: any) {
+          if (feedback) {
+            feedback.className = 'text-xs px-3 py-2 rounded-xl border bg-rose-50 border-rose-200 text-rose-800';
+            feedback.textContent = err?.message || 'Unable to grant background work permission in this browser context.';
+            feedback.classList.remove('hidden');
+          }
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      },
+
+      async triggerPwaInstall() {
+        const outcome = await backgroundRuntime.promptInstall();
+        if (outcome === 'accepted') {
+          this.setNotifStatusMsg('success', 'MashOS installation started.');
+        }
+        await this.refreshNotificationsPane();
+      },
+
+      async toggleTauriBackground(checked: boolean) {
+        await backgroundRuntime.setTauriBackgroundEnabled(checked);
+      },
+
+      async toggleTauriAutostart(checked: boolean) {
+        await tauriBridge.setAutostart(checked);
+      },
+
+      async syncEverythingNow() {
+        const notifs = (window as any).MashCore?.notifications;
+        if (isVmSandboxMode()) {
+          notifs?.add('Isolated VM Sandbox', 'Host cloud sync is disabled inside virtual machine frames.', 'info');
+          return;
+        }
+        if (!auth?.currentUser || !navigator.onLine) {
+          notifs?.add('Cloud Sync Unavailable', !navigator.onLine ? 'You are currently offline.' : 'Sign in with a cloud account to sync.', 'warning');
+          return;
+        }
+        const [fsOk, stateOk] = await Promise.all([
+          filesystem.syncToCloud(true),
+          userCloudSync.syncAllUp(true)
+        ]);
+        const stickyCtrl = (window as any).MashStickyCtrl || (window as any).MashStickyNotesCtrl;
+        await Promise.allSettled([
+          (window as any).MashChatCtrl?.forceCloudResync?.(),
+          (window as any).MashContactsCtrl?.forceCloudSync
+            ? (window as any).MashContactsCtrl.forceCloudSync()
+            : syncContactsFromCloudNow(),
+          (window as any).MashCalendarCtrl?.syncCloud
+            ? (window as any).MashCalendarCtrl.syncCloud()
+            : syncCalendarCloudNow(),
+          stickyCtrl?.syncCloud
+            ? stickyCtrl.syncCloud()
+            : syncStickyNotesCloudNow(),
+          notifications.syncFromCloud()
+        ]);
+        if (!fsOk || !stateOk) {
+          notifs?.add('Cloud Sync Incomplete', 'Some cloud records could not upload. Please verify your connection.', 'error');
+        } else {
+          notifs?.add('Cloud Sync Complete', 'All settings, widgets, desktop layout, files, and app data are synced to Firestore.', 'success');
+        }
+      },
+
+      async syncFilesToCloud() {
+        const notifs = (window as any).MashCore?.notifications;
+        if (isVmSandboxMode()) {
+          notifs?.add('Isolated VM Sandbox', 'Host cloud sync is disabled inside virtual machine frames.', 'info');
+          return;
+        }
+        if (!auth?.currentUser || !navigator.onLine) {
+          notifs?.add('Cloud Filesystem', !navigator.onLine ? 'Cannot sync while offline.' : 'Sign in with a cloud account to sync files.', 'warning');
+          return;
+        }
+        const ok = await filesystem.syncToCloud(true);
+        if (!ok) {
+          notifs?.add('Cloud Filesystem', 'Sync failed or another sync is in progress.', 'error');
+        }
+      },
+
+      async restoreFilesFromCloud() {
+        const notifs = (window as any).MashCore?.notifications;
+        if (isVmSandboxMode()) {
+          notifs?.add('Isolated VM Sandbox', 'Host cloud restore is disabled inside virtual machine frames.', 'info');
+          return;
+        }
+        if (!auth?.currentUser || !navigator.onLine) {
+          notifs?.add('Cloud Restore', !navigator.onLine ? 'Cannot restore while offline.' : 'Sign in with a cloud account to restore from cloud.', 'warning');
+          return;
+        }
+        const ok = await filesystem.loadFromCloud();
+        notifs?.add('Cloud Filesystem', ok ? 'Restored files from Firestore Cloud.' : 'Unable to restore files from cloud.', ok ? 'info' : 'error');
+      },
+
+      async rebuildCacheFromCloud() {
+        const notifs = (window as any).MashCore?.notifications;
+        if (isVmSandboxMode()) {
+          notifs?.add('Isolated VM Sandbox', 'Cloud cache rebuild is disabled inside virtual machine frames.', 'info');
+          return;
+        }
+        if (!auth?.currentUser || !navigator.onLine) {
+          notifs?.add('Cache Rebuild', !navigator.onLine ? 'Cannot refresh cache while offline.' : 'Sign in with a cloud account to pull cloud records.', 'warning');
+          return;
+        }
+        const [fsOk, stateOk] = await Promise.all([
+          filesystem.loadFromCloud(),
+          userCloudSync.syncAllDown()
+        ]);
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          const activePane = document.querySelector('#mash-settings-main [id^="set-pane-"]:not(.hidden)')?.id?.replace('set-pane-', '') || 'recovery';
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab(activePane);
+        }
+        notifs?.add('Cloud Sync Refreshed', fsOk || stateOk ? 'Pulled latest settings, widgets, files, and app state from Firestore.' : 'Cloud refresh failed.', fsOk || stateOk ? 'success' : 'error');
+      },
+
+      selectedEmoji: null as string | null,
+      selectedPhotoUrl: null as string | null,
+
+      selectEmoji(emoji: string) {
+        this.selectedEmoji = emoji;
+        this.selectedPhotoUrl = null;
+        const avatarEl = document.getElementById('settings-profile-preview-avatar');
+        if (avatarEl) {
+          avatarEl.innerHTML = `<span class="text-3xl">${escapeHTML(emoji)}</span>`;
+        }
+        const photoInput = document.getElementById('profile-input-photourl') as HTMLInputElement | null;
+        if (photoInput) photoInput.value = '';
+      },
+
+      handlePhotoUpload(fileInput: HTMLInputElement) {
+        const file = fileInput.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const res = e.target?.result as string;
+          if (res && isSafeImageUrl(res)) {
+            this.selectedPhotoUrl = res;
+            this.selectedEmoji = null;
+            const photoInput = document.getElementById('profile-input-photourl') as HTMLInputElement | null;
+            if (photoInput) photoInput.value = res.substring(0, 40) + '... (data URL)';
+            const avatarEl = document.getElementById('settings-profile-preview-avatar');
+            if (avatarEl) {
+              avatarEl.innerHTML = `<img src="${escapeHTML(res)}" class="w-full h-full object-cover" alt="avatar" />`;
+            }
+          } else {
+            (window as any).MashCore?.notifications?.add('Invalid Image', 'Please upload a PNG, JPG, GIF, or WebP raster image.', 'warning');
+          }
+        };
+        reader.readAsDataURL(file);
+      },
+
+      setEmailVerifyFeedback(tone: 'success' | 'info' | 'error', msg: string) {
+        const el = document.getElementById('settings-email-verify-feedback');
+        if (!el) return;
+        if (!msg) {
+          el.textContent = '';
+          el.classList.add('hidden');
+          return;
+        }
+        el.className = `mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
+          tone === 'success'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            : tone === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-sky-50 border-sky-200 text-sky-800'
+        }`;
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      },
+
+      markEmailVerifiedInUI() {
+        const controls = document.getElementById('settings-email-verify-controls');
+        if (controls) {
+          controls.innerHTML = `
+            <span id="settings-email-verify-badge" class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+              <i data-lucide="badge-check" class="w-3 h-3"></i>
+              <span>✓ Email Verified</span>
+            </span>
+          `;
+          refreshIcons(controls);
+        }
+      },
+
+      async verifyEmailOnce() {
+        const btn = document.getElementById('settings-verify-email-btn') as HTMLButtonElement | null;
+        const email = auth?.currentUser?.email || '';
+        if (!email || !isStrictEmailAddress(email)) {
+          this.setEmailVerifyFeedback('error', 'Sign in with a valid personal email address to verify your email.');
+          return;
+        }
+        if (btn) btn.disabled = true;
+        try {
+          await authManager.sendOptionalVerificationEmail();
+          if (authManager.isFirebaseEmailVerified()) {
+            this.markEmailVerifiedInUI();
+            this.setEmailVerifyFeedback('success', `${email} is verified.`);
+            (window as any).MashCore?.notifications?.add('Email Verified', `${email} has been verified.`, 'success');
+            return;
+          }
+          this.setEmailVerifyFeedback(
+            'success',
+            `Verification link sent to ${email}. Open the link in your inbox, then return here or click Check Status.`
+          );
+          (window as any).MashCore?.notifications?.add(
+            'Verification Email Sent',
+            `Firebase sent a verification link to ${email}.`,
+            'success'
+          );
+        } catch (err: any) {
+          this.setEmailVerifyFeedback('error', err?.message || 'Could not send Firebase verification email.');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      },
+
+      async checkOptionalEmailVerification(silent = false) {
+        const btn = document.getElementById('settings-check-verify-btn') as HTMLButtonElement | null;
+        if (btn) btn.disabled = true;
+        try {
+          const verified = await authManager.refreshOptionalEmailVerification();
+          if (verified) {
+            this.markEmailVerifiedInUI();
+            this.setEmailVerifyFeedback('success', 'Your email address is now verified!');
+            (window as any).MashCore?.notifications?.add('Email Verified', 'Your account email is verified.', 'success');
+          } else if (!silent) {
+            this.setEmailVerifyFeedback('info', 'Still unverified — click the link in your email inbox, then click Check Status.');
+          }
+        } catch (err: any) {
+          if (!silent) {
+            this.setEmailVerifyFeedback('error', err?.message || 'Could not check verification status.');
+          }
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      },
+
+      async sendPasswordReset() {
+        const email = auth?.currentUser?.email || authManager.getCurrentUser()?.email || '';
+        if (!email || !isStrictEmailAddress(email)) {
+          (window as any).MashCore?.notifications?.add('Password Reset', 'Add a valid personal email address to reset your password via Firebase.', 'warning');
+          return;
+        }
+        try {
+          await authManager.sendFirebasePasswordReset(email);
+          (window as any).MashCore?.notifications?.add('Password Reset Sent', `Firebase sent a password reset link to ${email}.`, 'success');
+        } catch (err: any) {
+          (window as any).MashCore?.notifications?.add('Password Reset Error', err?.message || 'Could not send Firebase password reset email.', 'error');
+        }
+      },
+
+      copyUserId() {
+        const val = (document.getElementById('profile-display-userid')?.innerText || (document.getElementById('profile-input-userid') as HTMLInputElement)?.value || '').trim();
+        if (val) {
+          navigator.clipboard?.writeText(val);
+        }
+      },
+
+      async saveProfile() {
+        const statusEl = document.getElementById('profile-save-status');
+        if (isVmSandboxMode()) {
+          if (statusEl) {
+            statusEl.innerText = "Profile edits are disabled inside isolated Guest VM frames.";
+            statusEl.className = "text-xs py-1.5 px-3 rounded-lg font-medium bg-amber-100 text-amber-800";
+            statusEl.classList.remove('hidden');
+          }
+          return;
+        }
+        const fullname = (document.getElementById('profile-input-fullname') as HTMLInputElement)?.value.trim();
+        const email = (document.getElementById('profile-input-email') as HTMLInputElement)?.value.trim();
+        const customUrl = (document.getElementById('profile-input-photourl') as HTMLInputElement)?.value.trim();
+
+        if (!fullname) {
+          if (statusEl) {
+            statusEl.innerText = "Please enter a valid display name.";
+            statusEl.className = "text-xs py-1.5 px-3 rounded-lg font-medium bg-red-100 text-red-800";
+            statusEl.classList.remove('hidden');
+          }
+          return;
+        }
+
+        if (email && !isStrictEmailAddress(email)) {
+          if (statusEl) {
+            statusEl.innerText = "Please enter a valid email address (e.g. name@example.com), not plain text or words.";
+            statusEl.className = "text-xs py-1.5 px-3 rounded-lg font-medium bg-red-100 text-red-800";
+            statusEl.classList.remove('hidden');
+          }
+          return;
+        }
+
+        try {
+          const updates: any = {
+            fullname,
+            email: email || undefined
+          };
+
+          if (this.selectedPhotoUrl) {
+            updates.photoURL = this.selectedPhotoUrl;
+            updates.emoji = undefined;
+          } else if (customUrl && !customUrl.startsWith('data:') && !customUrl.includes('... (data URL)')) {
+            updates.photoURL = customUrl;
+            updates.emoji = undefined;
+          } else if (this.selectedEmoji) {
+            updates.emoji = this.selectedEmoji;
+            updates.photoURL = undefined;
+          }
+
+          const currentUserId = (window as any).MashCore?.auth?.getCurrentUser()?.userId || authManager.getCurrentUser()?.userId || '';
+          if (!currentUserId || !/^MO\d{4}$/.test(currentUserId)) {
+            throw new Error('Sign in with a verified cloud account before updating your profile.');
+          }
+          await (window as any).MashCore?.auth?.updateProfile(updates);
+
+          if (statusEl) {
+            statusEl.innerText = "✓ Profile updated successfully! MashOS ID: " + currentUserId + " (Permanent)";
+            statusEl.className = "text-xs py-1.5 px-3 rounded-lg font-medium bg-emerald-100 text-emerald-800";
+            statusEl.classList.remove('hidden');
+          }
+
+          // Update preview card
+          const nameEl = document.getElementById('settings-profile-preview-name');
+          const emailEl = document.getElementById('settings-profile-preview-email');
+          const idEl = document.getElementById('settings-profile-preview-id');
+          if (nameEl) nameEl.innerText = fullname;
+          if (emailEl) emailEl.innerText = email;
+          if (idEl) idEl.innerText = currentUserId;
+        } catch (err: any) {
+          if (statusEl) {
+            statusEl.innerText = err.message || "Failed to update profile";
+            statusEl.className = "text-xs py-1.5 px-3 rounded-lg font-medium bg-red-100 text-red-800";
+            statusEl.classList.remove('hidden');
+          }
+        }
+      },
+
+      changeTheme(t: string) {
+        settings.applyTheme(t);
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab('appearance');
+        }
+      },
+
+      updateThemeBuilderPreviewDom() {
+        const previewWin = document.getElementById('tb-preview-window');
+        const previewCta = document.getElementById('tb-preview-cta');
+        const previewAmbient = document.getElementById('tb-preview-ambient');
+        const previewMeta = document.getElementById('tb-preview-meta');
+        const accentLabel = document.getElementById('tb-accent-hex-label');
+        const blurLabel = document.getElementById('tb-blur-value-label');
+        const opacityLabel = document.getElementById('tb-opacity-value-label');
+        const blurPx = Math.round(settings.blurIntensity);
+        const opacityPct = Math.round(settings.glassOpacity * 100);
+        const rgb = settings.theme === 'light' ? '248, 250, 255' : '20, 22, 30';
+
+        if (previewWin) {
+          previewWin.style.background = `rgba(${rgb}, ${settings.glassOpacity.toFixed(2)})`;
+          previewWin.style.backdropFilter = `blur(${blurPx}px)`;
+          (previewWin.style as any).webkitBackdropFilter = `blur(${blurPx}px)`;
+        }
+        if (previewCta) {
+          previewCta.style.backgroundColor = settings.accentColor;
+        }
+        if (previewAmbient) {
+          previewAmbient.style.background = `radial-gradient(circle at 22% 30%, ${settings.accentColor}, transparent 55%), radial-gradient(circle at 82% 72%, #38bdf8, transparent 50%)`;
+        }
+        if (previewMeta) {
+          previewMeta.textContent = `${blurPx}px · ${opacityPct}%`;
+        }
+        if (accentLabel) {
+          accentLabel.textContent = settings.accentColor.toUpperCase();
+        }
+        if (blurLabel) {
+          blurLabel.textContent = `${blurPx}px`;
+        }
+        if (opacityLabel) {
+          opacityLabel.textContent = `${opacityPct}%`;
+        }
+      },
+
+      previewAccentColor(hex: string) {
+        settings.applyAccentColor(hex, false);
+        this.updateThemeBuilderPreviewDom();
+      },
+
+      setAccentColor(hex: string) {
+        settings.applyAccentColor(hex, true);
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab('appearance');
+        }
+      },
+
+      previewBlurIntensity(px: number) {
+        settings.applyBlurIntensity(px, false);
+        this.updateThemeBuilderPreviewDom();
+      },
+
+      commitBlurIntensity(px: number) {
+        settings.applyBlurIntensity(px, true);
+        this.updateThemeBuilderPreviewDom();
+      },
+
+      previewGlassOpacity(pct: number) {
+        settings.applyGlassOpacity(pct, false);
+        this.updateThemeBuilderPreviewDom();
+      },
+
+      commitGlassOpacity(pct: number) {
+        settings.applyGlassOpacity(pct, true);
+        this.updateThemeBuilderPreviewDom();
+      },
+
+      resetThemeBuilder() {
+        settings.resetThemeBuilder();
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab('appearance');
+        }
+      },
+
+      toggleSfxEnabled(checked: boolean) {
+        soundSystem.setSoundEffectsEnabled(checked);
+        if (checked) soundSystem.playClickSound();
+      },
+
+      toggleAudioMute() {
+        soundSystem.toggleMute();
+        const btn = document.getElementById('set-audio-mute-btn');
+        if (btn) {
+          const muted = soundSystem.isMutedState();
+          btn.textContent = muted ? 'Unmute Audio' : 'Mute Audio';
+          btn.className = `px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${
+            muted ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+          }`;
+        }
+      },
+
+      previewMasterVolume(pct: number) {
+        soundSystem.setVolume(pct / 100, true);
+        const lbl = document.getElementById('set-master-volume-label');
+        if (lbl) lbl.textContent = `${Math.round(soundSystem.getRawVolume() * 100)}%`;
+      },
+
+      commitMasterVolume(pct: number) {
+        soundSystem.setVolume(pct / 100, false);
+        const lbl = document.getElementById('set-master-volume-label');
+        if (lbl) lbl.textContent = `${Math.round(soundSystem.getRawVolume() * 100)}%`;
+        const muteBtn = document.getElementById('set-audio-mute-btn');
+        if (muteBtn) {
+          const muted = soundSystem.isMutedState();
+          muteBtn.textContent = muted ? 'Unmute Audio' : 'Mute Audio';
+          muteBtn.className = `px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${
+            muted ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+          }`;
+        }
+      },
+
+      testSfx(kind: 'click' | 'minimize' | 'error') {
+        if (kind === 'click') soundSystem.playClickSound();
+        else if (kind === 'minimize') soundSystem.playMinimizeSound();
+        else soundSystem.playErrorSound();
+      },
+
+      changeWallpaper(url: string) {
+        settings.applyWallpaper(url);
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab('wallpaper');
+        }
+      },
+
+      applyCustomWallpaper() {
+        const input = document.getElementById('custom-wallpaper-input') as HTMLInputElement | null;
+        const url = input?.value.trim() || '';
+        if (!url) return;
+        if (!isSafeImageUrl(url)) {
+          (window as any).MashCore?.notifications?.add("Invalid URL", "Wallpaper URL must be a valid https://, http://, or raster image data URL.", 'error');
+          return;
+        }
+        settings.applyWallpaper(url);
+        const winBody = document.getElementById('win-body-settings');
+        if (winBody) {
+          winBody.innerHTML = settingsApp.render();
+          refreshIcons(winBody);
+          this.switchTab('wallpaper');
+        }
+      },
+
+      changeIconSize(size: 'small' | 'medium' | 'large') {
+        settings.applyIconSize(size);
+        (window as any).MashSettings?.apply(size);
+      },
+
+      changeWindowControlStyle(style: 'macos' | 'windows11') {
+        settings.applyWindowControlStyle(style);
+
+        // Update cards in settings UI
+        const macosCard = document.getElementById('winstyle-card-macos');
+        const win11Card = document.getElementById('winstyle-card-windows11');
+        const macosCheck = document.getElementById('winstyle-check-macos');
+        const win11Check = document.getElementById('winstyle-check-windows11');
+
+        if (macosCard && win11Card) {
+          if (style === 'macos') {
+            macosCard.className = "p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md border-sky-500 bg-sky-50/50 shadow-xs";
+            win11Card.className = "p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md border-gray-200 bg-white hover:bg-gray-50";
+            macosCheck?.classList.remove('hidden');
+            win11Check?.classList.add('hidden');
+          } else {
+            win11Card.className = "p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md border-sky-500 bg-sky-50/50 shadow-xs";
+            macosCard.className = "p-4 rounded-2xl border-2 cursor-pointer transition hover:shadow-md border-gray-200 bg-white hover:bg-gray-50";
+            win11Check?.classList.remove('hidden');
+            macosCheck?.classList.add('hidden');
+          }
+        }
+      },
+
+      toggleNativeGestures(enabled: boolean) {
+        settings.applyNativeGestures(enabled);
+      }
+    };
+
+    const existingFocusHandler = (window as any).__mashSettingsFocusVerifyHandler;
+    if (existingFocusHandler) {
+      window.removeEventListener('focus', existingFocusHandler);
+    }
+    const focusHandler = () => {
+      if (
+        document.getElementById('settings-verify-email-btn') &&
+        auth?.currentUser &&
+        !authManager.isFirebaseEmailVerified()
+      ) {
+        void (window as any).MashSettingsAppCtrl?.checkOptionalEmailVerification?.(true);
+      }
+    };
+    (window as any).__mashSettingsFocusVerifyHandler = focusHandler;
+    window.addEventListener('focus', focusHandler);
+  }
+};

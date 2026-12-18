@@ -1,0 +1,103 @@
+/**
+ * MashOS v1.8.0 Main Entrypoint
+ */
+import './index.css';
+import { mashCore, mashUI } from './core/mashcore.ts';
+import { filesystem } from './core/filesystem.ts';
+import { settings } from './core/settings.ts';
+import { openFileInApp } from './core/fileAssociations.ts';
+
+import { soundSystem } from './core/soundSystem.ts';
+import { processManager } from './core/processManager.ts';
+import { shellEngine } from './core/shellEngine.ts';
+import { desktopManager } from './core/desktopManager.ts';
+import { lockScreenManager } from './core/lockScreen.ts';
+import { desktopWidgetManager } from './core/widgetManager.ts';
+import { weatherService } from './core/weatherService.ts';
+import { shortcutManager } from './core/shortcutManager.ts';
+import { gestureManager } from './core/gestureManager.ts';
+import { chatEngine } from './core/chatEngine.ts';
+import { backgroundRuntime } from './core/backgroundRuntime.ts';
+import { automateEngine } from './core/automateEngine.ts';
+import { wirelessService } from './core/wirelessService.ts';
+import { atlasVoice } from './core/atlasVoice.ts';
+import { isVmSandboxMode } from './core/vmSandbox.ts';
+
+// Attach to window for backwards compatibility with HTML inline handlers
+(window as any).AtlasVoice = atlasVoice;
+(window as any).MashCore = mashCore;
+(window as any).MashUI = mashUI;
+(window as any).filesystem = filesystem;
+(window as any).soundSystem = soundSystem;
+(window as any).processManager = processManager;
+(window as any).shellEngine = shellEngine;
+(window as any).DesktopMgr = desktopManager;
+(window as any).LockScreenMgr = lockScreenManager;
+(window as any).DesktopWidgetMgr = desktopWidgetManager;
+(window as any).WeatherService = weatherService;
+(window as any).ShortcutMgr = shortcutManager;
+(window as any).MashGestureMgr = gestureManager;
+(window as any).MashChatEngine = chatEngine;
+(window as any).MashChatCtrl = chatEngine.getController();
+(window as any).MashWireless = wirelessService;
+(window as any).MashSettings = {
+  apply(size: 'small' | 'medium' | 'large') {
+    settings.applyIconSize(size);
+  },
+  set(size: 'small' | 'medium' | 'large') {
+    settings.applyIconSize(size);
+  },
+  load() {
+    settings.load();
+  }
+};
+
+(window as any).setMashIconSize = (size: 'small' | 'medium' | 'large') => {
+  (window as any).MashSettings.set(size);
+};
+
+// Global open helper
+(window as any).openFileInMashOS = openFileInApp;
+
+// Auto-boot once DOM is ready
+function bootMashOS() {
+  // Apply saved theme and icon scale
+  settings.load();
+
+  // Initialize UI & background components
+  mashUI.init();
+  gestureManager.init();
+  lockScreenManager.init();
+  backgroundRuntime.init();
+  automateEngine.init();
+  wirelessService.init();
+  atlasVoice.init();
+
+  // Boot immediately inside VirtualOS VM sandbox frame without 5-second splash delay
+  const startupScreen = document.getElementById('startup-screen');
+  if (isVmSandboxMode()) {
+    startupScreen?.classList.add('hidden');
+    document.getElementById('lock-screen')?.classList.add('hidden');
+    document.getElementById('auth-screen')?.classList.add('hidden');
+    document.getElementById('os-container')?.classList.remove('hidden');
+    return;
+  }
+
+  // 5-second Starting Splash Screen with DNA animation
+  if (startupScreen) {
+    setTimeout(() => {
+      startupScreen.style.transition = 'opacity 0.6s ease-out, transform 0.6s ease-out';
+      startupScreen.style.opacity = '0';
+      startupScreen.style.transform = 'scale(1.04)';
+      setTimeout(() => {
+        startupScreen.classList.add('hidden');
+      }, 600);
+    }, 5000);
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', bootMashOS);
+} else {
+  bootMashOS();
+}

@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          if (params.get('vmSandbox') !== '1') return;
+          window.__MASHOS_VM_SANDBOX__ = true;
+          function createIsolatedStorage() {
+            var store = new Map();
+            return {
+              get length() { return store.size; },
+              clear: function () { store.clear(); },
+              getItem: function (k) { var key = String(k); return store.has(key) ? store.get(key) : null; },
+              key: function (i) { var keys = Array.from(store.keys()); return (i >= 0 && i < keys.length) ? keys[i] : null; },
+              removeItem: function (k) { store.delete(String(k)); },
+              setItem: function (k, v) { store.set(String(k), String(v)); }
+            };
+          }
+          var isoLocal = createIsolatedStorage();
+          var isoSession = createIsolatedStorage();
+          try {
+            Object.defineProperty(window, 'localStorage', { configurable: true, enumerable: true, get: function () { return isoLocal; } });
+          } catch (e) {}
+          try {
+            Object.defineProperty(window, 'sessionStorage', { configurable: true, enumerable: true, get: function () { return isoSession; } });
+          } catch (e) {}
+        } catch (e) {}
+      })();
+    </script>
+    <title>MashOS v1.8.0 - Cloud Web Operating Environment</title>
+    <meta name="description" content="Cloud-based web operating system featuring real virtual filesystem, productivity apps, and window manager." />
+    <meta property="og:title" content="MashOS v1.8.0 - Cloud Web Operating Environment" />
+    <meta property="og:description" content="Cloud-based web operating system featuring real virtual filesystem, productivity apps, and window manager." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#090d16" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="MashOS" />
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Leaflet Interactive Maps CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <!-- Primary Tailwind Stylesheet (prevents FOUC/unstyled overlays on boot & restart) -->
+    <link rel="stylesheet" href="/src/index.css" />
+
+    <style>
+        /* MashOS Design Tokens */
+        :root {
+            --mash-font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+            --mash-mono: "SF Mono", "Fira Code", "Courier New", monospace;
+            --bg-glass-light: rgba(255, 255, 255, 0.78);
+            --bg-glass-dark: rgba(20, 22, 30, 0.78);
+            --border-glass-light: rgba(255, 255, 255, 0.4);
+            --border-glass-dark: rgba(255, 255, 255, 0.12);
+            --accent-color: #3b82f6;
+            --mash-accent: #3b82f6;
+            --mash-accent-rgb: 59, 130, 246;
+            --mash-accent-soft: rgba(59, 130, 246, 0.16);
+            --mash-blur: 24px;
+            --mash-glass-opacity: 0.78;
+            --mash-icon-scale: 1;
+        }
+
+        body {
+            font-family: var(--mash-font);
+            user-select: none;
+            overflow: hidden;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .font-mono-mash { font-family: var(--mash-mono); }
+
+        /* Glassmorphism Classes */
+        .glass {
+            background: var(--bg-glass-light);
+            backdrop-filter: blur(var(--mash-blur));
+            -webkit-backdrop-filter: blur(var(--mash-blur));
+            border: 1px solid var(--border-glass-light);
+        }
+
+        .glass-dark {
+            background: var(--bg-glass-dark);
+            backdrop-filter: blur(var(--mash-blur));
+            -webkit-backdrop-filter: blur(var(--mash-blur));
+            border: 1px solid var(--border-glass-dark);
+        }
+
+        .glass-dock {
+            background: rgba(255, 255, 255, calc(var(--mash-glass-opacity) * 0.34));
+            backdrop-filter: blur(var(--mash-blur));
+            -webkit-backdrop-filter: blur(var(--mash-blur));
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.25);
+        }
+
+        /* Themes Override Classes (colors/opacity managed by SettingsManager CSS tokens) */
+        body.theme-light { color: #1e293b; }
+
+        /* Icon scaling */
+        body.icon-small { --mash-icon-scale: .85; }
+        body.icon-medium { --mash-icon-scale: 1; }
+        body.icon-large { --mash-icon-scale: 1.2; }
+        body.icon-small .lucide { transform: scale(.9); }
+        body.icon-large .lucide { transform: scale(1.15); }
+
+        /* Custom Scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(150, 150, 150, 0.5); }
+
+        /* Animations */
+        .animate-pop { animation: popIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes popIn {
+            0% { opacity: 0; transform: scale(0.94) translateY(-8px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
+
+        .window-shadow { box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.45), 0 0 1px rgba(0,0,0,0.3); }
+
+        .draggable-window {
+            position: absolute;
+            box-sizing: border-box;
+            pointer-events: auto;
+            transform-origin: center center;
+            will-change: transform, opacity, width, height, top, left;
+            transition:
+                width 0.32s cubic-bezier(0.22, 1.28, 0.36, 1),
+                height 0.32s cubic-bezier(0.22, 1.28, 0.36, 1),
+                top 0.32s cubic-bezier(0.22, 1.28, 0.36, 1),
+                left 0.32s cubic-bezier(0.22, 1.28, 0.36, 1),
+                transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+                opacity 0.22s ease;
+        }
+
+        .draggable-window.dragging {
+            transition: none !important;
+        }
+
+        .draggable-window.win-spring-entering {
+            opacity: 0;
+            transform: scale(0.86) translateY(18px);
+        }
+
+        .draggable-window.win-spring-minimizing {
+            opacity: 0 !important;
+            transform: scale(0.55) translateY(60px) !important;
+            pointer-events: none !important;
+        }
+
+        .draggable-window.win-spring-closing {
+            opacity: 0 !important;
+            transform: scale(0.82) translateY(10px) !important;
+            pointer-events: none !important;
+            transition: transform 0.2s cubic-bezier(0.4, 0, 1, 1), opacity 0.18s ease !important;
+        }
+
+        /* Critical Fullscreen Overlay Fallbacks */
+        #startup-screen, #shutdown-screen, #restart-screen, #msdos-boot-menu, #auth-screen {
+            position: fixed;
+            inset: 0;
+        }
+
+        /* Prevent iframes from capturing pointer events during window drag/resize */
+        body.is-dragging-window iframe,
+        body.is-resizing-window iframe {
+            pointer-events: none !important;
+        }
+
+        /* Windows 11 Makeover Launcher Layout */
+        body.launcher-win11 header {
+            top: auto !important;
+            bottom: 0 !important;
+            height: 48px !important;
+            border-top: 1px solid rgba(255, 255, 255, 0.12) !important;
+            border-bottom: none !important;
+            box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.45) !important;
+        }
+        body.launcher-win11 aside {
+            display: none !important;
+        }
+        body.launcher-win11 #workspace {
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 48px !important;
+            padding: 16px !important;
+        }
+        body.launcher-win11 #win11-start-menu {
+            top: auto !important;
+            bottom: 56px !important;
+            left: 50% !important;
+            transform: translateX(-50%) !important;
+            width: 580px !important;
+            max-width: calc(100vw - 1.5rem) !important;
+            border-radius: 1.25rem !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+        }
+
+        /* macOS Makeover Launcher Layout */
+        body.launcher-macos header {
+            height: 28px !important;
+            background: rgba(18, 18, 20, 0.65) !important;
+            backdrop-filter: blur(24px) !important;
+            -webkit-backdrop-filter: blur(24px) !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.15) !important;
+        }
+        body.launcher-macos aside {
+            top: auto !important;
+            bottom: 12px !important;
+            left: 0 !important;
+            right: 0 !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            translate: none !important;
+            transform: none !important;
+            width: fit-content !important;
+            max-width: calc(100vw - 24px) !important;
+            height: 68px !important;
+            flex-direction: row !important;
+            padding: 6px 14px !important;
+            border-radius: 24px !important;
+            background: rgba(255, 255, 255, 0.22) !important;
+            backdrop-filter: blur(35px) !important;
+            -webkit-backdrop-filter: blur(35px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.3) !important;
+            box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35) !important;
+            overflow: visible !important;
+        }
+        body.launcher-macos aside #dock-apps-container {
+            flex-direction: row !important;
+            align-items: center !important;
+            column-gap: 8px !important;
+            width: auto !important;
+        }
+        body.launcher-macos aside > div:last-child {
+            flex-direction: row !important;
+            align-items: center !important;
+            padding-top: 0 !important;
+            padding-left: 12px !important;
+            border-top: none !important;
+            border-left: 1px solid rgba(255, 255, 255, 0.25) !important;
+            column-gap: 8px !important;
+            margin-left: 8px !important;
+            width: auto !important;
+        }
+        body.launcher-macos #workspace {
+            top: 28px !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 78px !important;
+            padding: 16px !important;
+        }
+        body.launcher-macos #start-menu {
+            top: 32px !important;
+            left: 12px !important;
+            border-radius: 1.25rem !important;
+        }
+
+        /* DNA / Spinner Animations */
+        @keyframes dnaSpin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        @keyframes pulseGlow {
+            0%, 100% { transform: scale(1); filter: drop-shadow(0 0 10px rgba(255,255,255,0.7)); }
+            50% { transform: scale(1.08); filter: drop-shadow(0 0 25px rgba(255,255,255,0.95)); }
+        }
+        .animate-dna-spin {
+            animation: dnaSpin 2s linear infinite;
+        }
+        .animate-dna-pulse {
+            animation: pulseGlow 2.5s ease-in-out infinite;
+        }
+        .hidden {
+            display: none !important;
+        }
+
+        /* Snap Zones Highlights */
+        .snap-preview {
+            position: fixed;
+            background: rgba(59, 130, 246, 0.25);
+            border: 2px solid #3b82f6;
+            backdrop-filter: blur(8px);
+            z-index: 35;
+            pointer-events: none;
+            transition: all 0.15s ease-out;
+            border-radius: 1rem;
+        }
+
+        /* Responsive Improvements */
+        .window-header { touch-action: none; }
+        @media (max-width: 640px) {
+            #workspace { left: 4.5rem; padding: .5rem; }
+            #global-search { width: 8rem; }
+        }
+    </style>
+</head>
+<body class="h-screen w-screen bg-cover bg-center select-none overflow-hidden relative theme-dark icon-medium" id="mash-body" style="background-image: url('https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=2560&auto=format&fit=crop');">
+
+    <!-- STARTUP BOOT SCREEN (5 SECONDS) -->
+    <div id="startup-screen" class="fixed inset-0 z-[1000] bg-black text-white flex flex-col items-center justify-center select-none">
+        <div class="relative w-40 h-40 flex items-center justify-center">
+            <!-- White Rotating Circle Loader -->
+            <div class="absolute inset-0 rounded-full border-4 border-transparent border-t-white border-r-white/40 animate-dna-spin"></div>
+            <!-- Outer subtle halo -->
+            <div class="absolute inset-2 rounded-full border border-white/20"></div>
+            <!-- White DNA Helix Logo Center -->
+            <div class="z-10 flex flex-col items-center justify-center animate-dna-pulse text-white">
+                <svg class="w-16 h-16 text-white fill-none stroke-current" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 15c6.667-6 13.333 0 20-6"></path>
+                    <path d="M9 22c1.798-1.998 2.518-3.995 2.807-5.993"></path>
+                    <path d="M15 2c-1.798 1.998-2.518 3.995-2.807 5.993"></path>
+                    <path d="m17 6-2.5-2.5"></path>
+                    <path d="m14 8-1-1"></path>
+                    <path d="m7 18 2.5 2.5"></path>
+                    <path d="m3.5 14.5.5.5"></path>
+                    <path d="m20 9 .5.5"></path>
+                    <path d="m6.5 12.5 1 1"></path>
+                    <path d="m16.5 10.5 1 1"></path>
+                    <path d="m10 16 1 1"></path>
+                </svg>
+            </div>
+        </div>
+        <div class="mt-8 text-center space-y-1.5">
+            <h1 class="text-xl font-bold tracking-widest text-white">MashOS v1.8.0</h1>
+            <p class="text-xs text-gray-400 font-mono tracking-wider">INITIALIZING KERNEL & CLOUD STORAGE...</p>
+        </div>
+    </div>
+
+    <!-- SHUTDOWN SCREEN (5 SECONDS) -->
+    <div id="shutdown-screen" class="hidden fixed inset-0 z-[1000] bg-black text-white flex flex-col items-center justify-center select-none">
+        <div class="relative w-36 h-36 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full border-4 border-transparent border-t-white border-l-white/40 animate-dna-spin"></div>
+            <div class="z-10 text-white animate-dna-pulse">
+                <svg class="w-14 h-14 text-white fill-none stroke-current" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 15c6.667-6 13.333 0 20-6"></path>
+                    <path d="M9 22c1.798-1.998 2.518-3.995 2.807-5.993"></path>
+                    <path d="M15 2c-1.798 1.998-2.518 3.995-2.807 5.993"></path>
+                    <path d="m17 6-2.5-2.5"></path>
+                    <path d="m7 18 2.5 2.5"></path>
+                </svg>
+            </div>
+        </div>
+        <div class="mt-8 text-center space-y-2">
+            <h2 class="text-lg font-bold tracking-widest text-white">Shutting Down MashOS</h2>
+            <p class="text-xs text-gray-400 font-mono">Flushing filesystem buffers & closing session...</p>
+            <div class="text-[10px] text-gray-600 font-mono" id="shutdown-countdown">Tab will close in 5s</div>
+        </div>
+    </div>
+
+    <!-- RESTART SCREEN (WITH SPACEBAR BOOT MENU PROMPT) -->
+    <div id="restart-screen" style="background:#000;color:#fff;" class="hidden fixed inset-0 z-[1000] bg-black text-white flex flex-col items-center justify-center select-none">
+        <div class="relative w-36 h-36 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full border-4 border-transparent border-t-sky-400 border-r-white/40 animate-dna-spin"></div>
+            <div class="absolute inset-2 rounded-full border border-white/15"></div>
+            <div class="z-10 text-white animate-dna-pulse">
+                <svg class="w-14 h-14 text-white fill-none stroke-current" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 15c6.667-6 13.333 0 20-6"></path>
+                    <path d="M9 22c1.798-1.998 2.518-3.995 2.807-5.993"></path>
+                    <path d="M15 2c-1.798 1.998-2.518 3.995-2.807 5.993"></path>
+                    <path d="m17 6-2.5-2.5"></path>
+                    <path d="m7 18 2.5 2.5"></path>
+                </svg>
+            </div>
+        </div>
+        <div class="mt-8 text-center space-y-3 px-4">
+            <h2 class="text-lg font-bold tracking-widest text-white">Restarting MashOS</h2>
+            <p class="text-xs text-gray-400 font-mono">Preparing system kernel & desktop launcher...</p>
+            <button type="button" onclick="window.MashCore?.bootMenu?.openBootMenu()"
+                class="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/25 text-xs font-mono text-sky-300 transition cursor-pointer">
+                <span>Press</span>
+                <kbd class="px-2 py-0.5 rounded bg-black/70 border border-white/30 text-white font-bold tracking-wider">SPACEBAR</kbd>
+                <span>to open Boot Menu</span>
+            </button>
+            <div class="text-[11px] text-gray-500 font-mono tabular-nums" id="restart-countdown">Rebooting in 5s — Press SPACEBAR for Boot Menu</div>
+        </div>
+    </div>
+
+    <!-- MS-DOS STYLE CENTERED BOOT MENU -->
+    <div id="msdos-boot-menu" style="background:#000;color:#f3f4f6;" class="hidden fixed inset-0 z-[1010] bg-black text-gray-100 flex items-center justify-center p-6 select-none font-mono">
+        <div class="w-full max-w-xl text-center flex flex-col items-center">
+            <pre class="text-sm sm:text-base leading-snug text-gray-200 whitespace-pre font-mono select-none">---------------------------------------------
+                  BOOT MENU
+(Select OS using ⬆ or ⬇ and then click ENTER)</pre>
+
+            <div class="w-full max-w-xs mt-5 space-y-2.5 flex flex-col items-center">
+                <button type="button" id="msdos-boot-opt-default" onclick="window.MashCore?.bootMenu?.selectByIndex(0)"
+                    class="w-full text-center font-mono text-base sm:text-lg tracking-wide py-1.5 px-4 bg-white text-black font-bold cursor-pointer">
+                    ▶  MashOS  ◀
+                </button>
+                <button type="button" id="msdos-boot-opt-macos" onclick="window.MashCore?.bootMenu?.selectByIndex(1)"
+                    class="w-full text-center font-mono text-base sm:text-lg tracking-wide py-1.5 px-4 text-gray-200 hover:bg-white/15 cursor-pointer">
+                    MacOS Sequoia
+                </button>
+                <button type="button" id="msdos-boot-opt-win11" onclick="window.MashCore?.bootMenu?.selectByIndex(2)"
+                    class="w-full text-center font-mono text-base sm:text-lg tracking-wide py-1.5 px-4 text-gray-200 hover:bg-white/15 cursor-pointer">
+                    Windows 11 Pro
+                </button>
+            </div>
+
+            <div id="msdos-boot-status" class="mt-8 text-xs text-gray-400 font-mono">
+                Use ⬆ / ⬇ arrow keys and press ENTER to boot selected OS
+            </div>
+        </div>
+    </div>
+
+    <!-- RECOVERY MODE OVERLAY -->
+    <div id="recovery-mode" class="hidden fixed inset-0 z-[500] bg-black text-green-400 p-8 font-mono-mash overflow-y-auto">
+        <div class="max-w-2xl mx-auto space-y-6">
+            <div class="border-b border-green-500/40 pb-4">
+                <h1 class="text-2xl font-bold tracking-wider">MashOS Recovery Console v1.8.0</h1>
+                <p class="text-xs text-green-600 mt-1">Virtual Kernel Emergency Diagnostics & Cloud Sync Reset</p>
+            </div>
+            <div class="bg-green-950/30 p-4 rounded-xl border border-green-500/30 text-xs space-y-2">
+                <p>System State: SAFEMODE / RECOVERY TRIGGERED</p>
+                <p>If you experienced a critical UI failure, choose a recovery action below:</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button onclick="window.MashCore.recovery.reloadOS()" class="p-3 bg-green-900/40 hover:bg-green-800/60 border border-green-500/50 rounded-xl text-left text-xs transition cursor-pointer">
+                    <div class="font-bold">Restart MashOS</div>
+                    <div class="text-[10px] text-green-400/70">Reload desktop environment without clearing state</div>
+                </button>
+                <button onclick="window.MashCore.recovery.resetUI()" class="p-3 bg-green-900/40 hover:bg-green-800/60 border border-green-500/50 rounded-xl text-left text-xs transition cursor-pointer">
+                    <div class="font-bold">Reset UI & Windows</div>
+                    <div class="text-[10px] text-green-400/70">Close all windows and reset window bounds</div>
+                </button>
+                <button onclick="window.MashCore.recovery.clearCache()" class="p-3 bg-yellow-900/40 hover:bg-yellow-800/60 border border-yellow-500/50 rounded-xl text-left text-xs transition cursor-pointer">
+                    <div class="font-bold">Clear Cache & Preferences</div>
+                    <div class="text-[10px] text-yellow-400/70">Reset theme, wallpaper and local cache</div>
+                </button>
+                <button onclick="window.MashCore.recovery.factoryReset()" class="p-3 bg-red-900/40 hover:bg-red-800/60 border border-red-500/50 rounded-xl text-left text-xs transition cursor-pointer">
+                    <div class="font-bold">Full System Reset</div>
+                    <div class="text-[10px] text-red-400/70">Wipe all notes, virtual files, and user credentials</div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- LOCK SCREEN / AUTHENTICATION -->
+    <div id="auth-screen" style="background:rgba(2,6,23,0.92);color:#fff;" oncontextmenu="event.preventDefault(); event.stopPropagation(); return false;" class="fixed inset-0 z-[200] bg-slate-950/85 backdrop-blur-2xl flex flex-col items-center justify-center p-4 select-none">
+        <!-- Floating Back to Lock Screen Action -->
+        <button type="button" onclick="window.LockScreenMgr?.lock(true)" class="mb-4 text-xs font-medium text-gray-300 hover:text-white transition flex items-center justify-center space-x-1.5 px-4 py-1.5 bg-white/10 hover:bg-white/20 rounded-full border border-white/15 shadow-md cursor-pointer backdrop-blur-md active:scale-95">
+            <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+            <span>Lock Screen</span>
+        </button>
+
+        <!-- Main Glass Card Container -->
+        <div class="w-full max-w-md bg-slate-900/80 backdrop-blur-3xl p-6 sm:p-7 rounded-3xl window-shadow text-white border border-white/15 text-center relative overflow-hidden transition-all duration-300 animate-pop ring-1 ring-white/10">
+            <!-- Ambient Top Radial Glow -->
+            <div class="absolute -top-24 left-1/2 -translate-x-1/2 w-80 h-36 bg-gradient-to-r from-blue-500/25 via-indigo-500/20 to-purple-500/25 blur-3xl pointer-events-none rounded-full"></div>
+
+            <!-- VIEW 1: QUICK UNLOCK (Last user on device) -->
+            <div id="auth-view-quick" class="transition-all duration-200">
+                <div class="text-2xl font-extrabold tracking-tight text-white mb-5 flex items-center justify-center space-x-2 drop-shadow">
+                    <span class="bg-gradient-to-r from-white via-slate-100 to-gray-300 bg-clip-text text-transparent">MashOS</span>
+                    <span class="text-xl">🧬</span>
+                </div>
+
+                <div class="relative w-20 h-20 mx-auto mb-3">
+                    <div id="quick-user-avatar" class="w-20 h-20 rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 flex items-center justify-center text-white font-bold text-3xl shadow-xl border-2 border-white/25 ring-4 ring-blue-500/20 overflow-hidden">
+                        <span id="quick-avatar-text" class="select-none">🧬</span>
+                    </div>
+                </div>
+
+                <h2 class="text-lg sm:text-xl font-bold text-white mb-0.5 tracking-tight">
+                    Hey <span id="quick-user-name" class="text-blue-400">User</span>!
+                </h2>
+                <div id="quick-user-id" class="hidden text-[11px] font-mono font-semibold text-blue-300/90 mb-1.5 tracking-wider"></div>
+                <p class="text-xs text-gray-400 mb-4 font-normal">Type in your password:</p>
+
+                <form onsubmit="window.MashCore.auth.handleQuickUnlock(event)" class="space-y-3">
+                    <div>
+                        <input type="password" id="quick-password-input" autocomplete="current-password" placeholder="Enter password" required
+                            class="w-full h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                    </div>
+
+                    <div id="quick-auth-error" class="text-xs text-rose-400 hidden font-medium text-center px-1"></div>
+
+                    <button type="submit" id="quick-unlock-btn"
+                        class="w-full h-11 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 active:scale-[0.98] text-white font-semibold rounded-xl text-sm shadow-lg shadow-blue-500/25 transition flex items-center justify-center space-x-1.5 cursor-pointer">
+                        <span>Unlock Session</span>
+                        <span class="font-mono text-base">-></span>
+                    </button>
+                </form>
+
+                <div class="mt-4 pt-2 flex items-center justify-between text-xs">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('choice')"
+                        class="text-blue-400 hover:text-blue-300 transition underline underline-offset-4 cursor-pointer font-medium hover:brightness-110">
+                        Not <span id="quick-not-name">User</span>!
+                    </button>
+                    <button type="button" onclick="window.MashCore.auth.requestPasswordResetUI('', 'quick-auth-error')"
+                        class="text-sky-300 hover:text-sky-200 transition cursor-pointer font-medium">
+                        Forgot Password?
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 2: CHOICE SCREEN (Log In / Sign Up) -->
+            <div id="auth-view-choice" class="hidden transition-all duration-200">
+                <div class="text-2xl font-extrabold tracking-tight text-white mb-2 flex items-center justify-center space-x-2 drop-shadow">
+                    <span class="bg-gradient-to-r from-white via-slate-100 to-gray-300 bg-clip-text text-transparent">MashOS</span>
+                    <span class="text-xl">🧬</span>
+                </div>
+                <p class="text-xs text-gray-400 mb-6">Choose how you want to access your cloud desktop</p>
+
+                <div class="space-y-3.5 mb-5">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('login')"
+                        class="w-full h-12 bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/30 text-white font-semibold rounded-2xl text-sm shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer active:scale-[0.98]">
+                        <i data-lucide="log-in" class="w-4 h-4 text-blue-400"></i>
+                        <span>Log In</span>
+                    </button>
+
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('flashcards')"
+                        class="w-full h-12 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 active:scale-[0.98] text-white font-semibold rounded-2xl text-sm shadow-lg shadow-blue-500/30 transition-all flex items-center justify-center space-x-2 cursor-pointer">
+                        <i data-lucide="sparkles" class="w-4 h-4 text-amber-300"></i>
+                        <span>Sign Up</span>
+                    </button>
+                </div>
+
+                <div id="choice-back-quick-container" class="hidden pt-2">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('quick_unlock')"
+                        class="text-xs text-gray-400 hover:text-white transition flex items-center justify-center space-x-1 mx-auto cursor-pointer">
+                        <span>← Back to Quick Unlock</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 3: STANDARD LOGIN -->
+            <div id="auth-view-login" class="hidden transition-all duration-200">
+                <div class="text-2xl font-extrabold tracking-tight text-white mb-5 flex items-center justify-center space-x-2 drop-shadow">
+                    <span class="bg-gradient-to-r from-white via-slate-100 to-gray-300 bg-clip-text text-transparent">MashOS</span>
+                    <span class="text-xl">🧬</span>
+                </div>
+
+                <form onsubmit="window.MashCore.auth.handleStandardLogin(event)" class="space-y-3.5 text-left">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-300 mb-1">Username or Email:</label>
+                        <input type="text" id="login-username-input" autocomplete="username" placeholder="e.g. username or you@gmail.com" required
+                            class="w-full h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                        <p class="text-[10px] text-gray-400 mt-1">If you registered with a personal email, enter your full email on new devices.</p>
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-xs font-semibold text-gray-300">Password:</label>
+                            <button type="button" onclick="window.MashCore.auth.requestPasswordResetUI(document.getElementById('login-username-input')?.value || '', 'login-auth-error')"
+                                class="text-[11px] text-sky-400 hover:text-sky-300 transition cursor-pointer font-medium">
+                                Forgot Password?
+                            </button>
+                        </div>
+                        <input type="password" id="login-password-input" autocomplete="current-password" placeholder="Enter password" required
+                            class="w-full h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                    </div>
+
+                    <div id="login-auth-error" class="text-xs text-rose-400 hidden font-medium text-center px-1"></div>
+
+                    <button type="submit" id="login-submit-btn"
+                        class="w-full h-11 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 active:scale-[0.98] text-white font-semibold rounded-xl text-sm shadow-lg shadow-blue-500/25 transition flex items-center justify-center space-x-1.5 cursor-pointer mt-2">
+                        <span>Unlock Session</span>
+                        <span class="font-mono text-base">-></span>
+                    </button>
+                </form>
+
+                <div class="mt-4 pt-2 flex items-center justify-between text-xs text-gray-400">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('choice')" class="hover:text-white transition flex items-center space-x-1 cursor-pointer">
+                        <span>← Back</span>
+                    </button>
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('flashcards')" class="text-blue-400 hover:text-blue-300 transition cursor-pointer font-medium">
+                        Need an account? Sign Up
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 4: SIGN UP FLASHCARDS ONBOARDING -->
+            <div id="auth-view-flashcards" class="hidden transition-all duration-200">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="text-lg font-bold text-white flex items-center space-x-1.5">
+                        <span>MashOS</span>
+                        <span>🧬</span>
+                    </div>
+                    <button type="button" onclick="window.MashCore.auth.skipFlashcards()"
+                        class="text-xs px-3 py-1 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white transition cursor-pointer flex items-center space-x-1">
+                        <span>Skip</span>
+                        <span>✕</span>
+                    </button>
+                </div>
+
+                <!-- Interactive Swipeable Card Body -->
+                <div id="flashcard-card" class="p-5 rounded-2xl bg-gradient-to-b from-white/10 to-white/5 border border-white/15 min-h-[220px] flex flex-col justify-between text-left relative overflow-hidden shadow-inner cursor-grab active:cursor-grabbing select-none transition-transform">
+                    <div class="flex items-start space-x-3 mb-2">
+                        <div id="flashcard-icon-badge" class="w-12 h-12 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-2xl flex-shrink-0 shadow">
+                            🖥️
+                        </div>
+                        <div class="flex-1">
+                            <span id="flashcard-category" class="text-[10px] font-mono uppercase tracking-wider text-blue-400 font-semibold block">DESKTOP LAUNCHERS</span>
+                            <h3 id="flashcard-title" class="text-base font-bold text-white leading-tight">MashOS, Windows 11 & macOS Launchers</h3>
+                        </div>
+                    </div>
+                    <div id="flashcard-desc" class="text-xs text-gray-300 leading-relaxed mb-3">
+                        Personalize your workspace experience with 3 full makeover launchers: standard MashOS with quick dock, Windows 11 Makeover with centered taskbar & glass start menu, or macOS Makeover with top menubar & floating bottom dock.
+                    </div>
+
+                    <!-- Indicators & Navigation -->
+                    <div class="flex items-center justify-between pt-2 border-t border-white/10">
+                        <button type="button" onclick="window.MashCore.auth.prevFlashcard()" id="flashcard-prev-btn"
+                            class="text-xs px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white transition cursor-pointer">
+                            ← Prev
+                        </button>
+                        <div class="flex items-center space-x-1.5" id="flashcard-dots">
+                            <!-- Populated dynamically: 8 dots -->
+                        </div>
+                        <button type="button" onclick="window.MashCore.auth.nextFlashcard()" id="flashcard-next-btn"
+                            class="text-xs px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition cursor-pointer flex items-center space-x-1">
+                            <span>Next</span>
+                            <span>→</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="text-[10px] text-gray-400 text-center mt-2 flex items-center justify-center space-x-1">
+                    <span>Swipe or drag card left / right</span>
+                </div>
+
+                <!-- Ending Ready Section -->
+                <div id="flashcard-ready-section" class="mt-3 pt-3 border-t border-white/15 text-center hidden">
+                    <p class="text-sm font-semibold text-emerald-300 mb-2 drop-shadow">Let's start your journey with MashOS!</p>
+                    <button type="button" onclick="window.MashCore.auth.finishFlashcards()"
+                        class="w-full h-11 bg-gradient-to-r from-emerald-500 via-teal-500 to-blue-600 hover:from-emerald-400 hover:to-blue-500 active:scale-[0.98] text-white font-bold rounded-xl text-sm shadow-lg shadow-emerald-500/25 transition flex items-center justify-center space-x-2 cursor-pointer">
+                        <span>Ready</span>
+                        <span class="text-base font-bold">→</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 5: MAIN SIGN UP PAGE -->
+            <div id="auth-view-signup" class="hidden transition-all duration-200">
+                <div class="text-xl sm:text-2xl font-extrabold tracking-tight text-white mb-1 flex items-center justify-center space-x-2 drop-shadow">
+                    <span class="bg-gradient-to-r from-white via-slate-100 to-gray-300 bg-clip-text text-transparent">Welcome to MashOS</span>
+                    <span class="text-xl">🧬</span>
+                </div>
+                <p class="text-xs text-gray-400 mb-3 font-normal">Create your secure cloud desktop identity</p>
+
+                <form onsubmit="window.MashCore.auth.handleStandardSignup(event)" class="space-y-3 text-left">
+                    <!-- Icon Chooser: 10 Presets or type in one -->
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label class="text-xs font-semibold text-gray-300">Choose your icon :</label>
+                            <span class="text-[10px] text-gray-400">(Pick preset or type custom)</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 justify-between p-2 rounded-xl bg-white/5 border border-white/10" id="avatar-presets-grid">
+                            <!-- 10 presets will be populated here -->
+                        </div>
+                        <div class="mt-2 flex items-center space-x-2">
+                            <span class="text-[11px] text-gray-400">Or type custom:</span>
+                            <input type="text" id="signup-custom-icon" maxlength="4" placeholder="e.g. 👾"
+                                class="w-16 h-8 text-center bg-white/10 border border-white/20 rounded-lg text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-400 backdrop-blur-sm"
+                                oninput="window.MashCore.auth.onCustomAvatarInput(this.value)" />
+                            <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-600 to-violet-600 border border-white/25 flex items-center justify-center text-sm shadow ml-auto" id="signup-avatar-preview">
+                                🧬
+                            </div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-300 mb-1">Full Name</label>
+                        <input type="text" id="signup-fullname" placeholder="Enter your full name" required
+                            class="w-full h-10 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-300 mb-1">Email Address</label>
+                        <input type="email" id="signup-username" autocomplete="email" placeholder="e.g. you@gmail.com" required
+                            class="w-full h-10 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                        <p class="text-[10px] text-gray-400 mt-1">Must be a real email address verified by Firebase (not plain text or words).</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-300 mb-1">Password</label>
+                        <input type="password" id="signup-password" autocomplete="new-password" minlength="6" placeholder="Min. 6 characters" required
+                            class="w-full h-10 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-xs sm:text-sm focus:ring-2 focus:ring-blue-500/60 focus:border-blue-400 outline-none backdrop-blur-md transition" />
+                    </div>
+
+                    <div id="signup-auth-error" class="text-xs text-rose-400 hidden font-medium text-center px-1"></div>
+
+                    <button type="submit" id="signup-submit-btn"
+                        class="w-full h-11 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 active:scale-[0.98] text-white font-semibold rounded-xl text-sm shadow-lg shadow-blue-500/25 transition flex items-center justify-center space-x-1.5 cursor-pointer mt-2">
+                        <span>Create Cloud Account</span>
+                        <span class="font-mono text-base">-></span>
+                    </button>
+                </form>
+
+                <div class="mt-4 pt-2 flex items-center justify-between text-xs text-gray-400">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('choice')" class="hover:text-white transition flex items-center space-x-1 cursor-pointer">
+                        <span>← Back</span>
+                    </button>
+                    <button type="button" onclick="window.MashCore.auth.switchToLogin()" class="text-blue-400 hover:text-blue-300 transition cursor-pointer font-medium">
+                        Already have an account? Log In
+                    </button>
+                </div>
+            </div>
+
+            <!-- VIEW 7: FORGOT PASSWORD VIA FIREBASE -->
+            <div id="auth-view-forgot-password" class="hidden transition-all duration-200 text-left space-y-4">
+                <div class="text-center">
+                    <div class="w-14 h-14 mx-auto mb-2 rounded-2xl bg-gradient-to-tr from-amber-500/25 to-rose-500/25 border border-amber-400/35 flex items-center justify-center text-2xl shadow">
+                        🔐
+                    </div>
+                    <h2 class="text-lg font-bold text-white tracking-tight">Reset Password via Firebase</h2>
+                    <p class="text-[11px] text-gray-400 mt-1">Firebase will email a secure password reset link directly to your registered address.</p>
+                </div>
+
+                <!-- Step 1: Enter Email -->
+                <form id="forgot-step-email" onsubmit="window.MashCore.auth.handleSendFirebasePasswordReset(event)" class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-gray-300 mb-1">Registered Email Address</label>
+                        <input type="email" id="forgot-email-input" autocomplete="email" placeholder="you@gmail.com" required
+                            class="w-full h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white placeholder-gray-400 text-sm focus:ring-2 focus:ring-sky-500/60 focus:border-sky-400 outline-none backdrop-blur-md transition" />
+                    </div>
+                    <button type="submit" id="forgot-send-reset-btn"
+                        class="w-full h-11 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 active:scale-[0.98] text-white font-semibold rounded-xl text-sm shadow-lg shadow-blue-500/25 transition flex items-center justify-center space-x-1.5 cursor-pointer">
+                        <span>Send Firebase Reset Link</span>
+                        <span class="font-mono text-base">-></span>
+                    </button>
+                </form>
+
+                <!-- Step 2: Reset Link Sent -->
+                <div id="forgot-step-done" class="hidden space-y-3 text-center">
+                    <div class="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-xs text-emerald-200 leading-relaxed">
+                        Firebase sent a password reset link to <span id="forgot-done-email-label" class="font-semibold text-white break-all"></span>. Open your inbox (or spam folder), click the link to choose a new password, then log in.
+                    </div>
+                    <button type="button" onclick="window.MashCore.auth.switchToLogin(document.getElementById('forgot-done-email-label')?.innerText || '')"
+                        class="w-full h-11 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold rounded-xl text-sm shadow-lg transition cursor-pointer">
+                        Return to Log In →
+                    </button>
+                    <div class="flex items-center justify-between text-[11px] text-gray-400 pt-1">
+                        <button type="button" onclick="window.MashCore.auth.resetForgotPasswordFlow()" class="hover:text-white cursor-pointer">Try another email</button>
+                        <button type="button" id="forgot-resend-reset-btn" onclick="window.MashCore.auth.resendFirebasePasswordReset()" class="text-sky-400 hover:text-sky-300 cursor-pointer font-medium">Resend Reset Link</button>
+                    </div>
+                </div>
+
+                <div id="forgot-auth-error" class="hidden text-xs font-medium text-center px-2 py-1.5 rounded-xl border"></div>
+
+                <div class="pt-1 flex items-center justify-between text-xs text-gray-400">
+                    <button type="button" onclick="window.MashCore.auth.showAuthView('login')" class="hover:text-white transition flex items-center space-x-1 cursor-pointer">
+                        <span>← Back to Log In</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Footer: System version & Recovery trigger -->
+            <div class="mt-5 pt-3 border-t border-white/10 text-[11px] text-gray-400 flex justify-between items-center">
+                <span>MashOS v1.8.0</span>
+                <button type="button" onclick="window.MashCore.recovery.open()" class="text-blue-400 hover:text-blue-300 hover:underline cursor-pointer">Recovery Mode</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN OS CONTAINER -->
+    <div id="os-container" class="hidden h-full w-full relative">
+
+        <!-- TOP SYSTEM TASKBAR -->
+        <header class="h-11 w-full glass-dark text-white flex items-center justify-between gap-2 px-3 fixed top-0 left-0 z-50 shadow-md">
+            <!-- Left Controls: Start Launcher, Global Search & Virtual Workspaces -->
+            <div class="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
+                <button id="start-btn" onclick="window.MashUI.toggleStartMenu()" class="h-8 w-8 rounded-lg bg-black hover:bg-gray-900 active:scale-95 flex items-center justify-center transition-all shadow-md border border-gray-800 cursor-pointer shrink-0" title="MashOS Menu">
+                    <span class="text-xl filter drop-shadow hover:rotate-45 transition-transform duration-300">🧬</span>
+                </button>
+
+                <div class="relative flex items-center">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-2.5 text-gray-400 pointer-events-none"></i>
+                    <input type="text" id="global-search" onfocus="window.MashUI.openCommandPalette()" onkeyup="window.MashUI.handleGlobalSearch(this.value)" placeholder="Search (Ctrl+Space)..." 
+                        class="h-7 w-24 sm:w-40 md:w-52 bg-white/10 hover:bg-white/15 focus:bg-white/20 text-xs text-white placeholder-gray-400 pl-8 pr-2.5 rounded-full outline-none border border-white/10 transition-all focus:w-44 sm:focus:w-64 focus:border-blue-400">
+                </div>
+
+                <!-- Virtual Workspaces Selector (Desktops 1-4) + Task View -->
+                <div class="flex items-center space-x-1 shrink-0">
+                    <div class="flex items-center space-x-0.5 sm:space-x-1 px-1 sm:px-1.5 py-0.5 bg-white/10 rounded-lg border border-white/10" id="workspace-selector" title="Virtual Desktops (Ctrl+Alt+1..4)">
+                        <button onclick="window.MashCore.wm.switchWorkspace(1)" class="px-2 py-0.5 rounded text-[11px] font-mono transition bg-blue-600 text-white font-bold cursor-pointer">1</button>
+                        <button onclick="window.MashCore.wm.switchWorkspace(2)" class="px-2 py-0.5 rounded text-[11px] font-mono text-gray-300 hover:text-white cursor-pointer">2</button>
+                        <button onclick="window.MashCore.wm.switchWorkspace(3)" class="px-2 py-0.5 rounded text-[11px] font-mono text-gray-300 hover:text-white cursor-pointer">3</button>
+                        <button onclick="window.MashCore.wm.switchWorkspace(4)" class="px-2 py-0.5 rounded text-[11px] font-mono text-gray-300 hover:text-white cursor-pointer">4</button>
+                    </div>
+                    <button onclick="window.MashCore.wm.toggleOverview()" class="px-1.5 py-1 bg-white/10 hover:bg-white/20 rounded-lg border border-white/10 text-gray-200 hover:text-white transition cursor-pointer flex items-center space-x-1 text-[11px]" title="Task View &amp; Desktops Overview">
+                        <i data-lucide="layout-grid" class="w-3.5 h-3.5 text-blue-400"></i>
+                        <span class="hidden xl:inline font-medium">Desktops</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Center Running Apps Task Indicator -->
+            <div id="taskbar-running-apps" class="flex items-center space-x-1 sm:space-x-1.5 overflow-x-auto flex-1 min-w-0 px-1 sm:px-2 py-0.5"></div>
+
+            <!-- Right Controls: Status Tray, Clock & Notification Center -->
+            <div class="flex items-center space-x-2 sm:space-x-3 text-xs font-medium shrink-0">
+                <div class="hidden sm:flex items-center space-x-2.5 text-gray-300">
+                    <button id="cloud-status-indicator" onclick="window.MashFilesUI?.syncCloudNow ? window.MashFilesUI.syncCloudNow() : window.filesystem.syncToCloud(true)" class="flex items-center space-x-1 text-emerald-400 text-[11px] hover:text-white transition cursor-pointer" title="Cloud Storage (Click to sync)">
+                        <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
+                        <span class="hidden md:inline">Cloud Synced</span>
+                    </button>
+                    <button id="tray-bluetooth-btn" onclick="window.MashCore.hardware.connectBluetooth()" title="Web Bluetooth Pair" class="hover:text-white transition text-indigo-400 cursor-pointer">
+                        <i data-lucide="bluetooth" class="w-4 h-4"></i>
+                    </button>
+                    <button title="System Diagnostics" onclick="window.MashCore.apps.open('diagnostics')" class="hover:text-white transition text-emerald-400 cursor-pointer"><i data-lucide="activity" class="w-4 h-4"></i></button>
+                </div>
+
+                <div class="h-4 w-[1px] bg-white/20 hidden sm:block"></div>
+
+                <!-- System Clock & Date -->
+                <button id="clock-btn" onclick="window.MashUI.toggleQuickSettings()" class="hover:bg-white/10 px-2 py-1 rounded-md transition text-right flex flex-col justify-center cursor-pointer">
+                    <div id="clock-time" class="font-semibold leading-none">12:00 PM</div>
+                    <div id="clock-date" class="text-[10px] text-gray-300 leading-none mt-0.5">Jan 1, 2026</div>
+                </button>
+
+                <!-- Notification Bell -->
+                <button onclick="window.MashUI.toggleNotifications()" class="p-1.5 hover:bg-white/10 rounded-md transition relative text-gray-300 hover:text-white cursor-pointer" title="Notifications">
+                    <i data-lucide="bell" class="w-4 h-4"></i>
+                    <span id="notif-badge" class="hidden absolute top-1 right-1 w-2 h-2 bg-blue-500 rounded-full"></span>
+                </button>
+            </div>
+        </header>
+
+        <!-- START LAUNCHER POPUP (Pinned to left corner) -->
+        <div id="start-menu" class="hidden fixed top-11 left-0 w-80 sm:w-96 glass-dark text-white rounded-r-2xl rounded-bl-none rounded-tl-none p-4 shadow-2xl z-50 animate-pop border-r border-b border-white/15">
+            <div class="flex items-center space-x-3 pb-3 border-b border-white/10 mb-3">
+                <div id="start-avatar" class="w-10 h-10 rounded-full bg-gradient-to-tr from-purple-500 to-indigo-600 flex items-center justify-center font-bold text-lg shadow-inner">MO</div>
+                <div>
+                    <h3 id="start-username" class="font-semibold text-sm leading-tight">User Account</h3>
+                    <p id="start-useremail" class="text-xs text-gray-400">user@mashos.local</p>
+                </div>
+                <div class="ml-auto flex items-center space-x-1">
+                    <button onclick="window.MashCore.recovery.shutdown()" title="Shut Down MashOS" class="text-gray-400 hover:text-red-400 p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer">
+                        <i data-lucide="power" class="w-4 h-4"></i>
+                    </button>
+                    <button onclick="window.MashCore.auth.logout()" title="Lock Session" class="text-gray-400 hover:text-amber-400 p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer">
+                        <i data-lucide="log-out" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 mb-4">
+                <div id="start-cloud-box" onclick="window.MashFilesUI?.syncCloudNow ? window.MashFilesUI.syncCloudNow() : window.filesystem.syncToCloud(true)" class="bg-white/5 hover:bg-white/10 p-2.5 rounded-xl border border-white/5 transition flex items-center space-x-3 cursor-pointer" title="Cloud Storage (Click to sync)">
+                    <div id="start-cloud-icon" class="p-2 bg-emerald-500 text-white rounded-lg"><i data-lucide="cloud" class="w-4 h-4"></i></div>
+                    <div><div class="text-xs font-medium">Cloud Storage</div><div id="start-cloud-status" class="text-[10px] text-emerald-400">Connected</div></div>
+                </div>
+                <div onclick="window.MashCore.hardware.connectBluetooth()" class="bg-white/5 hover:bg-white/10 p-2.5 rounded-xl border border-white/5 transition flex items-center space-x-3 cursor-pointer">
+                    <div id="bt-status-icon" class="p-2 bg-indigo-500 text-white rounded-lg"><i data-lucide="bluetooth" class="w-4 h-4"></i></div>
+                    <div><div class="text-xs font-medium">Bluetooth</div><div id="bt-status-text" class="text-[10px] text-gray-400">Click to Pair</div></div>
+                </div>
+            </div>
+
+            <!-- Launcher Apps Category Tabs & Grid -->
+            <div class="flex items-center justify-between mb-2 px-1">
+                <span class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Applications</span>
+                <span class="text-[10px] text-blue-400 font-mono">MashOS 1.8.0</span>
+            </div>
+
+            <!-- Category Filter Pills -->
+            <div class="flex items-center space-x-1 mb-2.5 overflow-x-auto pb-1" id="start-category-filters">
+                <button onclick="window.MashUI.setStartFilter('all')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white transition cursor-pointer" data-cat="all">All</button>
+                <button onclick="window.MashUI.setStartFilter('games')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="games">🎮 Games</button>
+                <button onclick="window.MashUI.setStartFilter('productivity')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="productivity">Productivity</button>
+                <button onclick="window.MashUI.setStartFilter('utilities')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="utilities">Utilities</button>
+            </div>
+
+            <div id="start-apps-grid" class="grid grid-cols-4 gap-3 mb-4 max-h-56 overflow-y-auto pr-1"></div>
+
+            <div class="pt-3 border-t border-white/10 flex justify-between items-center text-xs text-gray-400">
+                <div class="flex items-center space-x-2">
+                    <button onclick="window.MashCore.recovery.shutdown()" class="px-2.5 py-1 bg-red-600/30 hover:bg-red-600/50 text-red-200 border border-red-500/40 rounded-lg flex items-center space-x-1.5 transition cursor-pointer font-medium text-[11px]">
+                        <i data-lucide="power" class="w-3.5 h-3.5 text-red-400"></i>
+                        <span>Shut Down</span>
+                    </button>
+                    <button onclick="window.MashCore.recovery.restart()" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-gray-300 rounded-lg flex items-center space-x-1 transition cursor-pointer text-[11px]">
+                        <i data-lucide="rotate-cw" class="w-3 h-3"></i>
+                        <span>Restart</span>
+                    </button>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <button onclick="window.MashCore.apps.open('about'); window.MashUI.toggleStartMenu();" class="hover:text-blue-400 p-1 rounded transition text-[11px] cursor-pointer flex items-center space-x-1">
+                        <i data-lucide="info" class="w-3.5 h-3.5 text-blue-400"></i>
+                        <span>About</span>
+                    </button>
+                    <button onclick="window.MashCore.recovery.open()" class="hover:text-yellow-400 p-1 rounded transition text-[11px] cursor-pointer">Recovery</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- NOTIFICATION CENTER PANEL (Pinned to left corner) -->
+        <div id="notification-panel" class="hidden fixed top-11 left-0 w-80 sm:w-96 glass-dark text-white rounded-r-2xl rounded-bl-none rounded-tl-none p-4 shadow-2xl z-50 animate-pop border-r border-b border-white/15">
+            <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-3 gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h3 class="font-semibold text-sm">Notifications</h3>
+                    <span id="notif-unread-count" class="text-[11px] text-slate-400 tabular-nums">All caught up</span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <button id="notif-dnd-btn" onclick="window.MashCore.notifications.toggleDnd()" class="p-1.5 rounded-lg border border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 cursor-pointer transition" title="Toggle Do Not Disturb">
+                        <i data-lucide="bell-off" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button onclick="window.MashCore.notifications.markAllRead()" class="text-[11px] text-sky-300 hover:text-sky-200 px-1.5 py-1 rounded-lg hover:bg-white/5 cursor-pointer whitespace-nowrap">Mark Read</button>
+                    <button onclick="window.MashCore.notifications.clearAll()" class="text-[11px] text-gray-400 hover:text-white px-1.5 py-1 rounded-lg hover:bg-white/5 cursor-pointer whitespace-nowrap">Clear</button>
+                    <button onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('notifications'), 50); document.getElementById('notification-panel')?.classList.add('hidden');" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer" title="Notification Settings">
+                        <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="notification-list" class="space-y-2.5 max-h-80 overflow-y-auto pr-1"></div>
+        </div>
+
+        <!-- SCREEN DIMMER OVERLAY (Adjusted by Brightness Slider) -->
+        <div id="screen-dimmer" class="fixed inset-0 pointer-events-none z-[45] bg-black opacity-0 transition-opacity duration-200"></div>
+
+        <!-- QUICK SETTINGS PANEL / CONTROL CENTER -->
+        <div id="quick-settings-panel" class="hidden fixed top-13 right-3 w-80 glass-dark text-white rounded-2xl p-4 shadow-2xl z-50 animate-pop border border-white/15 space-y-3.5 backdrop-blur-2xl select-none">
+            <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                <h3 class="font-bold text-xs text-gray-300 uppercase tracking-wider">Control Center</h3>
+                <span class="text-[10px] text-blue-400 font-mono">MashOS 1.8.0</span>
+            </div>
+
+            <!-- Mini Quick Toggles Grid -->
+            <div class="grid grid-cols-2 gap-2 text-xs">
+                <div class="bg-white/5 p-2 rounded-xl flex items-center justify-between border border-white/5">
+                    <span class="font-medium text-gray-300">Theme</span>
+                    <select onchange="window.MashCore.themes.apply(this.value)" class="bg-slate-800 text-[11px] px-1.5 py-0.5 rounded outline-none border border-slate-700 text-white">
+                        <option value="dark">Dark</option>
+                        <option value="light">Light</option>
+                        <option value="matrix">Matrix</option>
+                        <option value="cyber">Cyber</option>
+                        <option value="ocean">Ocean</option>
+                        <option value="amoled">AMOLED</option>
+                    </select>
+                </div>
+                <button onclick="window.MashUI.toggleFullscreen()" class="bg-white/5 hover:bg-white/10 p-2 rounded-xl flex items-center justify-between border border-white/5 transition cursor-pointer">
+                    <span class="font-medium text-gray-300">Fullscreen</span>
+                    <i data-lucide="maximize" class="w-3.5 h-3.5 text-gray-400"></i>
+                </button>
+                <button onclick="const on = window.MashCore?.notifications?.toggleDnd?.(); this.classList.toggle('bg-amber-500/20', on); this.classList.toggle('border-amber-400/40', on);" class="col-span-2 bg-white/5 hover:bg-white/10 p-2 rounded-xl flex items-center justify-between border border-white/5 transition cursor-pointer">
+                    <span class="font-medium text-gray-300">Do Not Disturb</span>
+                    <i data-lucide="bell-off" class="w-3.5 h-3.5 text-amber-400"></i>
+                </button>
+                <button id="qs-atlas-voice-toggle" onclick="window.AtlasVoice?.toggleSystemEnabled?.()" class="col-span-2 bg-blue-600/20 hover:bg-white/15 p-2 rounded-xl flex items-center justify-between border border-blue-400/40 transition cursor-pointer">
+                    <span class="font-medium text-gray-200 flex items-center space-x-1.5">
+                        <i data-lucide="audio-lines" class="w-3.5 h-3.5 text-cyan-400"></i>
+                        <span>Atlas AI Voice</span>
+                    </span>
+                    <span id="qs-atlas-voice-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white">On</span>
+                </button>
+            </div>
+
+            <!-- Volume Slider -->
+            <div class="space-y-1 bg-white/5 p-2.5 rounded-xl border border-white/5">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="flex items-center space-x-1.5 text-gray-300">
+                        <i data-lucide="volume-2" class="w-3.5 h-3.5 text-sky-400"></i>
+                        <span>System Volume</span>
+                    </span>
+                    <span class="text-[10px] font-mono text-gray-400" id="qs-vol-label">75%</span>
+                </div>
+                <input type="range" min="0" max="1" step="0.05" value="0.75" id="qs-vol-slider"
+                    oninput="window.soundSystem.setVolume(parseFloat(this.value)); document.getElementById('qs-vol-label').innerText = Math.round(this.value * 100) + '%';"
+                    class="w-full h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-sky-400" />
+            </div>
+
+            <!-- Display Brightness Slider -->
+            <div class="space-y-1 bg-white/5 p-2.5 rounded-xl border border-white/5">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="flex items-center space-x-1.5 text-gray-300">
+                        <i data-lucide="sun" class="w-3.5 h-3.5 text-amber-400"></i>
+                        <span>Screen Brightness</span>
+                    </span>
+                    <span class="text-[10px] font-mono text-gray-400" id="qs-bright-label">100%</span>
+                </div>
+                <input type="range" min="20" max="100" step="5" value="100" id="qs-bright-slider"
+                    oninput="const b = parseInt(this.value, 10); document.getElementById('screen-dimmer').style.opacity = ((100 - b) / 100 * 0.7).toString(); document.getElementById('qs-bright-label').innerText = b + '%';"
+                    class="w-full h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-amber-400" />
+            </div>
+
+            <!-- Mini Media Player Widget -->
+            <div class="bg-white/5 p-2.5 rounded-xl border border-white/5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-2 truncate">
+                        <div class="w-8 h-8 rounded-lg bg-sky-600/30 flex items-center justify-center text-sky-400 shrink-0">
+                            <i data-lucide="music" class="w-4 h-4"></i>
+                        </div>
+                        <div class="truncate">
+                            <div class="font-medium text-xs text-white truncate" id="qs-track-title">Neon Drift (Lo-Fi Study)</div>
+                            <div class="text-[10px] text-gray-400 truncate" id="qs-track-artist">MashOS Sound Lab</div>
+                        </div>
+                    </div>
+                    <div class="flex items-center space-x-1 shrink-0">
+                        <button onclick="window.soundSystem.prevTrack()" class="p-1 hover:bg-white/10 rounded cursor-pointer text-gray-300 hover:text-white transition" title="Previous Track">
+                            <i data-lucide="skip-back" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <button onclick="window.soundSystem.togglePlayPause()" id="qs-media-play-btn" class="p-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-full cursor-pointer transition shadow-xs" title="Play / Pause">
+                            <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+                        </button>
+                        <button onclick="window.soundSystem.nextTrack()" class="p-1 hover:bg-white/10 rounded cursor-pointer text-gray-300 hover:text-white transition" title="Next Track">
+                            <i data-lucide="skip-forward" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick OS Utilities Launcher Strip -->
+            <div class="grid grid-cols-4 gap-1.5 pt-1 border-t border-white/10">
+                <button onclick="window.MashCore.apps.open('taskmanager'); window.MashUI.toggleQuickSettings();"
+                    class="p-2 bg-white/5 hover:bg-white/10 rounded-xl flex flex-col items-center justify-center space-y-1 transition cursor-pointer text-[10px] text-gray-300">
+                    <i data-lucide="activity" class="w-4 h-4 text-rose-400"></i>
+                    <span>Tasks</span>
+                </button>
+                <button onclick="window.MashCore.apps.open('terminal'); window.MashUI.toggleQuickSettings();"
+                    class="p-2 bg-white/5 hover:bg-white/10 rounded-xl flex flex-col items-center justify-center space-y-1 transition cursor-pointer text-[10px] text-gray-300">
+                    <i data-lucide="terminal" class="w-4 h-4 text-emerald-400"></i>
+                    <span>Terminal</span>
+                </button>
+                <button onclick="window.MashCore.apps.open('codeeditor'); window.MashUI.toggleQuickSettings();"
+                    class="p-2 bg-white/5 hover:bg-white/10 rounded-xl flex flex-col items-center justify-center space-y-1 transition cursor-pointer text-[10px] text-gray-300">
+                    <i data-lucide="code" class="w-4 h-4 text-indigo-400"></i>
+                    <span>Editor</span>
+                </button>
+                <button onclick="window.MashCore.apps.open('settings'); window.MashUI.toggleQuickSettings();"
+                    class="p-2 bg-white/5 hover:bg-white/10 rounded-xl flex flex-col items-center justify-center space-y-1 transition cursor-pointer text-[10px] text-gray-300">
+                    <i data-lucide="settings" class="w-4 h-4 text-sky-400"></i>
+                    <span>Settings</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- COMMAND PALETTE OVERLAY (Ctrl+Space) -->
+        <div id="command-palette" class="hidden fixed inset-0 z-[150] bg-black/50 backdrop-blur-sm p-4 flex items-start justify-center pt-20">
+            <div class="w-full max-w-xl glass-dark text-white rounded-2xl shadow-2xl border border-white/20 overflow-hidden animate-pop">
+                <div class="p-3 border-b border-white/10 flex items-center space-x-2">
+                    <i data-lucide="search" class="w-5 h-5 text-gray-400"></i>
+                    <input type="text" id="palette-input" onkeyup="window.MashUI.filterCommandPalette(this.value)" placeholder="Type a command or query (e.g. 'docs', 'notes', 'dark', 'calc')..." class="bg-transparent flex-1 text-sm text-white outline-none">
+                    <button onclick="window.MashUI.closeCommandPalette()" class="text-xs text-gray-400 hover:text-white cursor-pointer">Esc</button>
+                </div>
+                <div id="palette-results" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>
+            </div>
+        </div>
+
+        <!-- OPAQUE LEFT VERTICAL DOCK -->
+        <aside class="fixed left-3 top-16 bottom-4 w-16 glass-dock rounded-2xl z-40 flex flex-col items-center justify-between py-4 shadow-2xl">
+            <div id="dock-apps-container" class="flex flex-col items-center space-y-3.5 w-full"></div>
+            <div class="flex flex-col items-center space-y-3.5 w-full pt-3 border-t border-white/20">
+                <!-- Atlas Live Voice Oval Slot (immediately ABOVE Settings) -->
+                <div id="atlas-dock-voice-slot" class="w-full flex items-center justify-center relative transition-all duration-300">
+                    <button id="atlas-voice-dock-btn" onclick="window.AtlasVoice?.startSession()"
+                        class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cyan-500 via-indigo-600 to-violet-600 hover:from-cyan-400 hover:to-violet-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-indigo-500/25 transition-all duration-300 group relative cursor-pointer"
+                        title="Atlas Live Voice Mode">
+                        <i data-lucide="audio-lines" class="w-5 h-5 transition-transform group-hover:scale-110"></i>
+                        <span class="absolute left-16 bg-gray-900/95 backdrop-blur-md text-white text-xs px-2.5 py-1 rounded-lg shadow-xl border border-white/10 opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">
+                            Atlas Live Voice
+                        </span>
+                    </button>
+                </div>
+
+                <button onclick="window.MashCore.apps.open('settings')" class="w-11 h-11 bg-gradient-to-b from-gray-500 to-gray-700 rounded-2xl flex items-center justify-center text-white shadow-lg hover:scale-110 active:scale-95 transition group relative cursor-pointer" title="Settings">
+                    <i data-lucide="settings" class="w-5 h-5"></i>
+                    <span class="absolute left-16 bg-gray-900 text-white text-xs px-2.5 py-1 rounded-lg shadow-md opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">Settings</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- DESKTOP WORKSPACE -->
+        <main id="workspace" class="fixed top-11 left-20 right-0 bottom-0 overflow-hidden p-4">
+            <!-- Desktop Shortcuts Free-Position Canvas -->
+            <div id="desktop-shortcuts" class="relative w-full h-full select-none"></div>
+        </main>
+
+        <!-- SNAP PREVIEW ELEMENT (Viewport Coordinate Space) -->
+        <div id="snap-preview" class="snap-preview hidden"></div>
+
+        <!-- APPLICATION WINDOWS CONTAINER (Viewport Coordinate Space, below dock/header) -->
+        <div id="windows-container" class="fixed inset-0 pointer-events-none z-30 overflow-hidden"></div>
+    </div>
+
+    <!-- MAIN OS GLOBAL RIGHT-CLICK CONTEXT MENU -->
+    <div id="mash-global-context-menu" class="hidden fixed z-[2000] w-56 glass-dark text-white rounded-2xl shadow-2xl border border-white/20 py-2 text-xs select-none animate-pop backdrop-blur-2xl">
+        <div class="px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between border-b border-white/10 mb-1">
+            <span>MashOS Menu</span>
+            <span class="text-blue-400">v1.8.0</span>
+        </div>
+        <button onclick="window.MashCore.apps.open('about'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-indigo-300 font-medium">
+            <i data-lucide="info" class="w-4 h-4 text-indigo-400"></i>
+            <span>About MashOS</span>
+        </button>
+        <div class="border-t border-white/10 my-1"></div>
+        <button onclick="window.MashCore.apps.open('browser'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="globe" class="w-4 h-4 text-blue-400"></i>
+            <span>Open Browser</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('atlas'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="sparkles" class="w-4 h-4 text-indigo-400"></i>
+            <span>ATLAS AI</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('files'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="folder-open" class="w-4 h-4 text-amber-400"></i>
+            <span>Files</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('chat'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-amber-300 font-medium">
+            <i data-lucide="message-square" class="w-4 h-4 text-amber-400"></i>
+            <span>Chat</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('terminal'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="terminal" class="w-4 h-4 text-emerald-400"></i>
+            <span>Terminal Shell</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('taskmanager'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="activity" class="w-4 h-4 text-rose-400"></i>
+            <span>Task Manager</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('codeeditor'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="code" class="w-4 h-4 text-sky-400"></i>
+            <span>Code Studio</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('mediaplayer'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="music" class="w-4 h-4 text-pink-400"></i>
+            <span>Media Player</span>
+        </button>
+        <div class="border-t border-white/10 my-1"></div>
+        <button onclick="window.MashUI.createDesktopDocument(); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="file-plus" class="w-4 h-4 text-blue-300"></i>
+            <span>New Document</span>
+        </button>
+        <button onclick="window.MashUI.toggleFullscreen(); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="maximize" class="w-4 h-4 text-gray-300"></i>
+            <span>Toggle Fullscreen</span>
+        </button>
+        <button onclick="window.MashCore.apps.open('settings'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="settings" class="w-4 h-4 text-gray-300"></i>
+            <span>System Settings</span>
+        </button>
+        <button onclick="window.DesktopWidgetMgr.openWidgetGallery(); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-purple-300">
+            <i data-lucide="layout-grid" class="w-4 h-4 text-purple-400"></i>
+            <span>Add Desktop Widgets</span>
+        </button>
+        <div class="border-t border-white/10 my-1"></div>
+        <button onclick="window.LockScreenMgr?.lock(true); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-amber-300">
+            <i data-lucide="lock" class="w-4 h-4 text-amber-400"></i>
+            <span>Lock Screen</span>
+        </button>
+        <button onclick="window.MashCore.recovery.restart(); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="rotate-cw" class="w-4 h-4 text-sky-400"></i>
+            <span>Restart MashOS</span>
+        </button>
+        <button onclick="window.MashCore.recovery.shutdown(); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-red-500/20 text-red-300 flex items-center space-x-2.5 transition cursor-pointer">
+            <i data-lucide="power" class="w-4 h-4 text-red-400"></i>
+            <span>Shut Down</span>
+        </button>
+    </div>
+
+    <!-- Fallback Controller Proxy & Global Safety Handler -->
+    <script>
+        window.MashChatCtrl = window.MashChatCtrl || new Proxy({}, {
+            get(target, prop) {
+                if (prop in target) return target[prop];
+                return function(...args) {
+                    if (window.MashChatEngine && typeof window.MashChatEngine.getController === 'function') {
+                        const ctrl = window.MashChatEngine.getController();
+                        if (ctrl && typeof ctrl[prop] === 'function') {
+                            return ctrl[prop](...args);
+                        }
+                    }
+                };
+            }
+        });
+        window.addEventListener('unhandledrejection', function(event) {
+            var msg = event.reason && (event.reason.message || (typeof event.reason === 'string' ? event.reason : ''));
+            if (msg && (
+                msg.indexOf('Pending promise was never set') !== -1 ||
+                msg.indexOf('INTERNAL ASSERTION FAILED') !== -1 ||
+                msg.indexOf('popup-closed-by-user') !== -1 ||
+                msg.indexOf('cancelled-popup-request') !== -1
+            )) {
+                event.preventDefault();
+            }
+        });
+    </script>
+
+    <!-- Main Module Entrypoint -->
+    <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

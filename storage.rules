@@ -1,0 +1,31 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isValidStoragePath(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && (
+          request.resource.contentType == null
+          || request.resource.contentType.matches('^(text/|image/|audio/|video/|application/(json|octet-stream|pdf|zip|x-zip-compressed|javascript|xml)).*$')
+        );
+    }
+
+    // User storage isolation: users/{uid}/vfs/... and users/{uid}/projects/...
+    match /users/{userId}/{allPaths=**} {
+      allow get, list: if isValidStoragePath(userId);
+      allow create, update: if isValidStoragePath(userId) && isValidUpload();
+      allow delete: if isValidStoragePath(userId);
+    }
+
+    // Default deny
+    match /{allPaths=**} {
+      allow get, list, create, update, delete: if false;
+    }
+  }
+}
+

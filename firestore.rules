@@ -1,0 +1,1074 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isDevelopAdmin() {
+      return isSignedIn() && request.auth.token.email == 'dmdash@admin.mos';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$')
+        && !email.matches('.*@(mashos\\.cloud|mashos\\.local)$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Validation Helpers
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'username'])
+        && data.keys().hasOnly([
+          'uid', 'ownerUid', 'userId', 'username', 'cleanUsername', 'fullname', 'email',
+          'emoji', 'photoURL', 'bio', 'theme', 'wallpaper', 'iconSize',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 120
+        && (!('userId' in data) || (data.userId is string && data.userId.matches('^MO[0-9]{4}$')))
+        && (!('cleanUsername' in data) || (data.cleanUsername is string && data.cleanUsername.size() <= 120))
+        && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
+        && (!('email' in data) || isValidEmail(data.email))
+        && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('theme' in data) || (data.theme is string && data.theme.size() <= 32))
+        && (!('wallpaper' in data) || (data.wallpaper is string && data.wallpaper.size() <= 2048))
+        && (!('iconSize' in data) || (data.iconSize is string && data.iconSize.size() <= 16))
+        && (!('createdAt' in data) || data.createdAt is number)
+        && (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidUserSettings(data) {
+      return data is map
+        && data.keys().size() <= 30
+        && data.keys().hasOnly([
+          'uid', 'ownerUid', 'theme', 'accentColor', 'blurIntensity', 'glassOpacity',
+          'wallpaper', 'preservedMashosWallpaper', 'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
+          'soundVolume', 'soundMuted', 'soundEffectsEnabled',
+          'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled',
+          'dnd', 'notifAppPrefs', 'updatedAt'
+        ])
+        && (!('uid' in data) || (data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128))
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && (!('theme' in data) || (data.theme is string && data.theme.size() <= 32))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.matches('^#[0-9a-fA-F]{6}$')))
+        && (!('blurIntensity' in data) || (data.blurIntensity is number && data.blurIntensity >= 0 && data.blurIntensity <= 40))
+        && (!('glassOpacity' in data) || (data.glassOpacity is number && data.glassOpacity >= 0.2 && data.glassOpacity <= 1.0))
+        && (!('wallpaper' in data) || (data.wallpaper is string && data.wallpaper.size() <= 2048))
+        && (!('preservedMashosWallpaper' in data) || (data.preservedMashosWallpaper is string && data.preservedMashosWallpaper.size() <= 2048))
+        && (!('iconSize' in data) || (data.iconSize is string && data.iconSize in ['small', 'medium', 'large']))
+        && (!('windowControlStyle' in data) || (data.windowControlStyle is string && data.windowControlStyle in ['macos', 'windows11']))
+        && (!('nativeGesturesEnabled' in data) || data.nativeGesturesEnabled is bool)
+        && (!('launcherMode' in data) || (data.launcherMode is string && data.launcherMode in ['default', 'win11', 'macos']))
+        && (!('soundVolume' in data) || (data.soundVolume is number && data.soundVolume >= 0 && data.soundVolume <= 1.0))
+        && (!('soundMuted' in data) || data.soundMuted is bool)
+        && (!('soundEffectsEnabled' in data) || data.soundEffectsEnabled is bool)
+        && (!('restoreWorkspace' in data) || data.restoreWorkspace is bool)
+        && (!('backgroundSyncEnabled' in data) || data.backgroundSyncEnabled is bool)
+        && (!('backgroundWorkPermissionGranted' in data) || data.backgroundWorkPermissionGranted is bool)
+        && (!('tauriBackgroundEnabled' in data) || data.tauriBackgroundEnabled is bool)
+        && (!('dnd' in data) || data.dnd is bool)
+        && (!('notifAppPrefs' in data) || (data.notifAppPrefs is map && data.notifAppPrefs.keys().size() <= 100))
+        && (!('updatedAt' in data) || data.updatedAt is number)
+        && !('password' in data)
+        && !('isAdmin' in data)
+        && !('role' in data);
+    }
+
+    function isValidCalendarDoc(data) {
+      return data is map
+        && data.keys().hasAll(['events', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['events', 'deletedIds', 'ownerUid', 'updatedAt'])
+        && data.events is list && data.events.size() <= 500
+        && (!('deletedIds' in data) || (data.deletedIds is list && data.deletedIds.size() <= 500))
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.updatedAt is number;
+    }
+
+    function isValidStickyNotesDoc(data) {
+      return data is map
+        && data.keys().hasAll(['notes', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['notes', 'deletedIds', 'ownerUid', 'updatedAt'])
+        && data.notes is list && data.notes.size() <= 300
+        && (!('deletedIds' in data) || (data.deletedIds is list && data.deletedIds.size() <= 500))
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.updatedAt is number;
+    }
+
+    function isValidAtlasMemoryDoc(data) {
+      return data is map
+        && data.keys().hasAll(['memories', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['memories', 'ownerUid', 'updatedAt'])
+        && data.memories is list && data.memories.size() <= 300
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.updatedAt is number;
+    }
+
+    function isValidAtlasChatDoc(data) {
+      return data is map
+        && data.keys().hasAll(['messages', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['messages', 'ownerUid', 'updatedAt'])
+        && data.messages is list && data.messages.size() <= 200
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.updatedAt is number;
+    }
+
+    function isValidDesktopStateDoc(data) {
+      return data is map
+        && data.keys().hasAll(['ownerUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerUid', 'widgets', 'iconPositions', 'sortMode',
+          'customLabels', 'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && (!('widgets' in data) || (data.widgets is list && data.widgets.size() <= 60))
+        && (!('iconPositions' in data) || (data.iconPositions is map && data.iconPositions.keys().size() <= 200))
+        && (!('sortMode' in data) || (data.sortMode is string && data.sortMode in ['name', 'date', 'type', 'custom']))
+        && (!('customLabels' in data) || (data.customLabels is map && data.customLabels.keys().size() <= 200))
+        && (!('hiddenDesktopShortcuts' in data) || (data.hiddenDesktopShortcuts is list && data.hiddenDesktopShortcuts.size() <= 120))
+        && (!('hiddenStartApps' in data) || (data.hiddenStartApps is list && data.hiddenStartApps.size() <= 120))
+        && data.updatedAt is number;
+    }
+
+    function isValidAppStateDoc(data, appId) {
+      return data is map
+        && data.keys().hasAll(['appId', 'ownerUid', 'data', 'updatedAt'])
+        && data.keys().hasOnly(['appId', 'ownerUid', 'data', 'updatedAt'])
+        && isValidId(appId)
+        && data.appId is string && data.appId == appId && data.appId.size() <= 64
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.data is map
+        && data.updatedAt is number;
+    }
+
+    function isValidFilesystemSnapshot(data) {
+      return data is map
+        && data.keys().hasAll(['structure', 'ownerId', 'updatedAt'])
+        && data.keys().hasOnly(['structure', 'ownerId', 'ownerUid', 'username', 'userId', 'updatedAt'])
+        && data.structure is map
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 120))
+        && (!('userId' in data) || data.userId == null || (data.userId is string && data.userId.size() <= 32))
+        && data.updatedAt is number;
+    }
+
+    function isValidContactsDoc(data) {
+      return data is map
+        && data.keys().hasAll(['contacts', 'ownerId', 'updatedAt'])
+        && data.keys().hasOnly(['contacts', 'ownerId', 'ownerUid', 'updatedAt'])
+        && data.contacts is list && data.contacts.size() <= 500
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && data.updatedAt is number;
+    }
+
+    function isValidChatBackupDoc(data) {
+      return data is map
+        && data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly([
+          'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations',
+          'totalContacts', 'ownerId', 'ownerUid', 'updatedAt'
+        ])
+        && (!('contacts' in data) || (data.contacts is list && data.contacts.size() <= 500))
+        && (!('messages' in data) || data.messages is map)
+        && (!('statusStories' in data) || (data.statusStories is list && data.statusStories.size() <= 200))
+        && (!('clearedAt' in data) || data.clearedAt is map)
+        && (!('totalConversations' in data) || data.totalConversations is number)
+        && (!('totalContacts' in data) || data.totalContacts is number)
+        && (!('ownerId' in data) || (data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128))
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && data.updatedAt is number;
+    }
+
+    function isValidAppProject(data, expectedAppId) {
+      return data is map
+        && data.keys().hasAll(['id', 'name', 'appId', 'ownerKey', 'createdAt', 'updatedAt', 'data'])
+        && data.keys().hasOnly(['id', 'name', 'appId', 'ownerKey', 'ownerUid', 'createdAt', 'updatedAt', 'data'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.appId is string && data.appId == expectedAppId
+        && data.ownerKey is string && data.ownerKey == request.auth.uid && data.ownerKey.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && data.createdAt is number
+        && data.updatedAt is number
+        && data.data is map;
+    }
+
+    function isValidAutomationRoutine(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerUid', 'name', 'enabled', 'trigger', 'conditions', 'actions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'description', 'enabled', 'trigger',
+          'conditions', 'actions', 'runCount', 'lastRunAt', 'lastStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && data.enabled is bool
+        && data.trigger is map
+        && data.conditions is list && data.conditions.size() <= 12
+        && data.actions is list && data.actions.size() >= 1 && data.actions.size() <= 12
+        && (!('runCount' in data) || data.runCount is number)
+        && (!('lastRunAt' in data) || data.lastRunAt == null || data.lastRunAt is number)
+        && (!('lastStatus' in data) || (data.lastStatus is string && data.lastStatus.size() <= 64))
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidNotificationRecord(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerUid', 'title', 'message', 'type', 'read', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'title', 'message', 'type', 'appId', 'read', 'time', 'timestamp'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.message is string && data.message.size() <= 2000
+        && data.type is string && data.type in ['info', 'success', 'warning', 'error']
+        && (!('appId' in data) || data.appId == null || (data.appId is string && data.appId.size() <= 64))
+        && data.read is bool
+        && (!('time' in data) || (data.time is string && data.time.size() <= 32))
+        && data.timestamp is number;
+    }
+
+    function isValidWorkspaceState(data) {
+      return data is map
+        && data.keys().hasAll(['ownerUid', 'currentWorkspace', 'openWindows', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'currentWorkspace', 'openWindows', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.currentWorkspace is number && data.currentWorkspace >= 1 && data.currentWorkspace <= 4
+        && data.openWindows is list && data.openWindows.size() <= 25
+        && data.updatedAt is number;
+    }
+
+    function isValidDevelopSubmissionCreate(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'authorUid', 'realName', 'appName', 'emoji', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'realName', 'appName', 'emoji', 'description',
+          'status', 'createdAt', 'updatedAt', 'reviewedAt', 'reviewedBy'
+        ])
+        && isValidId(data.id)
+        && data.authorUid is string && data.authorUid == request.auth.uid && data.authorUid.size() <= 128
+        && data.realName is string && data.realName.size() >= 2 && data.realName.size() <= 120
+        && data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 120
+        && data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 32
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && data.status is string && data.status == 'pending'
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidDevelopSubmissionUpdate(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'authorUid', 'realName', 'appName', 'emoji', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'realName', 'appName', 'emoji', 'description',
+          'status', 'createdAt', 'updatedAt', 'reviewedAt', 'reviewedBy'
+        ])
+        && isValidId(data.id)
+        && data.status is string && data.status in ['pending', 'accepted', 'rejected']
+        && data.updatedAt is number
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is number)
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128));
+    }
+
+    function isValidAcceptedIdea(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'submissionId', 'contributorName', 'appName', 'emoji', 'description', 'isPublic', 'acceptedAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'submissionId', 'contributorName', 'appName', 'emoji', 'description',
+          'isPublic', 'acceptedAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.submissionId)
+        && data.contributorName is string && data.contributorName.size() >= 2 && data.contributorName.size() <= 120
+        && data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 120
+        && data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 32
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && data.isPublic is bool && data.isPublic == true
+        && data.acceptedAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidWirelessPeer(data, peerId) {
+      return data is map
+        && data.keys().hasAll(['peerId', 'ownerUid', 'displayName', 'deviceName', 'platform', 'discoverable', 'lastSeen', 'updatedAt'])
+        && data.keys().hasOnly([
+          'peerId', 'ownerUid', 'userId', 'displayName', 'deviceName',
+          'platform', 'emoji', 'discoverable', 'lastSeen', 'updatedAt'
+        ])
+        && isValidId(data.peerId) && data.peerId == peerId
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && (!('userId' in data) || (data.userId is string && data.userId.size() <= 32))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 64
+        && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 40
+        && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
+        && data.discoverable is bool
+        && data.lastSeen is number
+        && data.updatedAt is number;
+    }
+
+    function isValidWirelessSignal(data, signalId) {
+      return data is map
+        && data.keys().hasAll(['id', 'fromPeerId', 'fromUid', 'fromDeviceName', 'toPeerId', 'toUid', 'type', 'payload', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'fromPeerId', 'fromUid', 'fromDeviceName', 'fromPlatform', 'fromDisplayName',
+          'toPeerId', 'toUid', 'type', 'payload', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == signalId
+        && isValidId(data.fromPeerId)
+        && data.fromUid is string && data.fromUid == request.auth.uid && data.fromUid.size() <= 128
+        && data.fromDeviceName is string && data.fromDeviceName.size() >= 1 && data.fromDeviceName.size() <= 64
+        && (!('fromPlatform' in data) || (data.fromPlatform is string && data.fromPlatform.size() <= 40))
+        && (!('fromDisplayName' in data) || (data.fromDisplayName is string && data.fromDisplayName.size() <= 120))
+        && isValidId(data.toPeerId)
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && data.type is string && data.type in [
+          'pair_request', 'pair_response', 'disconnect_peer', 'rtc_signal', 'file_meta', 'file_chunk', 'file_abort'
+        ]
+        && data.payload is map && data.payload.keys().size() <= 16
+        && (!('data' in data.payload) || (data.payload.data is string && data.payload.data.size() <= 200000))
+        && data.createdAt is number;
+    }
+
+    function isValidCloudMirror(data) {
+      return data is map
+        && data.keys().hasAll(['ownerUid', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerUid', 'updatedAt', 'structure', 'username', 'userId',
+          'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations', 'totalContacts'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && (!('ownerId' in data) || (data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128))
+        && data.updatedAt is number
+        && (!('structure' in data) || data.structure is map)
+        && (!('contacts' in data) || (data.contacts is list && data.contacts.size() <= 500))
+        && (!('messages' in data) || data.messages is map)
+        && (!('statusStories' in data) || (data.statusStories is list && data.statusStories.size() <= 200))
+        && (!('clearedAt' in data) || data.clearedAt is map)
+        && (!('username' in data) || (data.username is string && data.username.size() <= 120))
+        && (!('userId' in data) || data.userId == null || (data.userId is string && data.userId.size() <= 32));
+    }
+
+    function isValidPublicProfile(data) {
+      return data is map
+        && data.keys().hasAll(['userId', 'ownerUid'])
+        && data.keys().hasOnly([
+          'userId', 'ownerUid', 'name', 'fullname', 'emoji', 'photoURL', 'bio', 'lastSeen', 'isOnline'
+        ])
+        && data.userId is string && data.userId.matches('^MO[0-9]{4}$')
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && (!('name' in data) || (data.name is string && data.name.size() <= 120))
+        && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
+        && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('lastSeen' in data) || data.lastSeen is number)
+        && (!('isOnline' in data) || data.isOnline is bool);
+    }
+
+    function isValidPresence(data) {
+      return data is map
+        && data.keys().hasAll(['userId', 'ownerUid', 'isOnline'])
+        && data.keys().hasOnly(['userId', 'ownerUid', 'isOnline', 'lastActive'])
+        && data.userId is string && data.userId.matches('^MO[0-9]{4}$')
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.isOnline is bool
+        && (!('lastActive' in data) || data.lastActive is number);
+    }
+
+    function isValidAccountDirectory(data, aliasKey) {
+      return data is map
+        && data.keys().hasAll(['aliasKey', 'uid', 'authEmail'])
+        && data.keys().hasOnly(['aliasKey', 'uid', 'ownerUid', 'userId', 'authEmail', 'updatedAt'])
+        && data.aliasKey is string && data.aliasKey == aliasKey && data.aliasKey.size() <= 128
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128))
+        && isValidEmail(data.authEmail)
+        && (!('userId' in data) || (data.userId is string && data.userId.matches('^MO[0-9]{4}$')))
+        && (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidLegacyAccount(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'ownerUid', 'username', 'userId'])
+        && data.keys().hasOnly([
+          'uid', 'ownerUid', 'username', 'cleanUsername', 'fullname', 'userId',
+          'email', 'emoji', 'photoURL', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 120
+        && data.userId is string && data.userId.matches('^MO[0-9]{4}$')
+        && (!('cleanUsername' in data) || (data.cleanUsername is string && data.cleanUsername.size() <= 120))
+        && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
+        && (!('email' in data) || isValidEmail(data.email))
+        && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('createdAt' in data) || data.createdAt is number)
+        && (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidConversation(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'participantUids', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'chatId', 'participants', 'participantUids', 'isGroup', 'isPublic',
+          'groupName', 'lastMessage', 'lastMessageTime', 'lastSenderId',
+          'lastSenderUid', 'lastSenderName', 'ownerUid', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.participantUids is list
+        && data.participantUids.size() >= 1
+        && data.participantUids.size() <= 12
+        && data.participantUids[0] is string
+        && (!('participants' in data) || (data.participants is list && data.participants.size() <= 12 && (data.participants.size() == 0 || data.participants[0] is string)))
+        && (!('chatId' in data) || (data.chatId is string && data.chatId.size() <= 128))
+        && (!('isGroup' in data) || data.isGroup is bool)
+        && (!('isPublic' in data) || data.isPublic is bool)
+        && (!('groupName' in data) || (data.groupName is string && data.groupName.size() <= 120))
+        && (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 2000))
+        && (!('lastMessageTime' in data) || data.lastMessageTime is number)
+        && (!('lastSenderId' in data) || (data.lastSenderId is string && data.lastSenderId.size() <= 128))
+        && (!('lastSenderUid' in data) || (data.lastSenderUid is string && data.lastSenderUid == request.auth.uid && data.lastSenderUid.size() <= 128))
+        && (!('lastSenderName' in data) || (data.lastSenderName is string && data.lastSenderName.size() <= 120))
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.updatedAt is number;
+    }
+
+    function isValidChatMessage(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'senderId', 'senderUid', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'senderId', 'senderUid', 'senderName', 'senderEmoji', 'senderPhoto',
+          'recipientId', 'text', 'timestamp', 'status', 'mediaType', 'mediaUrl',
+          'mediaName', 'mediaSize', 'audioDuration', 'replyTo', 'reactions',
+          'isStarred', 'isDeleted', 'deletedForUsers'
+        ])
+        && isValidId(data.id)
+        && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.timestamp is number
+        && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120))
+        && (!('senderEmoji' in data) || data.senderEmoji == null || (data.senderEmoji is string && data.senderEmoji.size() <= 32))
+        && (!('senderPhoto' in data) || data.senderPhoto == null || (data.senderPhoto is string && data.senderPhoto.size() <= 250000))
+        && (!('recipientId' in data) || (data.recipientId is string && data.recipientId.size() <= 128))
+        && (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 10000))
+        && (!('status' in data) || (data.status is string && data.status in ['sent', 'delivered', 'read']))
+        && (!('mediaType' in data) || data.mediaType == null || (data.mediaType is string && data.mediaType.size() <= 32))
+        && (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 250000))
+        && (!('mediaName' in data) || data.mediaName == null || (data.mediaName is string && data.mediaName.size() <= 256))
+        && (!('mediaSize' in data) || data.mediaSize == null || (data.mediaSize is string && data.mediaSize.size() <= 64))
+        && (!('audioDuration' in data) || data.audioDuration == null || data.audioDuration is number)
+        && (!('replyTo' in data) || data.replyTo == null || data.replyTo is map)
+        && (!('reactions' in data) || data.reactions == null || data.reactions is map)
+        && (!('isStarred' in data) || data.isStarred is bool)
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('deletedForUsers' in data) || (data.deletedForUsers is list && data.deletedForUsers.size() <= 100 && (data.deletedForUsers.size() == 0 || data.deletedForUsers[0] is string)));
+    }
+
+    function isValidMarvelForgeClaim(data, phoneHash) {
+      return data is map
+        && data.keys().hasAll([
+          'claimId', 'ownerUid', 'userName', 'gender', 'chosenSide',
+          'characterId', 'characterName', 'characterFeature', 'isDoom', 'forgeNumber', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'claimId', 'ownerUid', 'userName', 'gender', 'chosenSide',
+          'characterId', 'characterName', 'characterFeature', 'isDoom', 'forgeNumber', 'createdAt'
+        ])
+        && data.claimId is string && data.claimId == phoneHash && data.claimId.matches('^[a-f0-9]{64}$')
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.gender is string && data.gender in ['MALE', 'FEMALE']
+        && data.chosenSide is string && data.chosenSide in ['avengers', 'fantastic_four', 'x_men']
+        && data.characterId is string && data.characterId.size() >= 1 && data.characterId.size() <= 64
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 80
+        && data.characterFeature is string && data.characterFeature.size() >= 1 && data.characterFeature.size() <= 160
+        && data.isDoom is bool
+        && data.forgeNumber is number && data.forgeNumber >= 1
+        && data.createdAt is number;
+    }
+
+    function isValidMarvelForgeStats(data) {
+      return data is map
+        && data.keys().hasAll(['totalForged', 'doomForgedCount', 'lastDoomBlock', 'lastUpdatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['totalForged', 'doomForgedCount', 'lastDoomBlock', 'lastUpdatedByUid', 'updatedAt'])
+        && data.totalForged is number && data.totalForged >= 1
+        && data.doomForgedCount is number && data.doomForgedCount >= 0 && data.doomForgedCount <= data.totalForged
+        && data.lastDoomBlock is number && data.lastDoomBlock >= -1
+        && data.lastUpdatedByUid is string && data.lastUpdatedByUid == request.auth.uid && data.lastUpdatedByUid.size() <= 128
+        && data.updatedAt is number;
+    }
+
+    function canAccessConversation(convId) {
+      return isSignedIn() && (
+        convId == 'global_mass_chat' ||
+        (
+          exists(/databases/$(database)/documents/conversations/$(convId)) &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantUids
+        )
+      );
+    }
+
+    // 2. Read-only system health & catalog endpoints
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    match /system/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    // 3. Strict User-Isolated Workspace (/users/{userId}/...)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list, create, update, delete: if false;
+
+      match /profile/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidUserProfile(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidUserProfile(incoming())
+          && incoming().uid == existing().uid
+          && (
+            (
+              'userId' in existing() && existing().userId is string && existing().userId.matches('^MO[0-9]{4}$')
+              && incoming().userId == existing().userId
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'ownerUid', 'username', 'cleanUsername', 'fullname', 'email', 'emoji', 'photoURL', 'bio', 'theme', 'wallpaper', 'iconSize', 'updatedAt'
+              ])
+            ) || (
+              (!('userId' in existing()) || existing().userId == null || !(existing().userId is string) || !existing().userId.matches('^MO[0-9]{4}$'))
+              && (!('userId' in incoming()) || (incoming().userId is string && incoming().userId.matches('^MO[0-9]{4}$')))
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'ownerUid', 'userId', 'username', 'cleanUsername', 'fullname', 'email', 'emoji', 'photoURL', 'bio', 'theme', 'wallpaper', 'iconSize', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /files/{fileId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(fileId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(fileId)
+          && isValidFilesystemSnapshot(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(fileId)
+          && isValidFilesystemSnapshot(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['structure', 'username', 'userId', 'updatedAt', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(fileId);
+      }
+
+      match /contacts/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidContactsDoc(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidContactsDoc(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['contacts', 'updatedAt', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /chats/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidChatBackupDoc(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidChatBackupDoc(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations', 'totalContacts', 'ownerId', 'ownerUid', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(settingId)
+          && isValidUserSettings(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'accentColor', 'blurIntensity', 'glassOpacity', 'wallpaper', 'preservedMashosWallpaper',
+            'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
+            'soundVolume', 'soundMuted', 'soundEffectsEnabled',
+            'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled',
+            'dnd', 'notifAppPrefs', 'updatedAt', 'ownerUid', 'uid'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
+      }
+
+      match /desktop_state/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidDesktopStateDoc(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidDesktopStateDoc(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'widgets', 'iconPositions', 'sortMode', 'customLabels',
+            'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /app_state/{appId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(appId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(appId)
+          && isValidAppStateDoc(incoming(), appId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(appId)
+          && isValidAppStateDoc(incoming(), appId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().appId == existing().appId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(appId);
+      }
+
+      match /app_calendar/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidCalendarDoc(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidCalendarDoc(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['events', 'deletedIds', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /app_stickynotes/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidStickyNotesDoc(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidStickyNotesDoc(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'deletedIds', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /app_atlas/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId) && (
+          (docId == 'memories' && isValidAtlasMemoryDoc(incoming())) ||
+          (docId == 'chat' && isValidAtlasChatDoc(incoming()))
+        );
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && incoming().ownerUid == existing().ownerUid
+          && (
+            (docId == 'memories' && isValidAtlasMemoryDoc(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['memories', 'updatedAt'])) ||
+            (docId == 'chat' && isValidAtlasChatDoc(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'updatedAt']))
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /app_playgroundc/{projectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerKey == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'playgroundc');
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'playgroundc')
+          && incoming().ownerKey == existing().ownerKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt', 'data', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      }
+
+      match /app_imageeditor/{projectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerKey == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'imageeditor');
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'imageeditor')
+          && incoming().ownerKey == existing().ownerKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt', 'data', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      }
+
+      match /app_converter/{projectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerKey == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'converter');
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'converter')
+          && incoming().ownerKey == existing().ownerKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt', 'data', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      }
+
+      match /app_board/{projectId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerKey == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'board');
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(projectId)
+          && isValidAppProject(incoming(), 'board')
+          && incoming().ownerKey == existing().ownerKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt', 'data', 'ownerUid']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      }
+
+      match /app_automate/{routineId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(routineId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(routineId)
+          && isValidAutomationRoutine(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(routineId)
+          && isValidAutomationRoutine(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'enabled', 'trigger', 'conditions',
+            'actions', 'runCount', 'lastRunAt', 'lastStatus', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(routineId);
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(notifId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(notifId)
+          && isValidNotificationRecord(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(notifId)
+          && isValidNotificationRecord(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(notifId);
+      }
+
+      match /workspace_state/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidWorkspaceState(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidWorkspaceState(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentWorkspace', 'openWindows', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // 4. Owner-Isolated Cloud Backup Mirrors (/mashos_cloud/{docId})
+    match /mashos_cloud/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(docId) && isValidCloudMirror(incoming());
+      allow update: if isSignedIn() && isValidId(docId)
+        && isValidCloudMirror(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'structure', 'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations',
+          'totalContacts', 'username', 'userId', 'updatedAt', 'ownerId'
+        ]);
+      allow delete: if isSignedIn() && isValidId(docId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 5. Real-Time Conversations & Master-Gated Messages
+    match /conversations/{convId} {
+      allow get: if isSignedIn() && isValidId(convId) && (
+        convId == 'global_mass_chat' ||
+        request.auth.uid in existing().participantUids
+      );
+      allow list: if isSignedIn() && (
+        resource.data.id == 'global_mass_chat' ||
+        request.auth.uid in resource.data.participantUids
+      );
+      allow create: if isSignedIn() && isValidId(convId)
+        && isValidConversation(incoming())
+        && (convId == 'global_mass_chat' || request.auth.uid in incoming().participantUids);
+      allow update: if isSignedIn() && isValidId(convId)
+        && isValidConversation(incoming())
+        && (convId == 'global_mass_chat' || (
+          request.auth.uid in existing().participantUids &&
+          request.auth.uid in incoming().participantUids &&
+          incoming().participantUids.hasAll(existing().participantUids)
+        ))
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'chatId', 'lastMessage', 'lastMessageTime', 'lastSenderId', 'lastSenderUid',
+          'lastSenderName', 'participants', 'participantUids', 'isPublic', 'updatedAt', 'groupName'
+        ]);
+      allow delete: if false;
+
+      match /messages/{msgId} {
+        allow get: if isValidId(convId) && isValidId(msgId) && canAccessConversation(convId);
+        allow list: if isSignedIn() && isValidId(convId) && (
+          convId == 'global_mass_chat' ||
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantUids
+        );
+        allow create: if isValidId(convId) && isValidId(msgId)
+          && isSignedIn()
+          && isValidChatMessage(incoming())
+          && incoming().senderUid == request.auth.uid
+          && canAccessConversation(convId);
+        allow update: if isValidId(convId) && isValidId(msgId)
+          && isSignedIn()
+          && isValidChatMessage(incoming())
+          && canAccessConversation(convId)
+          && incoming().id == existing().id
+          && incoming().senderUid == existing().senderUid
+          && (
+            (existing().senderUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'text', 'isDeleted', 'isStarred', 'reactions', 'status',
+              'mediaType', 'mediaUrl', 'mediaName', 'mediaSize', 'audioDuration',
+              'replyTo', 'deletedForUsers'
+            ])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reactions', 'isStarred', 'deletedForUsers'])
+          );
+        allow delete: if isSignedIn() && isValidId(convId) && isValidId(msgId)
+          && existing().senderUid == request.auth.uid;
+      }
+    }
+
+    // 6. User Presence (/presence/{moId})
+    match /presence/{moId} {
+      allow get: if isSignedIn() && isValidId(moId);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(moId) && isValidPresence(incoming());
+      allow update: if isSignedIn() && isValidId(moId)
+        && isValidPresence(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastActive']);
+      allow delete: if isSignedIn() && isValidId(moId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 7. Public MO-ID Profiles (Zero PII: no email, phone, password)
+    match /public_profiles/{moId} {
+      allow get: if isSignedIn() && isValidId(moId);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(moId) && isValidPublicProfile(incoming());
+      allow update: if isSignedIn() && isValidId(moId)
+        && isValidPublicProfile(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().userId == existing().userId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'fullname', 'emoji', 'photoURL', 'bio', 'lastSeen', 'isOnline'
+        ]);
+      allow delete: if isSignedIn() && isValidId(moId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 8. Owner-Only Alias Directory (Zero unauthenticated / cross-tenant PII lookup, zero list, zero passwords)
+    match /account_directory/{aliasKey} {
+      allow get: if isSignedIn() && isValidId(aliasKey) && existing().uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(aliasKey) && isValidAccountDirectory(incoming(), aliasKey);
+      allow update: if isSignedIn() && isValidId(aliasKey)
+        && isValidAccountDirectory(incoming(), aliasKey)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && (
+          (
+            'userId' in existing() && existing().userId is string && existing().userId.matches('^MO[0-9]{4}$')
+            && incoming().userId == existing().userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authEmail', 'ownerUid', 'updatedAt'])
+          ) || (
+            (!('userId' in existing()) || existing().userId == null)
+            && (!('userId' in incoming()) || (incoming().userId is string && incoming().userId.matches('^MO[0-9]{4}$')))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authEmail', 'ownerUid', 'userId', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(aliasKey) && existing().uid == request.auth.uid;
+    }
+
+    // 9. Owner-Isolated Migrated Account Metadata (Plaintext password forbidden)
+    match /cloud_accounts/{accId} {
+      allow get: if isSignedIn() && isValidId(accId)
+        && (existing().uid == request.auth.uid || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(accId) && isValidLegacyAccount(incoming());
+      allow update: if isSignedIn() && isValidId(accId)
+        && isValidLegacyAccount(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().userId == existing().userId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullname', 'email', 'emoji', 'photoURL', 'bio', 'updatedAt', 'username', 'cleanUsername'
+        ]);
+      allow delete: if isSignedIn() && isValidId(accId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 10. Develop Private Submissions (/develop_submissions/{subId})
+    // Users can only read/list their own submissions; only dmdash@admin.mos can read/list/review all.
+    match /develop_submissions/{subId} {
+      allow get: if isSignedIn() && isValidId(subId) && (
+        existing().authorUid == request.auth.uid ||
+        isDevelopAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.authorUid == request.auth.uid ||
+        isDevelopAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(subId) && isValidDevelopSubmissionCreate(incoming());
+      allow update: if isDevelopAdmin() && isValidId(subId)
+        && isValidDevelopSubmissionUpdate(incoming())
+        && existing().status == 'pending'
+        && incoming().authorUid == existing().authorUid
+        && incoming().realName == existing().realName
+        && incoming().appName == existing().appName
+        && incoming().emoji == existing().emoji
+        && incoming().description == existing().description
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'updatedAt', 'reviewedAt', 'reviewedBy'
+        ]);
+      allow delete: if isValidId(subId) && (
+        (isSignedIn() && existing().authorUid == request.auth.uid && existing().status == 'pending') ||
+        isDevelopAdmin()
+      );
+    }
+
+    // 11. Develop Publicly Credited Accepted Ideas (/accepted_ideas/{ideaId})
+    // Rejected or pending submissions never appear here; only dmdash@admin.mos can write.
+    match /accepted_ideas/{ideaId} {
+      allow get: if isSignedIn() && isValidId(ideaId);
+      allow list: if isSignedIn() && resource.data.isPublic == true;
+      allow create: if isDevelopAdmin() && isValidId(ideaId) && isValidAcceptedIdea(incoming());
+      allow update: if isDevelopAdmin() && isValidId(ideaId)
+        && isValidAcceptedIdea(incoming())
+        && incoming().submissionId == existing().submissionId
+        && incoming().acceptedAt == existing().acceptedAt;
+      allow delete: if isDevelopAdmin() && isValidId(ideaId);
+    }
+
+    // 12. Wireless Cross-Device Discoverable Peers (/wireless_peers/{peerId})
+    // Strictly non-PII presence (no email/phone/password); readable only when discoverable == true or owned by caller.
+    match /wireless_peers/{peerId} {
+      allow get: if isSignedIn() && isValidId(peerId) && (
+        existing().discoverable == true || existing().ownerUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        resource.data.discoverable == true || resource.data.ownerUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(peerId) && isValidWirelessPeer(incoming(), peerId);
+      allow update: if isSignedIn() && isValidId(peerId)
+        && isValidWirelessPeer(incoming(), peerId)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().peerId == existing().peerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'userId', 'displayName', 'deviceName', 'platform', 'emoji', 'discoverable', 'lastSeen', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(peerId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 13. Wireless Pairing & Signaling Envelopes (/wireless_signals/{signalId})
+    // Strictly scoped to sender (fromUid) and intended recipient (toUid).
+    match /wireless_signals/{signalId} {
+      allow get: if isSignedIn() && isValidId(signalId) && (
+        existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(signalId) && isValidWirelessSignal(incoming(), signalId);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(signalId) && (
+        existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid
+      );
+    }
+
+    // 14. Marvel Card Forge One-Time Claims (/marvel_forge_claims/{phoneHash})
+    // Salted SHA-256 hash of normalized phone frequency prevents raw phone PII storage while strictly forbidding duplicate forges.
+    match /marvel_forge_claims/{phoneHash} {
+      allow get: if isSignedIn() && isValidId(phoneHash) && phoneHash.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(phoneHash)
+        && !exists(/databases/$(database)/documents/marvel_forge_claims/$(phoneHash))
+        && isValidMarvelForgeClaim(incoming(), phoneHash)
+        && existsAfter(/databases/$(database)/documents/marvel_forge_stats/global_doomsday_counter);
+      allow update, delete: if false;
+    }
+
+    // 15. Marvel Card Forge Multiverse Counter (/marvel_forge_stats/{statId})
+    // Enforces +1 monotonic forge increments and strictly at most one Doctor Doom forge per 50-user block.
+    match /marvel_forge_stats/{statId} {
+      allow get: if isSignedIn() && isValidId(statId) && statId == 'global_doomsday_counter';
+      allow list: if false;
+      allow create: if isSignedIn()
+        && statId == 'global_doomsday_counter'
+        && !exists(/databases/$(database)/documents/marvel_forge_stats/global_doomsday_counter)
+        && isValidMarvelForgeStats(incoming())
+        && incoming().totalForged == 1
+        && (
+          (incoming().doomForgedCount == 0 && incoming().lastDoomBlock == -1) ||
+          (incoming().doomForgedCount == 1 && incoming().lastDoomBlock == 0)
+        );
+      allow update: if isSignedIn()
+        && statId == 'global_doomsday_counter'
+        && isValidMarvelForgeStats(incoming())
+        && incoming().totalForged == existing().totalForged + 1
+        && (
+          (incoming().doomForgedCount == existing().doomForgedCount && incoming().lastDoomBlock == existing().lastDoomBlock) ||
+          (
+            incoming().doomForgedCount == existing().doomForgedCount + 1
+            && incoming().lastDoomBlock > existing().lastDoomBlock
+            && incoming().lastDoomBlock * 50 < incoming().totalForged
+            && (incoming().lastDoomBlock + 1) * 50 >= incoming().totalForged
+          )
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalForged', 'doomForgedCount', 'lastDoomBlock', 'lastUpdatedByUid', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

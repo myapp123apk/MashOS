@@ -1,0 +1,590 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and OS preferences isolated per authenticated UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 32, "pattern": "^MO[0-9]{4}$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "fullname": { "type": "string", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 120 },
+        "cleanUsername": { "type": "string", "maxLength": 120 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "theme": { "type": "string", "maxLength": 32 },
+        "wallpaper": { "type": "string", "maxLength": 2048 },
+        "iconSize": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "username"]
+    },
+    "FilesystemSnapshot": {
+      "title": "FilesystemSnapshot",
+      "description": "User virtual filesystem tree snapshot stored per owner",
+      "type": "object",
+      "properties": {
+        "structure": { "type": "object" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["structure", "ownerId", "updatedAt"]
+    },
+    "ContactsCollectionDoc": {
+      "title": "ContactsCollectionDoc",
+      "description": "User contacts snapshot synchronized between Contacts App, Chat, and Cloud",
+      "type": "object",
+      "properties": {
+        "contacts": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["contacts", "ownerId", "updatedAt"]
+    },
+    "ChatBackupDoc": {
+      "title": "ChatBackupDoc",
+      "description": "Owner-isolated backup of user chat contacts, messages, and status stories",
+      "type": "object",
+      "properties": {
+        "contacts": { "type": "array" },
+        "messages": { "type": "object" },
+        "statusStories": { "type": "array" },
+        "clearedAt": { "type": "object" },
+        "totalConversations": { "type": "number" },
+        "totalContacts": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerId", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Synchronized MashOS user preferences including theme builder, audio effects, workspace sync, and window controls",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "theme": { "type": "string", "maxLength": 32 },
+        "accentColor": { "type": "string", "maxLength": 16 },
+        "blurIntensity": { "type": "number" },
+        "glassOpacity": { "type": "number" },
+        "wallpaper": { "type": "string", "maxLength": 2048 },
+        "preservedMashosWallpaper": { "type": "string", "maxLength": 2048 },
+        "iconSize": { "type": "string", "enum": ["small", "medium", "large"] },
+        "windowControlStyle": { "type": "string", "enum": ["macos", "windows11"] },
+        "nativeGesturesEnabled": { "type": "boolean" },
+        "launcherMode": { "type": "string", "enum": ["default", "win11", "macos"] },
+        "soundVolume": { "type": "number" },
+        "soundMuted": { "type": "boolean" },
+        "soundEffectsEnabled": { "type": "boolean" },
+        "restoreWorkspace": { "type": "boolean" },
+        "backgroundSyncEnabled": { "type": "boolean" },
+        "backgroundWorkPermissionGranted": { "type": "boolean" },
+        "tauriBackgroundEnabled": { "type": "boolean" },
+        "dnd": { "type": "boolean" },
+        "notifAppPrefs": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "DesktopStateDoc": {
+      "title": "DesktopStateDoc",
+      "description": "Synchronized MashOS desktop widgets, icon positions, sort mode, custom labels, and hidden shortcut/app lists",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "widgets": { "type": "array" },
+        "iconPositions": { "type": "object" },
+        "sortMode": { "type": "string", "enum": ["name", "date", "type", "custom"] },
+        "customLabels": { "type": "object" },
+        "hiddenDesktopShortcuts": { "type": "array" },
+        "hiddenStartApps": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "AppStateDoc": {
+      "title": "AppStateDoc",
+      "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, wireless/weather/automate caches)",
+      "type": "object",
+      "properties": {
+        "appId": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "data": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["appId", "ownerUid", "data", "updatedAt"]
+    },
+    "CalendarCollectionDoc": {
+      "title": "CalendarCollectionDoc",
+      "description": "User Calendar events and deletion tombstones synchronized with cloud",
+      "type": "object",
+      "properties": {
+        "events": { "type": "array" },
+        "deletedIds": { "type": "array" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["events", "ownerUid", "updatedAt"]
+    },
+    "StickyNotesCollectionDoc": {
+      "title": "StickyNotesCollectionDoc",
+      "description": "User Sticky Notes board and deletion tombstones synchronized with cloud",
+      "type": "object",
+      "properties": {
+        "notes": { "type": "array" },
+        "deletedIds": { "type": "array" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["notes", "ownerUid", "updatedAt"]
+    },
+    "AtlasMemoryDoc": {
+      "title": "AtlasMemoryDoc",
+      "description": "Persistent Atlas AI user memory facts and conversation history synchronized across sessions",
+      "type": "object",
+      "properties": {
+        "memories": { "type": "array" },
+        "messages": { "type": "array" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "AppCloudProject": {
+      "title": "AppCloudProject",
+      "description": "Cloud-saved project record for PlaygroundC, Editor, Converter, or Board",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "appId": { "type": "string", "enum": ["playgroundc", "imageeditor", "converter", "board"] },
+        "ownerKey": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "data": { "type": "object" }
+      },
+      "required": ["id", "name", "appId", "ownerKey", "createdAt", "updatedAt", "data"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Shared real-time chat conversation metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "chatId": { "type": "string", "maxLength": 128 },
+        "participants": { "type": "array" },
+        "participantUids": { "type": "array" },
+        "isGroup": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "groupName": { "type": "string", "maxLength": 120 },
+        "lastMessage": { "type": "string", "maxLength": 2000 },
+        "lastMessageTime": { "type": "number" },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "lastSenderName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "participantUids", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time chat message record inside a conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderEmoji": { "type": "string", "maxLength": 32 },
+        "senderPhoto": { "type": "string", "maxLength": 250000 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 10000 },
+        "timestamp": { "type": "number" },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "mediaType": { "type": "string", "maxLength": 32 },
+        "mediaUrl": { "type": "string", "maxLength": 250000 },
+        "mediaName": { "type": "string", "maxLength": 256 },
+        "mediaSize": { "type": "string", "maxLength": 64 },
+        "audioDuration": { "type": "number" },
+        "replyTo": { "type": "object" },
+        "reactions": { "type": "object" },
+        "isStarred": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "deletedForUsers": { "type": "array" }
+      },
+      "required": ["id", "senderId", "senderUid", "timestamp"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time user online status indicator",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 32, "pattern": "^MO[0-9]{4}$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "isOnline": { "type": "boolean" },
+        "lastActive": { "type": "number" }
+      },
+      "required": ["userId", "ownerUid", "isOnline"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public profile discoverable by exact 6-digit MO ID (no email/password/phone)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 32, "pattern": "^MO[0-9]{4}$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "fullname": { "type": "string", "maxLength": 120 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "lastSeen": { "type": "number" },
+        "isOnline": { "type": "boolean" }
+      },
+      "required": ["userId", "ownerUid"]
+    },
+    "AccountDirectoryEntry": {
+      "title": "AccountDirectoryEntry",
+      "description": "Owner-isolated username / MO-ID alias mapping without password or cross-tenant reads",
+      "type": "object",
+      "properties": {
+        "aliasKey": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 32, "pattern": "^MO[0-9]{4}$" },
+        "authEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["aliasKey", "uid", "authEmail"]
+    },
+    "LegacyCloudAccount": {
+      "title": "LegacyCloudAccount",
+      "description": "Owner-isolated metadata for migrated cloud accounts (passwords scrubbed via Firebase Auth migration)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 120 },
+        "cleanUsername": { "type": "string", "maxLength": 120 },
+        "fullname": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 32, "pattern": "^MO[0-9]{4}$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 250000 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "ownerUid", "username", "userId"]
+    },
+    "CloudMirrorDoc": {
+      "title": "CloudMirrorDoc",
+      "description": "Owner-isolated mirror document in /mashos_cloud",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "clearedAt": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "updatedAt"]
+    },
+    "AutomationRoutine": {
+      "title": "AutomationRoutine",
+      "description": "User automation routine with triggers, conditions, actions, and execution metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "enabled": { "type": "boolean" },
+        "trigger": { "type": "object" },
+        "conditions": { "type": "array" },
+        "actions": { "type": "array" },
+        "runCount": { "type": "number" },
+        "lastRunAt": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "name", "enabled", "trigger", "conditions", "actions", "createdAt", "updatedAt"]
+    },
+    "NotificationRecord": {
+      "title": "NotificationRecord",
+      "description": "Synced user desktop notification record with read status and app deep link",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "type": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "appId": { "type": "string", "maxLength": 64 },
+        "read": { "type": "boolean" },
+        "time": { "type": "string", "maxLength": 32 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "title", "message", "type", "read", "timestamp"]
+    },
+    "WorkspaceStateDoc": {
+      "title": "WorkspaceStateDoc",
+      "description": "Persisted user open window geometry and active workspace for session restore",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "currentWorkspace": { "type": "number" },
+        "openWindows": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid", "currentWorkspace", "openWindows", "updatedAt"]
+    },
+    "DevelopSubmission": {
+      "title": "DevelopSubmission",
+      "description": "Private user-submitted application idea visible only to author and dmdash@admin.mos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "realName": { "type": "string", "maxLength": 120 },
+        "appName": { "type": "string", "maxLength": 120 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "reviewedAt": { "type": "number" },
+        "reviewedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "authorUid", "realName", "appName", "emoji", "description", "status", "createdAt", "updatedAt"]
+    },
+    "AcceptedIdea": {
+      "title": "AcceptedIdea",
+      "description": "Publicly credited accepted application idea published exclusively by dmdash@admin.mos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "contributorName": { "type": "string", "maxLength": 120 },
+        "appName": { "type": "string", "maxLength": 120 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "isPublic": { "type": "boolean" },
+        "acceptedAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "submissionId", "contributorName", "appName", "emoji", "description", "isPublic", "acceptedAt", "updatedAt"]
+    },
+    "WirelessPeer": {
+      "title": "WirelessPeer",
+      "description": "Non-PII discoverable MashOS device presence for nearby Wireless discovery",
+      "type": "object",
+      "properties": {
+        "peerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 32 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "deviceName": { "type": "string", "maxLength": 64 },
+        "platform": { "type": "string", "maxLength": 40 },
+        "emoji": { "type": "string", "maxLength": 32 },
+        "discoverable": { "type": "boolean" },
+        "lastSeen": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["peerId", "ownerUid", "displayName", "deviceName", "platform", "discoverable", "lastSeen", "updatedAt"]
+    },
+    "WirelessSignal": {
+      "title": "WirelessSignal",
+      "description": "Cross-device Wireless pairing handshake, WebRTC SDP/ICE signaling, and bounded relay packets",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fromPeerId": { "type": "string", "maxLength": 128 },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromDeviceName": { "type": "string", "maxLength": 64 },
+        "fromPlatform": { "type": "string", "maxLength": 40 },
+        "fromDisplayName": { "type": "string", "maxLength": 120 },
+        "toPeerId": { "type": "string", "maxLength": 128 },
+        "toUid": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["pair_request", "pair_response", "disconnect_peer", "rtc_signal", "file_meta", "file_chunk", "file_abort"] },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "fromPeerId", "fromUid", "fromDeviceName", "toPeerId", "toUid", "type", "payload", "createdAt"]
+    },
+    "MarvelForgeClaim": {
+      "title": "MarvelForgeClaim",
+      "description": "Immutable one-time Marvel Card Forge character claim keyed by salted SHA-256 phone frequency hash (zero raw phone PII)",
+      "type": "object",
+      "properties": {
+        "claimId": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE"] },
+        "chosenSide": { "type": "string", "enum": ["avengers", "fantastic_four", "x_men"] },
+        "characterId": { "type": "string", "maxLength": 64 },
+        "characterName": { "type": "string", "maxLength": 80 },
+        "characterFeature": { "type": "string", "maxLength": 160 },
+        "isDoom": { "type": "boolean" },
+        "forgeNumber": { "type": "number" },
+        "createdAt": { "type": "number" }
+      },
+      "required": [
+        "claimId", "ownerUid", "userName", "gender", "chosenSide",
+        "characterId", "characterName", "characterFeature", "isDoom", "forgeNumber", "createdAt"
+      ]
+    },
+    "MarvelForgeStats": {
+      "title": "MarvelForgeStats",
+      "description": "Atomic multiverse counter tracking total forged cards and 1-in-50 Doctor Doom block allocation",
+      "type": "object",
+      "properties": {
+        "totalForged": { "type": "number" },
+        "doomForgedCount": { "type": "number" },
+        "lastDoomBlock": { "type": "number" },
+        "lastUpdatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["totalForged", "doomForgedCount", "lastDoomBlock", "lastUpdatedByUid", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": "UserProfile",
+      "description": "User personal profile and OS settings isolated to owner UID"
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": "FilesystemSnapshot",
+      "description": "Virtual filesystem root structure and file docs owned by user"
+    },
+    "/users/{userId}/contacts/{docId}": {
+      "schema": "ContactsCollectionDoc",
+      "description": "User contacts synchronized across Contacts App, Chat, and Cloud"
+    },
+    "/users/{userId}/chats/{docId}": {
+      "schema": "ChatBackupDoc",
+      "description": "User cloud chat backup and contacts list"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": "UserSettings",
+      "description": "User specific OS preferences"
+    },
+    "/users/{userId}/desktop_state/{docId}": {
+      "schema": "DesktopStateDoc",
+      "description": "Synchronized desktop widgets, icon positions, sort mode, custom labels, and hidden shortcuts"
+    },
+    "/users/{userId}/app_state/{appId}": {
+      "schema": "AppStateDoc",
+      "description": "Synchronized per-app state records and drafts per user"
+    },
+    "/users/{userId}/app_calendar/{docId}": {
+      "schema": "CalendarCollectionDoc",
+      "description": "Synchronized Calendar events per user"
+    },
+    "/users/{userId}/app_stickynotes/{docId}": {
+      "schema": "StickyNotesCollectionDoc",
+      "description": "Synchronized Sticky Notes board per user"
+    },
+    "/users/{userId}/app_atlas/{docId}": {
+      "schema": "AtlasMemoryDoc",
+      "description": "Synchronized Atlas AI long-term memories and conversation history per user"
+    },
+    "/users/{userId}/app_playgroundc/{projectId}": {
+      "schema": "AppCloudProject",
+      "description": "Saved PlaygroundC projects per user"
+    },
+    "/users/{userId}/app_imageeditor/{projectId}": {
+      "schema": "AppCloudProject",
+      "description": "Saved Editor image studio projects per user"
+    },
+    "/users/{userId}/app_converter/{projectId}": {
+      "schema": "AppCloudProject",
+      "description": "Saved Converter jobs/projects per user"
+    },
+    "/users/{userId}/app_board/{projectId}": {
+      "schema": "AppCloudProject",
+      "description": "Saved Board whiteboard projects per user"
+    },
+    "/users/{userId}/app_automate/{routineId}": {
+      "schema": "AutomationRoutine",
+      "description": "Saved Automate IF-THEN routines per user"
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": "NotificationRecord",
+      "description": "Synced user desktop notifications per user"
+    },
+    "/users/{userId}/workspace_state/{docId}": {
+      "schema": "WorkspaceStateDoc",
+      "description": "Restorable open window & workspace session state per user"
+    },
+    "/develop_submissions/{subId}": {
+      "schema": "DevelopSubmission",
+      "description": "Private Develop app submissions readable only by author and dmdash@admin.mos"
+    },
+    "/accepted_ideas/{ideaId}": {
+      "schema": "AcceptedIdea",
+      "description": "Accepted application ideas with contributor real-name attribution"
+    },
+    "/wireless_peers/{peerId}": {
+      "schema": "WirelessPeer",
+      "description": "Non-PII nearby discoverable MashOS device presence across origins and devices"
+    },
+    "/wireless_signals/{signalId}": {
+      "schema": "WirelessSignal",
+      "description": "Participant-scoped pairing and WebRTC/transfer signaling packets between peers"
+    },
+    "/marvel_forge_claims/{phoneHash}": {
+      "schema": "MarvelForgeClaim",
+      "description": "Immutable write-once Marvel Card Forge character claim keyed by salted SHA-256 phone frequency hash"
+    },
+    "/marvel_forge_stats/{statId}": {
+      "schema": "MarvelForgeStats",
+      "description": "Atomic multiverse counter enforcing the 1-in-50 Doctor Doom block allocation"
+    },
+    "/mashos_cloud/{docId}": {
+      "schema": "CloudMirrorDoc",
+      "description": "Owner-isolated cloud backup mirrors (fs_, contacts_, chat_)"
+    },
+    "/conversations/{convId}": {
+      "schema": "Conversation",
+      "description": "Real-time chat conversations restricted to participants or global_mass_chat"
+    },
+    "/conversations/{convId}/messages/{msgId}": {
+      "schema": "ChatMessage",
+      "description": "Individual messages inside authorized conversations"
+    },
+    "/presence/{moId}": {
+      "schema": "UserPresence",
+      "description": "Live online indicators"
+    },
+    "/public_profiles/{moId}": {
+      "schema": "PublicProfile",
+      "description": "Non-PII public discovery profile for exact MO IDs"
+    },
+    "/account_directory/{aliasKey}": {
+      "schema": "AccountDirectoryEntry",
+      "description": "Exact-key username/MO-ID alias lookup without password or personal profile PII"
+    },
+    "/cloud_accounts/{accId}": {
+      "schema": "LegacyCloudAccount",
+      "description": "Owner-only legacy metadata record with plaintext passwords removed"
+    },
+    "/system/{docId}": {
+      "schema": "UserProfile",
+      "description": "Read-only system configuration for signed-in users"
+    },
+    "/test/{docId}": {
+      "schema": "UserProfile",
+      "description": "Read-only health check document (/test/connection)"
+    }
+  }
+}
