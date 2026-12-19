@@ -140,11 +140,11 @@ export const diagnosticsApp: AppDefinition = {
         this.render();
         const storageMetrics = filesystem.getTotalStorageMetrics();
         if (!online) {
-          this.setTestStatus('storage', 'warn', `Offline — ${storageMetrics.totalFiles} files (${storageMetrics.sizeFormatted}) cached locally`);
+          this.setTestStatus('storage', 'warn', `Offline — ${storageMetrics.totalFiles} files (${storageMetrics.sizeFormatted} / ${storageMetrics.maxFormatted}) cached locally`);
         } else if (!auth?.currentUser) {
-          this.setTestStatus('storage', 'warn', `Guest mode — ${storageMetrics.totalFiles} local files (${storageMetrics.sizeFormatted}); sign in for cloud offload`);
+          this.setTestStatus('storage', 'warn', `Guest mode — ${storageMetrics.totalFiles} local files (${storageMetrics.sizeFormatted} / ${storageMetrics.maxFormatted}); sign in for cloud offload`);
         } else {
-          this.setTestStatus('storage', 'ok', `Cloud offload ready • ${storageMetrics.totalFiles} files (${storageMetrics.sizeFormatted}) indexed`);
+          this.setTestStatus('storage', 'ok', `Cloud offload ready • ${storageMetrics.totalFiles} files (${storageMetrics.sizeFormatted} / ${storageMetrics.maxFormatted}) indexed`);
         }
         this.render();
         if (this.cancelled) return;

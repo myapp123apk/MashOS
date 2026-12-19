@@ -10,6 +10,8 @@ import { authManager } from './auth.ts';
 import { CLOUD_PREFS_EVENT, userCloudSync } from './userCloudSync.ts';
 import { escapeHTML, isSafeImageUrl, refreshIcons } from './utils.ts';
 import { getVmSandboxOs, isVmSandboxMode, readHostLauncherMode, saveHostLauncherMode } from './vmSandbox.ts';
+import { desktopManager } from './desktopManager.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export type LauncherMode = 'default' | 'win11' | 'macos';
 
@@ -44,6 +46,9 @@ export const MASHOS_START_MENU_HTML = `
     </div>
   </div>
 
+  <!-- Storage Quota Meter Widget -->
+  <div id="start-storage-meter" class="mb-3"></div>
+
   <!-- Launcher Apps Category Tabs & Grid -->
   <div class="flex items-center justify-between mb-2 px-1">
     <span class="text-xs font-semibold text-gray-400 uppercase tracking-wider">Applications</span>
@@ -52,7 +57,7 @@ export const MASHOS_START_MENU_HTML = `
 
   <!-- Category Filter Pills -->
   <div class="flex items-center space-x-1 mb-2.5 overflow-x-auto pb-1" id="start-category-filters">
-    <button onclick="window.MashUI.setStartFilter('all')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white transition cursor-pointer" data-cat="all">All</button>
+    <button onclick="window.MashUI.setStartFilter('all')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white transition cursor-pointer" data-cat="all" data-active="true">All</button>
     <button onclick="window.MashUI.setStartFilter('games')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="games">🎮 Games</button>
     <button onclick="window.MashUI.setStartFilter('productivity')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="productivity">Productivity</button>
     <button onclick="window.MashUI.setStartFilter('utilities')" class="start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer" data-cat="utilities">Utilities</button>
@@ -222,6 +227,14 @@ export class LauncherThemeManager {
     const prevMode = this.currentMode;
 
     if (!isVmSandboxMode()) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('launcherMode', prevMode);
+        appChangeTracker.recordPrefMutation('windowControlStyle', settings.windowControlStyle);
+        appChangeTracker.recordPrefMutation('wallpaper', settings.wallpaper);
+        appChangeTracker.recordPrefMutation('preservedMashosWallpaper', settings.getPreservedMashosWallpaper());
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('launcherMode');
+      }
       if (prevMode === 'default' && mode !== 'default') {
         const curWp = settings.getUserWallpaper();
         if (curWp && curWp !== WIN11_BLOOM_WALLPAPER && curWp !== MACOS_SONOMA_WALLPAPER) {
@@ -229,7 +242,7 @@ export class LauncherThemeManager {
         }
       }
       saveHostLauncherMode(mode);
-      userCloudSync.updatePreferences({ launcherMode: mode });
+      userCloudSync.updatePreferences({ launcherMode: mode }, true);
     }
 
     this.currentMode = mode;
@@ -239,6 +252,13 @@ export class LauncherThemeManager {
   }
 
   public applyLauncher(mode: LauncherMode, _notify: boolean = true) {
+    if (appChangeTracker.getActiveApp() && this.currentMode !== mode) {
+      appChangeTracker.recordPrefMutation('launcherMode', this.currentMode);
+      appChangeTracker.recordPrefMutation('windowControlStyle', settings.windowControlStyle);
+      appChangeTracker.recordPrefMutation('wallpaper', settings.wallpaper);
+      appChangeTracker.recordPrefMutation('preservedMashosWallpaper', settings.getPreservedMashosWallpaper());
+    }
+    this.currentMode = mode;
     document.body.classList.remove('launcher-default', 'launcher-win11', 'launcher-macos');
     document.body.classList.add(`launcher-${mode}`);
 
@@ -281,7 +301,7 @@ export class LauncherThemeManager {
       refreshIcons(document.getElementById('macos-control-center'));
       (window as any).MashCore?.wm?.refreshAllWindowControls?.();
       (window as any).MashCore?.wm?.recomputeWorkAreaLayouts?.();
-      (window as any).AtlasVoice?.ensureDockVoiceButton?.();
+      (window as any).AtlasVoice?.syncInstalledState?.();
       (window as any).AtlasVoice?.refreshLauncherWaves?.();
       this.onWindowsChanged();
     }, 60);
@@ -416,8 +436,8 @@ export class LauncherThemeManager {
             </div>
           </button>
 
-          <!-- Atlas AI Voice Horizontal Waves Box (Right of Windows Widgets Button, synced to theme) -->
-          <div class="flex flex-row items-center space-x-1 shrink-0">
+          <!-- Atlas AI Voice Horizontal Waves Box (Right of Windows Widgets Button, shown only when ATLAS AI is installed) -->
+          <div id="win11-voice-taskbar-wrap" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex flex-row items-center space-x-1 shrink-0">
             <button id="win11-voice-taskbar-btn"
               onclick="window.AtlasVoice?.handleLauncherVoiceButtonClick?.()"
               oncontextmenu="window.AtlasVoice?.handleLauncherVoiceContextMenu?.(event)"
@@ -470,18 +490,20 @@ export class LauncherThemeManager {
             <i data-lucide="globe" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
           </button>
+          ${(window as any).MashCore?.apps?.registry?.['codeeditor'] ? `
           <button data-win11-app="codeeditor" onclick="window.MashCore?.apps?.open('codeeditor')" class="w-10 h-10 rounded-lg hover:bg-white/15 active:scale-95 flex flex-col items-center justify-center transition cursor-pointer text-cyan-400 group relative" title="Visual Studio Code">
             <i data-lucide="code" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
-          </button>
+          </button>` : ''}
           <button data-win11-app="terminal" onclick="window.MashCore?.apps?.open('terminal')" class="w-10 h-10 rounded-lg hover:bg-white/15 active:scale-95 flex flex-col items-center justify-center transition cursor-pointer text-emerald-400 group relative" title="Windows Terminal">
             <i data-lucide="terminal" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
           </button>
+          ${(window as any).MashCore?.apps?.registry?.['chess'] ? `
           <button data-win11-app="chess" onclick="window.MashCore?.apps?.open('chess')" class="w-10 h-10 rounded-lg hover:bg-white/15 active:scale-95 flex flex-col items-center justify-center transition cursor-pointer text-amber-200 group relative" title="Chess Master">
             <span class="text-base group-hover:scale-110 transition-transform">♟️</span>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
-          </button>
+          </button>` : ''}
 
           <!-- Dynamic Active Windows Container -->
           <div id="win11-running-apps" class="flex items-center space-x-1 pl-1 border-l border-white/10"></div>
@@ -595,8 +617,9 @@ export class LauncherThemeManager {
 
     startMenu.className = "hidden fixed bottom-14 left-1/2 -translate-x-1/2 w-[590px] max-w-[calc(100vw-1.5rem)] h-[620px] bg-[#1f1f23]/96 backdrop-blur-3xl text-white rounded-2xl p-6 shadow-2xl z-50 animate-pop border border-white/15 flex flex-col overflow-hidden";
 
-    // Pinned Apps Definition
+    // Pinned Apps Definition (only show installed apps)
     const pinnedApps = [
+      { id: 'market', name: 'Market', icon: 'shopping-bag', bg: 'bg-sky-600' },
       { id: 'browser', name: 'Microsoft Edge', icon: 'globe', bg: 'bg-gradient-to-tr from-blue-600 to-cyan-500' },
       { id: 'docs', name: 'Word Docs', icon: 'file-text', bg: 'bg-blue-700' },
       { id: 'spreadsheets', name: 'Excel Sheets', icon: 'table', bg: 'bg-emerald-600' },
@@ -623,7 +646,7 @@ export class LauncherThemeManager {
       { id: 'virtualos', name: 'Virtual Box', icon: 'layers', bg: 'bg-blue-600' },
       { id: 'marvelcardforge', name: 'Marvel Card Forge', icon: 'shield', bg: 'bg-emerald-600' },
       { id: 'settings', name: 'Settings', icon: 'settings', bg: 'bg-slate-600' }
-    ];
+    ].filter(a => Boolean((window as any).MashCore?.apps?.registry?.[a.id]));
 
     // Recommended recent files from filesystem
     const recentFiles: Array<{ name: string; path: string; ext: string }> = [];
@@ -659,15 +682,23 @@ export class LauncherThemeManager {
 
         <!-- Pinned 6-Column Grid -->
         <div id="win11-pinned-grid" class="grid grid-cols-6 gap-2 mb-6">
-          ${pinnedApps.map(a => `
-            <button data-launcher-fullname="${escapeHTML(a.name)}" title="${escapeHTML(a.name)}" onclick="window.MashCore?.apps?.open('${a.id}'); window.MashLauncherTheme.toggleWin11StartMenu();"
+          ${pinnedApps.map(a => {
+            const appearance = desktopManager.getAppAppearance(a.id, a.icon, a.bg);
+            const displayName = desktopManager.getCustomLabels()[a.id] || a.name;
+            const safeId = escapeHTML(a.id);
+            return `
+            <button data-app-id="${safeId}" data-launcher-fullname="${escapeHTML(displayName)}" title="${escapeHTML(displayName)}"
+              onclick="if(window.DesktopMgr?.wasJustLongPressed()) return; window.MashCore?.apps?.open(this.dataset.appId); window.MashLauncherTheme.toggleWin11StartMenu();"
+              oncontextmenu="event.preventDefault(); event.stopPropagation(); window.DesktopMgr?.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start');"
               class="flex flex-col items-center p-2 rounded-xl hover:bg-white/10 active:scale-95 transition cursor-pointer group select-none text-center relative">
-              <div class="w-10 h-10 ${a.bg} rounded-xl flex items-center justify-center shadow-md group-hover:scale-105 transition text-white">
-                <i data-lucide="${a.icon}" class="w-5 h-5"></i>
+              <div class="w-10 h-10 ${escapeHTML(appearance.bgClass)} rounded-xl flex items-center justify-center shadow-md group-hover:scale-105 transition text-white"
+                ${appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+                <i data-lucide="${escapeHTML(appearance.icon)}" class="w-5 h-5"></i>
               </div>
-              <span class="text-[10px] mt-1.5 text-slate-300 group-hover:text-white truncate max-w-[65px] font-medium leading-tight">${escapeHTML(a.name)}</span>
+              <span class="text-[10px] mt-1.5 text-slate-300 group-hover:text-white truncate max-w-[65px] font-medium leading-tight">${escapeHTML(displayName)}</span>
             </button>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
 
         <!-- Recommended Section -->
@@ -822,15 +853,24 @@ export class LauncherThemeManager {
     const all = Object.values(core?.apps?.registry || {}) as any[];
     const filtered = all.filter(a => a.name.toLowerCase().includes(query) || a.id.toLowerCase().includes(query));
 
-    container.innerHTML = filtered.map(app => `
-      <div onclick="window.MashCore.apps.open('${app.id}'); window.MashLauncherTheme.toggleWin11StartMenu();"
+    const customLabels = desktopManager.getCustomLabels();
+    container.innerHTML = filtered.map(app => {
+      const appearance = desktopManager.getAppAppearance(app.id, app.icon || 'app-window');
+      const displayName = customLabels[app.id] || app.name;
+      const safeId = escapeHTML(app.id);
+      return `
+      <div data-app-id="${safeId}"
+        onclick="window.MashCore.apps.open(this.dataset.appId); window.MashLauncherTheme.toggleWin11StartMenu();"
+        oncontextmenu="event.preventDefault(); event.stopPropagation(); window.DesktopMgr?.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start');"
         class="p-2 hover:bg-white/10 rounded-xl cursor-pointer flex items-center space-x-3 transition">
-        <div class="w-8 h-8 rounded-lg bg-blue-600/50 flex items-center justify-center text-white">
-          <i data-lucide="${app.icon}" class="w-4 h-4"></i>
+        <div class="w-8 h-8 rounded-lg ${escapeHTML(appearance.bgClass)} flex items-center justify-center text-white"
+          ${appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+          <i data-lucide="${escapeHTML(appearance.icon)}" class="w-4 h-4"></i>
         </div>
-        <div class="text-xs font-semibold text-white">${escapeHTML(app.name)}</div>
+        <div class="text-xs font-semibold text-white">${escapeHTML(displayName)}</div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     refreshIcons(container);
   }
@@ -841,17 +881,26 @@ export class LauncherThemeManager {
 
     const core = (window as any).MashCore;
     const all = Object.values(core?.apps?.registry || {}) as any[];
-    const sorted = [...all].sort((a, b) => a.name.localeCompare(b.name));
+    const customLabels = desktopManager.getCustomLabels();
+    const sorted = [...all].sort((a, b) => (customLabels[a.id] || a.name).localeCompare(customLabels[b.id] || b.name));
 
-    container.innerHTML = sorted.map(app => `
-      <div onclick="window.MashCore.apps.open('${app.id}'); window.MashLauncherTheme.toggleWin11StartMenu();"
+    container.innerHTML = sorted.map(app => {
+      const appearance = desktopManager.getAppAppearance(app.id, app.icon || 'app-window');
+      const displayName = customLabels[app.id] || app.name;
+      const safeId = escapeHTML(app.id);
+      return `
+      <div data-app-id="${safeId}"
+        onclick="window.MashCore.apps.open(this.dataset.appId); window.MashLauncherTheme.toggleWin11StartMenu();"
+        oncontextmenu="event.preventDefault(); event.stopPropagation(); window.DesktopMgr?.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start');"
         class="p-2 hover:bg-white/10 rounded-xl cursor-pointer flex items-center space-x-3 transition group select-none">
-        <div class="w-8 h-8 rounded-lg bg-blue-600/40 group-hover:bg-blue-600 flex items-center justify-center text-white transition">
-          <i data-lucide="${app.icon}" class="w-4 h-4"></i>
+        <div class="w-8 h-8 rounded-lg ${escapeHTML(appearance.bgClass)} flex items-center justify-center text-white transition"
+          ${appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+          <i data-lucide="${escapeHTML(appearance.icon)}" class="w-4 h-4"></i>
         </div>
-        <span class="text-xs font-semibold text-slate-200 group-hover:text-white">${escapeHTML(app.name)}</span>
+        <span class="text-xs font-semibold text-slate-200 group-hover:text-white">${escapeHTML(displayName)}</span>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   public toggleWin11PowerFlyout() {
@@ -1021,7 +1070,7 @@ export class LauncherThemeManager {
         </div>
 
         <!-- Atlas AI Voice On/Off System Row -->
-        <div class="p-2.5 bg-white/5 rounded-xl border border-white/10 flex items-center justify-between gap-2">
+        <div id="win11-ac-voice-card" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}p-2.5 bg-white/5 rounded-xl border border-white/10 flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2.5 min-w-0">
             <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-cyan-500/30 to-indigo-600/30 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0">
               <i data-lucide="audio-lines" class="w-4 h-4"></i>
@@ -1172,6 +1221,11 @@ export class LauncherThemeManager {
   }
 
   public toggleNightLight() {
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('_nightLight', this.nightLightActive);
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('_nightLight');
+    }
     this.nightLightActive = !this.nightLightActive;
     let overlay = document.getElementById('mashos-night-light-overlay');
     if (!overlay) {
@@ -1372,8 +1426,8 @@ export class LauncherThemeManager {
             <i data-lucide="wifi" class="w-3.5 h-3.5 text-slate-200"></i>
           </button>
 
-          <!-- Atlas AI Voice Horizontal Waves Box (Theme-Synced in Top Menu Bar) -->
-          <div class="flex flex-row items-center space-x-1 shrink-0">
+          <!-- Atlas AI Voice Horizontal Waves Box (shown only when ATLAS AI is installed) -->
+          <div id="macos-voice-topbar-wrap" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex flex-row items-center space-x-1 shrink-0">
             <button id="macos-voice-topbar-btn"
               onclick="window.AtlasVoice?.handleLauncherVoiceButtonClick?.()"
               oncontextmenu="window.AtlasVoice?.handleLauncherVoiceContextMenu?.(event)"
@@ -1488,11 +1542,18 @@ export class LauncherThemeManager {
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
         </button>
 
+        <!-- Market App Store -->
+        <button data-app-id="market" data-launcher-fullname="Market" onclick="window.MashCore?.apps?.open('market')" class="macos-dock-item w-12 h-12 rounded-2xl bg-sky-600 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Market">
+          <i data-lucide="shopping-bag" class="w-6 h-6"></i>
+          <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
+        </button>
+
+        ${(window as any).MashCore?.apps?.registry?.['codeeditor'] ? `
         <!-- Code Studio -->
         <button data-app-id="codeeditor" data-launcher-fullname="Xcode Studio" onclick="window.MashCore?.apps?.open('codeeditor')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-cyan-500 to-blue-700 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Xcode Studio">
           <i data-lucide="code" class="w-6 h-6"></i>
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
-        </button>
+        </button>` : ''}
 
         <!-- Terminal -->
         <button data-app-id="terminal" data-launcher-fullname="Terminal" onclick="window.MashCore?.apps?.open('terminal')" class="macos-dock-item w-12 h-12 rounded-2xl bg-slate-900 border border-slate-700 flex items-center justify-center text-emerald-400 shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Terminal">
@@ -1506,17 +1567,19 @@ export class LauncherThemeManager {
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
         </button>
 
+        ${(window as any).MashCore?.apps?.registry?.['chess'] ? `
         <!-- Chess Master -->
         <button data-app-id="chess" data-launcher-fullname="Chess Master" onclick="window.MashCore?.apps?.open('chess')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-amber-700 to-stone-900 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Chess Master">
           <span class="text-2xl">♟️</span>
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
-        </button>
+        </button>` : ''}
 
+        ${(window as any).MashCore?.apps?.registry?.['chat'] ? `
         <!-- Messages / Chat -->
         <button data-app-id="chat" data-launcher-fullname="Messages" onclick="window.MashCore?.apps?.open('chat')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-emerald-400 to-green-600 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Messages">
           <i data-lucide="message-circle" class="w-6 h-6"></i>
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
-        </button>
+        </button>` : ''}
 
         <!-- System Settings -->
         <button data-app-id="settings" data-launcher-fullname="System Settings" onclick="window.MashCore?.apps?.open('settings')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-slate-400 to-slate-600 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="System Settings">
@@ -1524,11 +1587,12 @@ export class LauncherThemeManager {
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
         </button>
 
+        ${(window as any).MashCore?.apps?.registry?.['virtualos'] ? `
         <!-- Parallels Desktop -->
         <button data-app-id="virtualos" data-launcher-fullname="Parallels Desktop" onclick="window.MashCore?.apps?.open('virtualos')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-red-500 to-indigo-700 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Parallels Desktop">
           <i data-lucide="layers" class="w-6 h-6"></i>
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
-        </button>
+        </button>` : ''}
       </div>
 
       <!-- Dock Separator & Trash -->
@@ -1541,6 +1605,30 @@ export class LauncherThemeManager {
     `;
 
     this.bindMacOSDockMagnification(aside);
+    aside.querySelectorAll<HTMLElement>('button[data-app-id]').forEach((btn) => {
+      const appId = btn.dataset.appId;
+      if (!appId) return;
+      const custom = desktopManager.getCustomIcons()[appId];
+      if (custom) {
+        const appearance = desktopManager.getAppAppearance(appId, 'app-window');
+        const iconEl = btn.querySelector('i[data-lucide]');
+        if (iconEl && custom.icon) {
+          iconEl.setAttribute('data-lucide', appearance.icon);
+        }
+        if (custom.bg) {
+          if (appearance.bgStyle) {
+            btn.setAttribute('style', appearance.bgStyle);
+          } else {
+            btn.className = `macos-dock-item w-12 h-12 rounded-2xl ${appearance.bgClass} flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group`;
+          }
+        }
+      }
+      btn.oncontextmenu = (ev: MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        desktopManager.showItemContextMenu(ev.clientX, ev.clientY, 'app', appId, 'dock');
+      };
+    });
     refreshIcons(aside);
     this.updateMacOSDockIndicators();
   }
@@ -1830,7 +1918,7 @@ export class LauncherThemeManager {
         </div>
 
         <!-- Atlas AI Voice On/Off Module -->
-        <div id="macos-cc-voice-card" class="p-3 bg-white/5 rounded-2xl border border-sky-400/35 flex items-center justify-between gap-2">
+        <div id="macos-cc-voice-card" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}p-3 bg-white/5 rounded-2xl border border-sky-400/35 flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2.5 min-w-0">
             <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center text-white shrink-0">
               <i data-lucide="audio-lines" class="w-3.5 h-3.5"></i>
@@ -1922,20 +2010,31 @@ export class LauncherThemeManager {
 
     const core = (window as any).MashCore;
     const all = Object.values(core?.apps?.registry || {}) as any[];
+    const customLabels = desktopManager.getCustomLabels();
     const sorted = [...all].sort((a, b) => {
-      const nameA = a.id === 'virtualos' ? 'Parallels Desktop' : a.name;
-      const nameB = b.id === 'virtualos' ? 'Parallels Desktop' : b.name;
+      const nameA = customLabels[a.id] || (a.id === 'virtualos' ? 'Parallels Desktop' : a.name);
+      const nameB = customLabels[b.id] || (b.id === 'virtualos' ? 'Parallels Desktop' : b.name);
       return nameA.localeCompare(nameB);
     });
 
     grid.innerHTML = sorted.map(app => {
-      const appName = app.id === 'virtualos' ? 'Parallels Desktop' : app.name;
+      const appName = customLabels[app.id] || (app.id === 'virtualos' ? 'Parallels Desktop' : app.name);
+      const custom = desktopManager.getCustomIcons()[app.id];
+      const appearance = desktopManager.getAppAppearance(
+        app.id,
+        app.icon || 'app-window',
+        'bg-gradient-to-tr from-slate-800 to-slate-700'
+      );
+      const bgCls = custom?.bg ? appearance.bgClass : 'bg-gradient-to-tr from-slate-800 to-slate-700';
+      const safeId = escapeHTML(app.id);
       return `
-      <button data-launcher-fullname="${escapeHTML(appName)}" title="${escapeHTML(appName)}"
-        onclick="window.MashCore?.apps?.open('${app.id}'); window.MashLauncherTheme.toggleMacOSLaunchpad();"
+      <button data-app-id="${safeId}" data-launcher-fullname="${escapeHTML(appName)}" title="${escapeHTML(appName)}"
+        onclick="window.MashCore?.apps?.open(this.dataset.appId); window.MashLauncherTheme.toggleMacOSLaunchpad();"
+        oncontextmenu="event.preventDefault(); event.stopPropagation(); window.DesktopMgr?.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start');"
         class="flex flex-col items-center group cursor-pointer transition select-none hover:scale-110 active:scale-95 duration-150 relative">
-        <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-slate-800 to-slate-700 border border-white/20 flex items-center justify-center text-white shadow-2xl group-hover:shadow-sky-500/30 transition text-2xl">
-          <i data-lucide="${app.icon}" class="w-8 h-8"></i>
+        <div class="w-16 h-16 rounded-2xl ${escapeHTML(bgCls)} border border-white/20 flex items-center justify-center text-white shadow-2xl group-hover:shadow-sky-500/30 transition text-2xl"
+          ${custom?.bg && appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+          <i data-lucide="${escapeHTML(appearance.icon)}" class="w-8 h-8"></i>
         </div>
         <span class="text-xs text-slate-200 group-hover:text-white font-medium mt-2 truncate max-w-[85px] drop-shadow-md text-center">${escapeHTML(appName)}</span>
       </button>
@@ -1952,19 +2051,30 @@ export class LauncherThemeManager {
 
     const core = (window as any).MashCore;
     const all = Object.values(core?.apps?.registry || {}) as any[];
+    const customLabels = desktopManager.getCustomLabels();
     const filtered = all.filter(a => {
-      const appName = a.id === 'virtualos' ? 'Parallels Desktop' : a.name;
+      const appName = customLabels[a.id] || (a.id === 'virtualos' ? 'Parallels Desktop' : a.name);
       return appName.toLowerCase().includes(query) || a.id.toLowerCase().includes(query);
     });
 
     grid.innerHTML = filtered.map(app => {
-      const appName = app.id === 'virtualos' ? 'Parallels Desktop' : app.name;
+      const appName = customLabels[app.id] || (app.id === 'virtualos' ? 'Parallels Desktop' : app.name);
+      const custom = desktopManager.getCustomIcons()[app.id];
+      const appearance = desktopManager.getAppAppearance(
+        app.id,
+        app.icon || 'app-window',
+        'bg-gradient-to-tr from-slate-800 to-slate-700'
+      );
+      const bgCls = custom?.bg ? appearance.bgClass : 'bg-gradient-to-tr from-slate-800 to-slate-700';
+      const safeId = escapeHTML(app.id);
       return `
-      <button data-launcher-fullname="${escapeHTML(appName)}" title="${escapeHTML(appName)}"
-        onclick="window.MashCore?.apps?.open('${app.id}'); window.MashLauncherTheme.toggleMacOSLaunchpad();"
+      <button data-app-id="${safeId}" data-launcher-fullname="${escapeHTML(appName)}" title="${escapeHTML(appName)}"
+        onclick="window.MashCore?.apps?.open(this.dataset.appId); window.MashLauncherTheme.toggleMacOSLaunchpad();"
+        oncontextmenu="event.preventDefault(); event.stopPropagation(); window.DesktopMgr?.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start');"
         class="flex flex-col items-center group cursor-pointer transition select-none hover:scale-110 active:scale-95 duration-150 relative">
-        <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-slate-800 to-slate-700 border border-white/20 flex items-center justify-center text-white shadow-2xl group-hover:shadow-sky-500/30 transition text-2xl">
-          <i data-lucide="${app.icon}" class="w-8 h-8"></i>
+        <div class="w-16 h-16 rounded-2xl ${escapeHTML(bgCls)} border border-white/20 flex items-center justify-center text-white shadow-2xl group-hover:shadow-sky-500/30 transition text-2xl"
+          ${custom?.bg && appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+          <i data-lucide="${escapeHTML(appearance.icon)}" class="w-8 h-8"></i>
         </div>
         <span class="text-xs text-slate-200 group-hover:text-white font-medium mt-2 truncate max-w-[85px] drop-shadow-md text-center">${escapeHTML(appName)}</span>
       </button>
@@ -2009,16 +2119,6 @@ export class LauncherThemeManager {
       dock.innerHTML = `
         <div id="dock-apps-container" class="flex flex-col items-center space-y-3.5 w-full"></div>
         <div class="flex flex-col items-center space-y-3.5 w-full pt-3 border-t border-white/20">
-          <div id="atlas-dock-voice-slot" class="w-full flex items-center justify-center relative transition-all duration-300">
-            <button id="atlas-voice-dock-btn" onclick="window.AtlasVoice?.startSession()"
-              class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cyan-500 via-indigo-600 to-violet-600 hover:from-cyan-400 hover:to-violet-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-indigo-500/25 transition-all duration-300 group relative cursor-pointer"
-              title="Atlas Live Voice Mode">
-              <i data-lucide="audio-lines" class="w-5 h-5 transition-transform group-hover:scale-110"></i>
-              <span class="absolute left-16 bg-gray-900/95 backdrop-blur-md text-white text-xs px-2.5 py-1 rounded-lg shadow-xl border border-white/10 opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">
-                Atlas Live Voice
-              </span>
-            </button>
-          </div>
           <button onclick="window.MashCore.apps.open('settings')" class="w-11 h-11 bg-gradient-to-b from-gray-500 to-gray-700 rounded-2xl flex items-center justify-center text-white shadow-lg hover:scale-110 active:scale-95 transition group relative cursor-pointer" title="Settings">
             <i data-lucide="settings" class="w-5 h-5"></i>
             <span class="absolute left-16 bg-gray-900 text-white text-xs px-2.5 py-1 rounded-lg shadow-md opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">Settings</span>
@@ -2026,7 +2126,7 @@ export class LauncherThemeManager {
         </div>
       `;
       (window as any).MashUI?.renderDock?.();
-      (window as any).AtlasVoice?.ensureDockVoiceButton?.();
+      (window as any).AtlasVoice?.syncInstalledState?.();
     }
   }
 

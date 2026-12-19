@@ -12,6 +12,7 @@ import { atlasPointer, type PointerTargetOptions } from '../core/atlasPointer.ts
 import { CLOUD_ATLAS_CHAT_EVENT, userCloudSync } from '../core/userCloudSync.ts';
 import type { AppDefinition, AtlasMessage } from '../core/types.ts';
 import { escapeHTML, isSafeHttpUrl, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 
 export interface AtlasActionItem {
   type: 'settings' | 'file_created' | 'file_deleted' | 'file_moved' | 'file_copied' | 'code' | 'browse' | 'app_opened' | 'window' | 'process' | 'command' | 'note' | 'system' | 'media' | 'pointer';
@@ -50,7 +51,7 @@ function createDefaultAtlasWelcome(): ExtendedAtlasMessage {
     content: `Greetings! I am **ATLAS**, the ultra-fast autonomous AI operating intelligence embedded inside MashOS.
 
 I have direct, real-time operating system execution powers:
-- ⚡ **Real-Time Streaming**: Ultra-fast responses via Gemini 4 Hydrogen with instant local execution
+- ⚡ **Real-Time Streaming**: Ultra-fast responses powered by **Gemini 3.8 Flash** with instant local OS execution
 - 📋 **Multitask & Complex Workflows**: *"Open https://en.wikipedia.org and make a note of all its features"*, or use the **Complex Task (+Steps)** planner!
 - 🗔 **Window Management**: *"Tile all open windows"*, *"Minimize all"*, *"Cascade windows"*, *"Snap left/right"*
 - 📝 **Notes & Documents**: Take notes, generate documentation, and load directly into Notes
@@ -94,6 +95,15 @@ if (typeof window !== 'undefined') {
   });
   window.addEventListener('mashos_before_logout', () => {
     atlasMessages = [createDefaultAtlasWelcome()];
+  });
+  window.addEventListener('mashos_atlas_reset', () => {
+    atlasMessages = [createDefaultAtlasWelcome()];
+    atlasSideTabs = [];
+    activeSideTabId = null;
+    isSideTabOpen = false;
+    lastSideFrameKey = '';
+    (window as any).AtlasCtrl?.renderMessages?.();
+    (window as any).AtlasCtrl?.renderSideTab?.();
   });
 }
 
@@ -174,7 +184,6 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   'focus timer': { id: 'focustimer', name: 'Focus Timer' },
   'archive': { id: 'archivemanager', name: 'Archive Manager' },
   'archivemanager': { id: 'archivemanager', name: 'Archive Manager' },
-  'screenshot': { id: 'screenshot', name: 'Screenshot Studio' },
   'diagnostics': { id: 'diagnostics', name: 'System Diagnostics' },
   'about': { id: 'about', name: 'About MashOS' },
   'contacts': { id: 'contacts', name: 'Contacts' },
@@ -200,7 +209,13 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   'automate': { id: 'automate', name: 'Automate' },
   'wireless': { id: 'wireless', name: 'Wireless' },
   'airdrop': { id: 'wireless', name: 'Wireless' },
-  'develop': { id: 'develop', name: 'Develop' }
+  'develop': { id: 'develop', name: 'Develop' },
+  'widgets store': { id: 'widgets_store', name: 'Widgets Store' },
+  'widget store': { id: 'widgets_store', name: 'Widgets Store' },
+  'widgets_store': { id: 'widgets_store', name: 'Widgets Store' },
+  'camera': { id: 'camera', name: 'Camera' },
+  'selfie': { id: 'camera', name: 'Camera' },
+  'webcam': { id: 'camera', name: 'Camera' }
 };
 
 export function resolveAtlasAppTarget(nameOrId: string): { id: string; name: string } {
@@ -338,17 +353,17 @@ async function fetchAtlasWithAuth(url: string, init: RequestInit): Promise<Respo
 
   let resp = await fetch(url, {
     ...init,
+    credentials: 'include',
     headers: await buildHeaders(false)
   });
   if (resp.status === 401 && !init.signal?.aborted) {
     await establishServerProxySession().catch(() => {});
     const refreshedHeaders = await buildHeaders(true);
-    if (refreshedHeaders.Authorization) {
-      resp = await fetch(url, {
-        ...init,
-        headers: refreshedHeaders
-      });
-    }
+    resp = await fetch(url, {
+      ...init,
+      credentials: 'include',
+      headers: refreshedHeaders
+    });
   }
   return resp;
 }
@@ -361,20 +376,22 @@ function escapeRegExpAtlas(str: string): string {
 export const AtlasActionEngine = {
   applySettings(theme?: string, wallpaper?: string, iconSize?: string): AtlasActionItem {
     let details = '';
-    if (theme) {
-      settings.applyTheme(theme);
-      details += `Theme: ${theme.toUpperCase()} `;
-    }
-    if (wallpaper && isSafeImageUrl(wallpaper)) {
-      settings.applyWallpaper(wallpaper);
-      details += `Wallpaper updated `;
-    } else if (wallpaper) {
-      details += `Blocked unsafe wallpaper URL `;
-    }
-    if (iconSize && ['small', 'medium', 'large'].includes(iconSize)) {
-      settings.applyIconSize(iconSize as any);
-      details += `Icon scale: ${iconSize} `;
-    }
+    appChangeTracker.runWithApp('atlas', () => {
+      if (theme) {
+        settings.applyTheme(theme);
+        details += `Theme: ${theme.toUpperCase()} `;
+      }
+      if (wallpaper && isSafeImageUrl(wallpaper)) {
+        settings.applyWallpaper(wallpaper);
+        details += `Wallpaper updated `;
+      } else if (wallpaper) {
+        details += `Blocked unsafe wallpaper URL `;
+      }
+      if (iconSize && ['small', 'medium', 'large'].includes(iconSize)) {
+        settings.applyIconSize(iconSize as any);
+        details += `Icon scale: ${iconSize} `;
+      }
+    });
 
     return {
       type: 'settings',
@@ -630,7 +647,9 @@ export const AtlasActionEngine = {
     if (!cleanPath.startsWith('Home/')) {
       cleanPath = `Home/Documents/${cleanPath.replace(/^\/+/, '')}`;
     }
-    filesystem.createFile(cleanPath, content);
+    appChangeTracker.runWithApp('atlas', () => {
+      filesystem.createFile(cleanPath, content);
+    });
     (window as any).MashUI?.renderDesktopShortcuts?.();
     (window as any).MashFilesUI?.refresh?.();
 
@@ -668,7 +687,9 @@ export const AtlasActionEngine = {
       };
     }
 
-    await filesystem.deleteItemAndSync(cleanPath, true);
+    await appChangeTracker.runWithAppAsync('atlas', async () => {
+      await filesystem.deleteItemAndSync(cleanPath, true);
+    });
     (window as any).MashUI?.renderDesktopShortcuts?.();
     (window as any).MashFilesUI?.refresh?.();
 
@@ -684,8 +705,10 @@ export const AtlasActionEngine = {
     const node = filesystem.getNode(src);
     if (node) {
       const content = node.type === 'file' ? (node.content || '') : '';
-      filesystem.createFile(`${destDir}/${node.name}`, content);
-      filesystem.deleteNode(src);
+      appChangeTracker.runWithApp('atlas', () => {
+        filesystem.createFile(`${destDir}/${node.name}`, content);
+        filesystem.deleteNode(src);
+      });
       (window as any).MashUI?.renderDesktopShortcuts?.();
       (window as any).MashFilesUI?.refresh?.();
 
@@ -711,7 +734,9 @@ export const AtlasActionEngine = {
     const node = filesystem.getNode(src);
     if (node) {
       const content = node.type === 'file' ? (node.content || '') : '';
-      filesystem.createFile(`${destDir}/${node.name}`, content);
+      appChangeTracker.runWithApp('atlas', () => {
+        filesystem.createFile(`${destDir}/${node.name}`, content);
+      });
       (window as any).MashUI?.renderDesktopShortcuts?.();
       (window as any).MashFilesUI?.refresh?.();
 
@@ -735,7 +760,9 @@ export const AtlasActionEngine = {
 
   openCode(filename: string, content: string, path?: string): AtlasActionItem {
     const targetPath = path || `Home/Documents/${filename}`;
-    filesystem.createFile(targetPath, content);
+    appChangeTracker.runWithApp('atlas', () => {
+      filesystem.createFile(targetPath, content);
+    });
     (window as any).MashCore?.apps?.open('codeeditor');
 
     setTimeout(() => {
@@ -758,7 +785,9 @@ export const AtlasActionEngine = {
     let cleanTitle = title.trim();
     if (!cleanTitle.includes('.')) cleanTitle += '.md';
     const targetPath = path || `Home/Documents/${cleanTitle}`;
-    filesystem.createFile(targetPath, content);
+    appChangeTracker.runWithApp('atlas', () => {
+      filesystem.createFile(targetPath, content);
+    });
     (window as any)._activeOpenFile = {
       name: cleanTitle,
       path: targetPath,
@@ -927,7 +956,10 @@ export const AtlasActionEngine = {
 
   switchLauncher(mode: 'default' | 'win11' | 'macos'): AtlasActionItem {
     const m = mode === 'win11' || mode === 'macos' ? mode : 'default';
-    (window as any).MashLauncherMgr?.setLauncher?.(m, false);
+    appChangeTracker.runWithApp('atlas', () => {
+      const lm = (window as any).MashLauncherTheme || (window as any).MashLauncherMgr;
+      lm?.setLauncher?.(m, false);
+    });
     return {
       type: 'system',
       icon: 'layout',
@@ -950,19 +982,21 @@ export const AtlasActionEngine = {
   controlMedia(action: string, volume?: number): AtlasActionItem {
     const mediaCtrl = (window as any).MashMediaCtrl;
     const act = (action || '').toLowerCase();
-    if (act === 'play' || act === 'pause' || act === 'toggle') {
-      mediaCtrl?.togglePlay?.();
-    } else if (act === 'next') {
-      mediaCtrl?.next?.();
-    } else if (act === 'prev' || act === 'previous') {
-      mediaCtrl?.prev?.();
-    } else if (act === 'mute') {
-      if (!soundSystem.getPlaybackState().isMuted) soundSystem.toggleMute();
-    } else if (act === 'unmute') {
-      if (soundSystem.getPlaybackState().isMuted) soundSystem.toggleMute();
-    } else if (act === 'volume' && typeof volume === 'number') {
-      soundSystem.setVolume(Math.max(0, Math.min(100, volume)) / 100);
-    }
+    appChangeTracker.runWithApp('atlas', () => {
+      if (act === 'play' || act === 'pause' || act === 'toggle') {
+        mediaCtrl?.togglePlay?.();
+      } else if (act === 'next') {
+        mediaCtrl?.next?.();
+      } else if (act === 'prev' || act === 'previous') {
+        mediaCtrl?.prev?.();
+      } else if (act === 'mute') {
+        if (!soundSystem.getPlaybackState().isMuted) soundSystem.toggleMute();
+      } else if (act === 'unmute') {
+        if (soundSystem.getPlaybackState().isMuted) soundSystem.toggleMute();
+      } else if (act === 'volume' && typeof volume === 'number') {
+        soundSystem.setVolume(Math.max(0, Math.min(100, volume)) / 100);
+      }
+    });
     return {
       type: 'media',
       icon: 'volume-2',
@@ -985,12 +1019,14 @@ export const AtlasActionEngine = {
 
   systemAction(action: string): AtlasActionItem {
     const act = (action || '').toLowerCase();
-    if (act === 'lock') lockScreenManager?.lock?.();
-    else if (act === 'night_light') (window as any).MashLauncherMgr?.toggleNightLight?.();
-    else if (act === 'spotlight') (window as any).MashSpotlight?.open?.();
-    else if (act === 'start_menu') (window as any).MashUI?.toggleStartMenu?.();
-    else if (act === 'task_view' || act === 'overview') (window as any).MashCore?.wm?.toggleOverview?.();
-    else if (act === 'show_desktop') (window as any).MashCore?.wm?.showDesktop?.();
+    appChangeTracker.runWithApp('atlas', () => {
+      if (act === 'lock') lockScreenManager?.lock?.();
+      else if (act === 'night_light') ((window as any).MashLauncherTheme || (window as any).MashLauncherMgr)?.toggleNightLight?.();
+      else if (act === 'spotlight') (window as any).MashSpotlight?.open?.();
+      else if (act === 'start_menu') (window as any).MashUI?.toggleStartMenu?.();
+      else if (act === 'task_view' || act === 'overview') (window as any).MashCore?.wm?.toggleOverview?.();
+      else if (act === 'show_desktop') (window as any).MashCore?.wm?.showDesktop?.();
+    });
     return {
       type: 'system',
       icon: 'power',
@@ -2115,7 +2151,6 @@ Documented autonomously by ATLAS AI on ${new Date().toLocaleDateString()}
           { name: 'sticky notes', id: 'stickynotes' },
           { name: 'stickynotes', id: 'stickynotes' },
           { name: 'archive', id: 'archivemanager' },
-          { name: 'screenshot', id: 'screenshot' },
           { name: 'diagnostics', id: 'diagnostics' },
           { name: 'about', id: 'about' }
         ];
@@ -2561,7 +2596,7 @@ Emit all necessary action tags:
 - Settings: [ACTION:SETTINGS theme="dark"|"light"|"matrix"|"cyber"|"ocean"]
 - Code: [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE]
 - Open existing file: [ACTION:OPEN_FILE path="Home/Documents/file.ext"]
-- Open app: [ACTION:OPEN_APP app="atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"screenshot"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"|"about"]
+- Open app: [ACTION:OPEN_APP app="market"|"atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"|"about"]
 Present a clear checklist of every step completed with checkmarks.`;
         const promptForGemini = openedWebContext ? `${fullPrompt}\n${openedWebContext}` : fullPrompt;
 
@@ -2797,7 +2832,7 @@ Present a clear checklist of every step completed with checkmarks.`;
 Open windows: ${openWinNames} | Focused: ${focusedWinId} | Desktop Workspace: ${activeWs}/4
 ${filesSummary}
 ${liveChatScreen.textSummary}
-Built-in apps: atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, imageeditor, converter, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, screenshot, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, about, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
+Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, imageeditor, converter, widgets_store, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, about, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
 
 CRITICAL RULES:
 - LIVE VISUAL SCREEN & MOUSE POINTER: An up-to-date screenshot of the desktop AND the numbered clickable screen elements list are attached. When the user asks how the screen looks, what is open/visible, or asks you to click, hover, type into, scroll, drag, or interact with screen elements, inspect the attached screen image + Interactive Screen Elements list and emit pointer tags!

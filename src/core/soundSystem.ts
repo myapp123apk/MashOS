@@ -1,6 +1,7 @@
 // MashOS Central Sound System & Audio Bus
 // Controls global system volume, Web Audio API sound effects synthesis, and media playback
 import { CLOUD_PREFS_EVENT, userCloudSync } from './userCloudSync.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export interface Track {
   id: string;
@@ -154,6 +155,11 @@ class SoundSystem {
   }
 
   public setMuted(muted: boolean) {
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('soundMuted', this.isMuted);
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('soundMuted');
+    }
     this.isMuted = !!muted;
     if (this.synthGainNode && this.audioCtx) {
       this.synthGainNode.gain.setValueAtTime(this.getEffectiveGain(), this.audioCtx.currentTime);
@@ -167,14 +173,29 @@ class SoundSystem {
   }
 
   public setSoundEffectsEnabled(enabled: boolean) {
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('soundEffectsEnabled', this.soundEffectsEnabled);
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('soundEffectsEnabled');
+    }
     this.soundEffectsEnabled = !!enabled;
     this.notify();
     this.emitPrefsChanged();
   }
 
   public setVolume(vol: number, silentSync: boolean = false) {
+    if (!silentSync) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('soundVolume', this.masterVolume);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('soundVolume');
+      }
+    }
     this.masterVolume = Math.max(0, Math.min(1, vol));
     if (this.masterVolume > 0 && this.isMuted) {
+      if (!silentSync && appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('soundMuted', true);
+      }
       this.isMuted = false;
     }
     if (this.synthGainNode && this.audioCtx) {
@@ -187,6 +208,11 @@ class SoundSystem {
   }
 
   public toggleMute() {
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('soundMuted', this.isMuted);
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('soundMuted');
+    }
     this.isMuted = !this.isMuted;
     if (this.synthGainNode && this.audioCtx) {
       this.synthGainNode.gain.setValueAtTime(this.getEffectiveGain(), this.audioCtx.currentTime);
@@ -197,7 +223,7 @@ class SoundSystem {
 
   private emitPrefsChanged() {
     const snap = this.getAudioPrefsSnapshot();
-    userCloudSync.updatePreferences(snap);
+    userCloudSync.updatePreferences(snap, true);
     if (this.onPrefsChangeCallback) {
       try { this.onPrefsChangeCallback(); } catch { /* ignore */ }
     }

@@ -269,20 +269,28 @@ interface AuthenticatedRequest extends Request {
 
 async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required (Bearer Firebase ID token)' });
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      try {
+        const decoded = await verifyFirebaseIdToken(token);
+        req.authUid = decoded.uid;
+        return next();
+      } catch (err: any) {
+        // Fall through to cookie session check
+      }
+    }
   }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return res.status(401).json({ error: 'Empty authentication token' });
-  }
-  try {
-    const decoded = await verifyFirebaseIdToken(token);
-    req.authUid = decoded.uid;
+
+  // Fallback to signed proxy session cookie if Authorization header is missing or in transition
+  const cookies = parseCookies(req.headers.cookie);
+  const session = verifySignedProxySession(cookies[PROXY_SESSION_COOKIE]);
+  if (session?.uid) {
+    req.authUid = session.uid;
     return next();
-  } catch (err: any) {
-    return res.status(401).json({ error: err?.message || 'Invalid or expired Firebase ID token' });
   }
+
+  return res.status(401).json({ error: 'Authentication required (Bearer Firebase ID token or valid session)' });
 }
 
 async function requireProxyAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -1389,7 +1397,7 @@ CRITICAL RULES:
 9. SUPREME CONTROL OVER OS & PROFILE: You have supreme authority to change anything the user asks: change desktop wallpaper (URL or preset), change display name / full name, update avatar emoji, customize accent colors, blur intensity, glass opacity, system themes, launcher environments (MashOS/Windows 11/macOS), volume, and sound effects via manage_settings. Always fulfill wallpaper and display name changes immediately!`;
 }
 
-const GEMINI_CANDIDATE_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+const GEMINI_CANDIDATE_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -2624,6 +2632,26 @@ async function startServer() {
   const isDev = process.env.NODE_ENV === 'development';
   const hasDist = fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html'));
 
+  app.get('/sitemap.xml', (_req, res) => {
+    const sitemapPath = path.resolve(process.cwd(), 'public', 'sitemap.xml');
+    if (fs.existsSync(sitemapPath)) {
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.sendFile(sitemapPath);
+    } else {
+      res.status(404).send('Sitemap not found');
+    }
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    const robotsPath = path.resolve(process.cwd(), 'public', 'robots.txt');
+    if (fs.existsSync(robotsPath)) {
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.sendFile(robotsPath);
+    } else {
+      res.status(404).send('Robots.txt not found');
+    }
+  });
+
   if (!isDev && hasDist) {
     const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath));
@@ -2911,88 +2939,107 @@ async function startServer() {
       }
     });
 
+    const liveCandidateModels = ['gemini-3.8-flash', 'gemini-4-live'];
+    let connectedModel = 'gemini-3.8-flash';
+    let lastLiveErr: any = null;
+
     try {
-      session = await liveAi.live.connect({
-        model: 'gemini-4-live',
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } }
-          },
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-          systemInstruction: buildAtlasVoiceSystemInstruction(uid),
-          tools: [{ functionDeclarations: ATLAS_LIVE_TOOL_DECLARATIONS }]
-        },
-        callbacks: {
-          onmessage: (message: LiveServerMessage) => {
-            if (isClosed || clientWs.readyState !== WebSocket.OPEN) return;
+      for (const candModel of liveCandidateModels) {
+        if (isClosed || clientWs.readyState !== WebSocket.OPEN) break;
+        try {
+          session = await liveAi.live.connect({
+            model: candModel,
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } }
+              },
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              systemInstruction: buildAtlasVoiceSystemInstruction(uid),
+              tools: [{ functionDeclarations: ATLAS_LIVE_TOOL_DECLARATIONS }]
+            },
+            callbacks: {
+              onmessage: (message: LiveServerMessage) => {
+                if (isClosed || clientWs.readyState !== WebSocket.OPEN) return;
 
-            if (message.serverContent?.interrupted) {
-              safeClientSend({ type: 'interrupted' });
-            }
+                if (message.serverContent?.interrupted) {
+                  safeClientSend({ type: 'interrupted' });
+                }
 
-            const userTranscript =
-              message.serverContent?.inputTranscription?.text ||
-              message.serverContent?.interimInputTranscription?.text;
-            if (userTranscript) {
-              safeClientSend({ type: 'text', source: 'user', text: userTranscript });
-            }
+                const userTranscript =
+                  message.serverContent?.inputTranscription?.text ||
+                  message.serverContent?.interimInputTranscription?.text;
+                if (userTranscript) {
+                  safeClientSend({ type: 'text', source: 'user', text: userTranscript });
+                }
 
-            const modelTranscript = message.serverContent?.outputTranscription?.text;
-            if (modelTranscript) {
-              safeClientSend({ type: 'text', source: 'model', text: modelTranscript });
-            }
+                const modelTranscript = message.serverContent?.outputTranscription?.text;
+                if (modelTranscript) {
+                  safeClientSend({ type: 'text', source: 'model', text: modelTranscript });
+                }
 
-            for (const part of message.serverContent?.modelTurn?.parts ?? []) {
-              if (part.inlineData?.data) {
-                safeClientSend({ type: 'audio', audio: part.inlineData.data });
+                for (const part of message.serverContent?.modelTurn?.parts ?? []) {
+                  if (part.inlineData?.data) {
+                    safeClientSend({ type: 'audio', audio: part.inlineData.data });
+                  }
+                  if (part.text) {
+                    safeClientSend({ type: 'text', source: 'model', text: part.text });
+                  }
+                }
+
+                if (message.serverContent?.turnComplete) {
+                  safeClientSend({ type: 'turn_complete' });
+                }
+
+                if (message.toolCall?.functionCalls) {
+                  for (const call of message.toolCall.functionCalls) {
+                    safeClientSend({
+                      type: 'tool_call',
+                      callId: call.id,
+                      name: call.name,
+                      args: call.args || {}
+                    });
+                  }
+                }
+              },
+              onerror: (errEvent: any) => {
+                const errMsg = errEvent?.message || errEvent?.error?.message || 'Gemini Live session error';
+                console.error('[ATLAS LIVE] Upstream Gemini error:', errMsg);
+                safeClientSend({ type: 'error', error: errMsg });
+              },
+              onclose: (closeEvent: any) => {
+                const code = closeEvent?.code;
+                const reason = closeEvent?.reason || '';
+                if (!isClosed && code && code !== 1000) {
+                  console.warn(`[ATLAS LIVE] Upstream closed unexpectedly (${code}): ${reason}`);
+                  safeClientSend({
+                    type: 'error',
+                    error: reason || `Live voice session closed (code ${code})`
+                  });
+                }
+                isClosed = true;
+                session = null;
+                if (clientWs.readyState === WebSocket.OPEN) {
+                  try {
+                    clientWs.close(1000, reason || 'Live session ended');
+                  } catch { /* ignore */ }
+                }
               }
-              if (part.text) {
-                safeClientSend({ type: 'text', source: 'model', text: part.text });
-              }
             }
+          });
 
-            if (message.serverContent?.turnComplete) {
-              safeClientSend({ type: 'turn_complete' });
-            }
-
-            if (message.toolCall?.functionCalls) {
-              for (const call of message.toolCall.functionCalls) {
-                safeClientSend({
-                  type: 'tool_call',
-                  callId: call.id,
-                  name: call.name,
-                  args: call.args || {}
-                });
-              }
-            }
-          },
-          onerror: (errEvent: any) => {
-            const errMsg = errEvent?.message || errEvent?.error?.message || 'Gemini Live session error';
-            console.error('[ATLAS LIVE] Upstream Gemini error:', errMsg);
-            safeClientSend({ type: 'error', error: errMsg });
-          },
-          onclose: (closeEvent: any) => {
-            const code = closeEvent?.code;
-            const reason = closeEvent?.reason || '';
-            if (!isClosed && code && code !== 1000) {
-              console.warn(`[ATLAS LIVE] Upstream closed unexpectedly (${code}): ${reason}`);
-              safeClientSend({
-                type: 'error',
-                error: reason || `Live voice session closed (code ${code})`
-              });
-            }
-            isClosed = true;
-            session = null;
-            if (clientWs.readyState === WebSocket.OPEN) {
-              try {
-                clientWs.close(1000, reason || 'Live session ended');
-              } catch { /* ignore */ }
-            }
-          }
+          connectedModel = candModel;
+          break;
+        } catch (candErr: any) {
+          lastLiveErr = candErr;
+          console.warn(`[ATLAS LIVE] Connect attempt failed for ${candModel}:`, candErr?.message || candErr);
         }
-      });
+      }
+
+      if (!session) {
+        throw lastLiveErr || new Error('Failed to establish Gemini Live session');
+      }
 
       if (isClosed || clientWs.readyState !== WebSocket.OPEN) {
         closeUpstreamSession();

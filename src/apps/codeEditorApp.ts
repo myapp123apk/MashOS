@@ -1,5 +1,6 @@
 // MashOS Multi-Tab Code & Markdown Studio Application with Integrated Live Code Test Runner
 import { filesystem } from '../core/filesystem.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 import { notifications } from '../core/notifications.ts';
 import { osPrompt } from '../core/osDialog.ts';
 import { runPythonScript, runPythonTests, terminateAllPythonWorkers, warmupPythonRuntime } from '../core/pythonRunner.ts';
@@ -485,12 +486,14 @@ export const codeEditorApp: AppDefinition = {
           tab.language = detectLanguage(cleanName);
         }
 
-        const existing = filesystem.getNode(tab.path);
-        if (existing && existing.type === 'file') {
-          filesystem.writeFile(tab.path, tab.content, existing.mime || 'text/plain');
-        } else {
-          filesystem.createFile(tab.path, tab.content);
-        }
+        appChangeTracker.runWithApp('codeeditor', () => {
+          const existing = filesystem.getNode(tab.path);
+          if (existing && existing.type === 'file') {
+            filesystem.writeFile(tab.path, tab.content, existing.mime || 'text/plain');
+          } else {
+            filesystem.createFile(tab.path, tab.content);
+          }
+        });
 
         tab.isDirty = false;
         this.renderTabs();

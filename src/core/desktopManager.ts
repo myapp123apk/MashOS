@@ -19,6 +19,109 @@ export interface WallpaperPreset {
   fullUrl: string;
 }
 
+export const DEFAULT_SYSTEM_SHORTCUT_IDS = [
+  'market',
+  'files',
+  'maps',
+  'chat',
+  'docs',
+  'virtualos',
+  'marvelcardforge'
+] as const;
+
+export const DEFAULT_APP_BG_MAP: Record<string, string> = {
+  market: 'bg-sky-600/90',
+  files: 'bg-amber-600/85',
+  maps: 'bg-emerald-600/85',
+  chat: 'bg-amber-500/90',
+  docs: 'bg-sky-600/85',
+  spreadsheets: 'bg-emerald-600/90',
+  slides: 'bg-rose-600/90',
+  notes: 'bg-amber-500/90',
+  journal: 'bg-violet-600/90',
+  codeeditor: 'bg-cyan-600/90',
+  imageeditor: 'bg-pink-600/90',
+  converter: 'bg-teal-600/90',
+  board: 'bg-orange-600/90',
+  terminal: 'bg-slate-800/95',
+  taskmanager: 'bg-rose-600/90',
+  calculator: 'bg-slate-700/90',
+  clock: 'bg-blue-600/90',
+  calendar: 'bg-indigo-600/90',
+  focustimer: 'bg-red-600/90',
+  paint: 'bg-fuchsia-600/90',
+  stickynotes: 'bg-yellow-500/90',
+  browser: 'bg-sky-500/90',
+  atlas: 'bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500',
+  settings: 'bg-slate-600/90',
+  virtualos: 'bg-indigo-600/90',
+  marvelcardforge: 'bg-emerald-700/90',
+  chess: 'bg-stone-700/90',
+  racer: 'bg-red-600/90',
+  pingpong: 'bg-teal-600/90',
+  carrom: 'bg-amber-700/90',
+  minesweeper: 'bg-slate-700/90',
+  solitaire: 'bg-emerald-700/90',
+  snake: 'bg-green-600/90',
+  vault: 'bg-slate-800/95',
+  voicememos: 'bg-rose-600/90',
+  automate: 'bg-sky-600/90',
+  wireless: 'bg-cyan-600/90',
+  develop: 'bg-amber-600/90',
+  contacts: 'bg-indigo-600/90',
+  diagnostics: 'bg-cyan-700/90',
+  archivemanager: 'bg-amber-700/90',
+  about: 'bg-blue-600/90',
+  widgets_store: 'bg-violet-600/90',
+  camera: 'bg-emerald-600/90'
+};
+
+const ICON_GALLERY_CHOICES = [
+  // Core & OS
+  'app-window', 'layout-grid', 'folder', 'folder-open', 'file-text', 'terminal', 'code', 'code-2',
+  'globe', 'compass', 'shopping-bag', 'store', 'map', 'map-pin', 'navigation', 'crosshair',
+  'settings', 'sliders-horizontal', 'wrench', 'hammer', 'power', 'refresh-cw', 'download', 'upload',
+  // Communication & Social
+  'message-square', 'message-circle', 'mail', 'send', 'at-sign', 'bell', 'megaphone', 'users',
+  'user', 'user-plus', 'share-2', 'link', 'external-link', 'paperclip', 'bookmark', 'tag', 'flag',
+  // Time & Productivity
+  'calendar', 'calendar-days', 'clock', 'clock-3', 'timer', 'hourglass', 'list-todo', 'check-square',
+  'clipboard-list', 'kanban', 'notebook-pen', 'book-open', 'library', 'graduation-cap', 'briefcase', 'building-2',
+  // Math, Finance & Data
+  'calculator', 'sigma', 'percent', 'scale', 'ruler', 'qr-code', 'scan-line', 'hash',
+  'wallet', 'credit-card', 'banknote', 'coins', 'piggy-bank', 'trending-up', 'bar-chart-3', 'pie-chart', 'activity',
+  // Creative & Media
+  'palette', 'brush', 'pen-tool', 'pencil', 'eraser', 'image', 'camera', 'video', 'film',
+  'music', 'music-2', 'disc', 'headphones', 'mic', 'volume-2', 'radio', 'tv', 'sparkles', 'wand-2',
+  // Tech, Hardware & Cloud
+  'cpu', 'hard-drive', 'memory-stick', 'database', 'server', 'cloud', 'wifi', 'bluetooth',
+  'battery-charging', 'monitor', 'laptop', 'smartphone', 'tablet', 'watch', 'printer', 'keyboard', 'mouse', 'usb', 'plug',
+  // Security & Science
+  'shield', 'shield-check', 'lock', 'key', 'fingerprint', 'eye', 'bug', 'bot', 'brain', 'lightbulb',
+  'orbit', 'atom', 'dna', 'flask-conical', 'microscope', 'telescope', 'stethoscope', 'pill',
+  // Games, Rewards & Lifestyle
+  'gamepad-2', 'dice-5', 'puzzle', 'crown', 'trophy', 'medal', 'award', 'target', 'rocket', 'zap',
+  'star', 'heart', 'flame', 'smile', 'ghost', 'coffee', 'utensils', 'pizza', 'apple',
+  // Nature, Weather & Travel
+  'sun', 'moon', 'cloud-sun', 'snowflake', 'wind', 'umbrella', 'leaf', 'trees', 'flower-2', 'mountain',
+  'waves', 'anchor', 'plane', 'car', 'bike', 'train', 'ship', 'truck', 'dumbbell', 'footprints', 'home', 'layers', 'box', 'package'
+];
+
+const BG_PRESET_CHOICES: Array<{ id: string; label: string; value: string; hexPreview: string }> = [
+  { id: 'blue', label: 'Cobalt Blue', value: 'bg-blue-600/90', hexPreview: '#2563eb' },
+  { id: 'sky', label: 'Sky Cyan', value: 'bg-sky-600/90', hexPreview: '#0284c7' },
+  { id: 'indigo', label: 'Royal Indigo', value: 'bg-indigo-600/90', hexPreview: '#4f46e5' },
+  { id: 'violet', label: 'Violet Dusk', value: 'bg-violet-600/90', hexPreview: '#7c3aed' },
+  { id: 'pink', label: 'Rose Berry', value: 'bg-pink-600/90', hexPreview: '#db2777' },
+  { id: 'crimson', label: 'Crimson', value: 'bg-rose-600/90', hexPreview: '#e11d48' },
+  { id: 'orange', label: 'Sunset', value: 'bg-orange-600/90', hexPreview: '#ea580c' },
+  { id: 'amber', label: 'Amber Gold', value: 'bg-amber-500/90', hexPreview: '#f59e0b' },
+  { id: 'emerald', label: 'Emerald', value: 'bg-emerald-600/90', hexPreview: '#059669' },
+  { id: 'teal', label: 'Jade Teal', value: 'bg-teal-600/90', hexPreview: '#0d9488' },
+  { id: 'slate', label: 'Obsidian', value: 'bg-slate-800/95', hexPreview: '#1e293b' },
+  { id: 'aurora', label: 'Aurora', value: 'bg-gradient-to-tr from-indigo-500 via-purple-500 to-pink-500', hexPreview: '#8b5cf6' }
+];
+
 export class DesktopManager {
   private iconPositions: Record<string, { x: number; y: number }> = {};
   private lastDragEndTime = 0;
@@ -241,12 +344,86 @@ export class DesktopManager {
     return { ...(userCloudSync.getDesktopState().customLabels || {}) };
   }
 
+  public getCustomIcons(): Record<string, { icon?: string; bg?: string }> {
+    return { ...(userCloudSync.getDesktopState().customIcons || {}) };
+  }
+
+  public getPinnedDesktopApps(): string[] {
+    return [...(userCloudSync.getDesktopState().pinnedDesktopApps || [])];
+  }
+
   public getHiddenDesktopShortcuts(): string[] {
     return [...(userCloudSync.getDesktopState().hiddenDesktopShortcuts || [])];
   }
 
   public getHiddenStartApps(): string[] {
     return [...(userCloudSync.getDesktopState().hiddenStartApps || [])];
+  }
+
+  public getAppAppearance(appId: string, fallbackIcon = 'app-window', fallbackBg?: string): {
+    icon: string;
+    bgClass: string;
+    bgStyle: string;
+    rawBg: string;
+  } {
+    const custom = this.getCustomIcons()[appId];
+    const icon = custom?.icon || fallbackIcon || 'app-window';
+    const rawBg = custom?.bg || fallbackBg || DEFAULT_APP_BG_MAP[appId] || 'bg-blue-600/90';
+    if (rawBg.startsWith('#')) {
+      return { icon, bgClass: '', bgStyle: `background-color: ${rawBg};`, rawBg };
+    }
+    if (rawBg.startsWith('linear-gradient(')) {
+      return { icon, bgClass: '', bgStyle: `background-image: ${rawBg};`, rawBg };
+    }
+    return { icon, bgClass: rawBg, bgStyle: '', rawBg };
+  }
+
+  public isAppOnDesktop(appId: string): boolean {
+    const core = (window as any).MashCore;
+    if (!core?.apps?.registry?.[appId]) return false;
+    const hidden = this.getHiddenDesktopShortcuts();
+    if (hidden.includes(appId)) return false;
+    const pinned = this.getPinnedDesktopApps();
+    return (DEFAULT_SYSTEM_SHORTCUT_IDS as readonly string[]).includes(appId) || pinned.includes(appId);
+  }
+
+  public addAppToDesktop(appId: string) {
+    const core = (window as any).MashCore;
+    const appDef = core?.apps?.registry?.[appId];
+    if (!appDef) return;
+
+    const hidden = this.getHiddenDesktopShortcuts().filter((id) => id !== appId);
+    const pinned = this.getPinnedDesktopApps();
+    if (!(DEFAULT_SYSTEM_SHORTCUT_IDS as readonly string[]).includes(appId) && !pinned.includes(appId)) {
+      pinned.push(appId);
+    }
+
+    userCloudSync.updateDesktopState({
+      pinnedDesktopApps: pinned,
+      hiddenDesktopShortcuts: hidden
+    });
+
+    (window as any).MashUI?.renderDesktopShortcuts?.();
+    const displayName = this.getCustomLabels()[appId] || appDef.name || appId;
+    notifications.add('Added to Desktop', `"${displayName}" shortcut is now on your Desktop.`, 'success', { appId });
+  }
+
+  private refreshAppIconsEverywhere() {
+    (window as any).MashUI?.renderDesktopShortcuts?.();
+    (window as any).MashUI?.renderStartMenu?.();
+    (window as any).MashUI?.renderDock?.();
+    const launcherTheme = (window as any).MashLauncherTheme;
+    if (launcherTheme?.currentMode === 'win11') {
+      launcherTheme.renderWin11StartMenu?.();
+    } else if (launcherTheme?.currentMode === 'macos') {
+      launcherTheme.renderMacOSDock?.();
+      launcherTheme.populateLaunchpadApps?.();
+    }
+    const spotlightModal = document.getElementById('spotlight-modal');
+    if (spotlightModal && !spotlightModal.classList.contains('hidden')) {
+      const input = document.getElementById('spotlight-input') as HTMLInputElement | null;
+      (window as any).Spotlight?.query?.(input?.value || '');
+    }
   }
 
   public init() {
@@ -273,8 +450,7 @@ export class DesktopManager {
     window.addEventListener('mashos_launcher_changed', handleRelayout);
     window.addEventListener(CLOUD_DESKTOP_EVENT, () => {
       this.loadDesktopStateFromCloudCache();
-      (window as any).MashUI?.renderDesktopShortcuts?.();
-      (window as any).MashUI?.renderStartMenu?.();
+      this.refreshAppIconsEverywhere();
     });
   }
 
@@ -286,12 +462,14 @@ export class DesktopManager {
 
     // Close desktop and item context menus when clicking outside
     document.addEventListener('click', (e) => {
+      const target = e.target as Node;
       const menu = document.getElementById('desktop-right-click-menu');
-      if (menu && !menu.contains(e.target as Node)) {
-        menu.classList.add('hidden');
+      const submenu = document.getElementById('desktop-right-click-submenu');
+      if (menu && !menu.contains(target) && (!submenu || !submenu.contains(target))) {
+        this.hideContextMenu();
       }
       const itemMenu = document.getElementById('mash-item-context-menu');
-      if (itemMenu && !itemMenu.contains(e.target as Node)) {
+      if (itemMenu && !itemMenu.contains(target)) {
         itemMenu.classList.add('hidden');
       }
     });
@@ -303,6 +481,7 @@ export class DesktopManager {
         this.hideItemContextMenu();
         this.closeWallpaperModal();
         this.closeCreateFileModal();
+        this.closeCustomizeIconModal();
       }
     });
   }
@@ -322,218 +501,264 @@ export class DesktopManager {
       document.body.appendChild(menu);
     }
 
-    const currentIconSize = settings.iconSize;
+    let submenu = document.getElementById('desktop-right-click-submenu');
+    if (!submenu) {
+      submenu = document.createElement('div');
+      submenu.id = 'desktop-right-click-submenu';
+      submenu.className = 'hidden fixed z-[3001] w-64 glass-dark text-white rounded-2xl shadow-2xl border border-white/20 py-2 text-xs select-none backdrop-blur-2xl animate-pop overflow-y-auto';
+      document.body.appendChild(submenu);
+    }
+    submenu.classList.add('hidden');
+    submenu.innerHTML = '';
 
-    menu.innerHTML = `
-      <!-- Header -->
+    const systemWidgetsList = desktopWidgetManager.getAvailableSystemWidgets();
+    const isAtlasInstalled = Boolean((window as any).MarketService?.isInstalled?.('atlas'));
+    const widgetsStoreInstalled = Boolean((window as any).MarketService?.isInstalled?.('widgets_store'));
+
+    interface ContextMenuBlock {
+      kind: 'label' | 'divider' | 'item';
+      html: string;
+    }
+
+    const blocks: ContextMenuBlock[] = [
+      { kind: 'label', html: `<div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Create New</div>` },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopMgr.promptCreateItem('folder'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="folder-plus" class="w-4 h-4 text-amber-400"></i><span>New Folder</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopMgr.promptCreateItem('txt'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="file-text" class="w-4 h-4 text-sky-400"></i><span>Text Document (.txt)</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopMgr.promptCreateItem('md'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="file-code" class="w-4 h-4 text-emerald-400"></i><span>Markdown Note (.md)</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopMgr.promptCreateItem('js'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="code" class="w-4 h-4 text-yellow-400"></i><span>JavaScript File (.js)</span></button>`
+      },
+      { kind: 'divider', html: `<div class="my-1 border-t border-white/10"></div>` },
+      { kind: 'label', html: `<div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Organize Icons</div>` },
+      {
+        kind: 'item',
+        html: `<div class="px-3 py-1 flex items-center justify-between space-x-1">
+          <button onclick="window.DesktopMgr.setSort('name'); window.DesktopMgr.hideContextMenu();" class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'name' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">Name</button>
+          <button onclick="window.DesktopMgr.setSort('type'); window.DesktopMgr.hideContextMenu();" class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'type' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">Type</button>
+          <button onclick="window.DesktopMgr.setSort('date'); window.DesktopMgr.hideContextMenu();" class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'date' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">Date</button>
+        </div>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopMgr.autoArrangeGrid(); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer"><div class="flex items-center space-x-2.5"><i data-lucide="layout-grid" class="w-4 h-4 text-purple-400"></i><span>Auto-Arrange Grid</span></div><span class="text-[10px] text-emerald-400 font-semibold">Aligned</span></button>`
+      },
+      { kind: 'divider', html: `<div class="my-1 border-t border-white/10"></div>` },
+      { kind: 'label', html: `<div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider flex items-center justify-between"><span>Desktop Widgets</span><span class="text-purple-300 font-mono">${systemWidgetsList.length} System</span></div>` },
+      {
+        kind: 'item',
+        html: `<button onclick="${widgetsStoreInstalled ? "window.MashCore.apps.open('widgets_store')" : "window.MarketService?.openInMarket?.('widgets_store')"}; window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer text-violet-300 font-medium"><div class="flex items-center space-x-2.5"><i data-lucide="store" class="w-4 h-4 text-violet-400"></i><span>${widgetsStoreInstalled ? 'Open Widgets Store' : 'Get Widgets Store'}</span></div><span class="text-[10px] text-violet-400 font-mono">Store</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.DesktopWidgetMgr.openWidgetGallery(${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer text-sky-300 font-medium"><div class="flex items-center space-x-2.5"><i data-lucide="plus-square" class="w-4 h-4 text-sky-400"></i><span>Add Desktop Widgets...</span></div><span class="text-[10px] text-sky-400 font-mono">Gallery</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<div class="grid grid-cols-2 gap-1 px-2.5 py-1">
+          <button onclick="window.DesktopWidgetMgr.addWidget('analog_clock', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="clock" class="w-3 h-3 text-sky-400 shrink-0"></i><span class="truncate">Analog Clock</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('digital_clock', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="clock-3" class="w-3 h-3 text-indigo-400 shrink-0"></i><span class="truncate">Digital Clock</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('weather', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="cloud-sun" class="w-3 h-3 text-amber-400 shrink-0"></i><span class="truncate">Live Weather</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('sticky_note', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="sticky-note" class="w-3 h-3 text-yellow-400 shrink-0"></i><span class="truncate">Sticky Note</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('contact', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="user-plus" class="w-3 h-3 text-emerald-400 shrink-0"></i><span class="truncate">Quick Contact</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('calendar', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="calendar" class="w-3 h-3 text-rose-400 shrink-0"></i><span class="truncate">Calendar</span></button>
+          <button onclick="window.DesktopWidgetMgr.addWidget('system_status', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="activity" class="w-3 h-3 text-cyan-400 shrink-0"></i><span class="truncate">System Status</span></button>
+          ${isAtlasInstalled ? `<button onclick="window.DesktopWidgetMgr.addWidget('atlas_quick_chat', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/25 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer text-indigo-200"><i data-lucide="sparkles" class="w-3 h-3 text-indigo-400 shrink-0"></i><span class="truncate">ATLAS Chat</span></button>` : ''}
+        </div>`
+      },
+      { kind: 'divider', html: `<div class="my-1 border-t border-white/10"></div>` },
+      { kind: 'label', html: `<div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Quick Access</div>` },
+      {
+        kind: 'item',
+        html: `<button onclick="window.MashCore.apps.open('terminal'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="terminal" class="w-4 h-4 text-emerald-400"></i><span>Open Terminal Here</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.filesystem.currentPath='Home/Desktop'; window.MashCore.apps.open('files'); window.MashFilesUI.refresh(); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="folder" class="w-4 h-4 text-amber-400"></i><span>Open in File Manager</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.MashCore.apps.open('taskmanager'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="activity" class="w-4 h-4 text-rose-400"></i><span>Task Manager</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.MashCore.apps.open('stickynotes'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="sticky-note" class="w-4 h-4 text-amber-300"></i><span>New Sticky Note</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.MashCore.apps.open('paint'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="palette" class="w-4 h-4 text-pink-400"></i><span>Paint &amp; Sketch Studio</span></button>`
+      },
+      {
+        kind: 'item',
+        html: `<button onclick="window.MashCore.apps.open('settings'); window.DesktopMgr.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer"><i data-lucide="settings" class="w-4 h-4 text-sky-400"></i><span>System Settings</span></button>`
+      }
+    ];
+
+    const headerHtml = `
       <div class="px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-white/10 flex items-center justify-between mb-1">
         <span>Desktop</span>
         <span class="text-sky-400 font-mono">OS 1.8.0</span>
       </div>
-
-      <!-- Quick Create Section -->
-      <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Create New</div>
-      <button onclick="window.DesktopMgr.promptCreateItem('folder'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="folder-plus" class="w-4 h-4 text-amber-400"></i>
-        <span>New Folder</span>
-      </button>
-      <button onclick="window.DesktopMgr.promptCreateItem('txt'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="file-text" class="w-4 h-4 text-sky-400"></i>
-        <span>Text Document (.txt)</span>
-      </button>
-      <button onclick="window.DesktopMgr.promptCreateItem('md'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="file-code" class="w-4 h-4 text-emerald-400"></i>
-        <span>Markdown Note (.md)</span>
-      </button>
-      <button onclick="window.DesktopMgr.promptCreateItem('js'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="code" class="w-4 h-4 text-yellow-400"></i>
-        <span>JavaScript File (.js)</span>
-      </button>
-
-      <!-- Organize & View Section -->
-      <div class="my-1 border-t border-white/10"></div>
-      <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Organize Icons</div>
-
-      <div class="px-3 py-1 flex items-center justify-between space-x-1">
-        <button onclick="window.DesktopMgr.setSort('name'); window.DesktopMgr.hideContextMenu();"
-          class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'name' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">
-          Name
-        </button>
-        <button onclick="window.DesktopMgr.setSort('type'); window.DesktopMgr.hideContextMenu();"
-          class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'type' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">
-          Type
-        </button>
-        <button onclick="window.DesktopMgr.setSort('date'); window.DesktopMgr.hideContextMenu();"
-          class="flex-1 py-1 px-1.5 rounded-lg text-[10px] font-medium text-center transition cursor-pointer ${this.sortMode === 'date' ? 'bg-sky-600 text-white font-bold' : 'bg-white/5 hover:bg-white/15 text-gray-300'}">
-          Date
-        </button>
-      </div>
-
-      <button onclick="window.DesktopMgr.autoArrangeGrid(); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer">
-        <div class="flex items-center space-x-2.5">
-          <i data-lucide="layout-grid" class="w-4 h-4 text-purple-400"></i>
-          <span>Auto-Arrange Grid</span>
-        </div>
-        <span class="text-[10px] text-emerald-400 font-semibold">Grid Aligned ✓</span>
-      </button>
-
-      <!-- Icon Size Selector -->
-      <div class="px-3.5 py-1.5 flex items-center justify-between text-[11px] text-gray-300">
-        <span>Icon Size:</span>
-        <div class="flex items-center space-x-1">
-          <button onclick="window.DesktopMgr.changeIconSize('small'); window.DesktopMgr.hideContextMenu();"
-            class="px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${currentIconSize === 'small' ? 'bg-blue-600 text-white font-bold' : 'bg-white/5 hover:bg-white/10 text-gray-400'}">S</button>
-          <button onclick="window.DesktopMgr.changeIconSize('medium'); window.DesktopMgr.hideContextMenu();"
-            class="px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${currentIconSize === 'medium' ? 'bg-blue-600 text-white font-bold' : 'bg-white/5 hover:bg-white/10 text-gray-400'}">M</button>
-          <button onclick="window.DesktopMgr.changeIconSize('large'); window.DesktopMgr.hideContextMenu();"
-            class="px-2 py-0.5 rounded text-[10px] transition cursor-pointer ${currentIconSize === 'large' ? 'bg-blue-600 text-white font-bold' : 'bg-white/5 hover:bg-white/10 text-gray-400'}">L</button>
-        </div>
-      </div>
-
-      <!-- Wallpaper & Personalization -->
-      <div class="my-1 border-t border-white/10"></div>
-      <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Wallpaper Settings</div>
-
-      <button onclick="window.DesktopMgr.openWallpaperModal(); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer">
-        <div class="flex items-center space-x-2.5">
-          <i data-lucide="image" class="w-4 h-4 text-pink-400"></i>
-          <span>Wallpaper Gallery</span>
-        </div>
-        <span class="text-[10px] text-pink-400 font-mono">${this.wallpaperPresets.length} Presets</span>
-      </button>
-
-      <button onclick="window.DesktopMgr.cycleRandomWallpaper(); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="shuffle" class="w-4 h-4 text-cyan-400"></i>
-        <span>Random Wallpaper</span>
-      </button>
-
-      <!-- Desktop Widgets Section -->
-      <div class="my-1 border-t border-white/10"></div>
-      <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider flex items-center justify-between">
-        <span>Desktop Widgets</span>
-        <button onclick="window.DesktopWidgetMgr.openWidgetGallery(${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="text-sky-400 hover:underline cursor-pointer text-[9px] uppercase font-bold">Gallery</button>
-      </div>
-
-      <button onclick="window.DesktopWidgetMgr.openWidgetGallery(${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer text-purple-300 font-medium">
-        <div class="flex items-center space-x-2.5">
-          <i data-lucide="layout-grid" class="w-4 h-4 text-purple-400"></i>
-          <span>Add Widgets...</span>
-        </div>
-        <span class="text-[10px] text-purple-400 font-mono">6 Available</span>
-      </button>
-
-      <div class="grid grid-cols-2 gap-1 px-2.5 py-1">
-        <button onclick="window.DesktopWidgetMgr.addWidget('analog_clock', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>🕒</span><span>Analog Clock</span>
-        </button>
-        <button onclick="window.DesktopWidgetMgr.addWidget('digital_clock', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>⏰</span><span>Digital Clock</span>
-        </button>
-        <button onclick="window.DesktopWidgetMgr.addWidget('weather', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>☀️</span><span>Live Weather</span>
-        </button>
-        <button onclick="window.DesktopWidgetMgr.addWidget('sticky_note', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>📝</span><span>Sticky Note</span>
-        </button>
-        <button onclick="window.DesktopWidgetMgr.addWidget('contact', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>👤</span><span>Quick Contact</span>
-        </button>
-        <button onclick="window.DesktopWidgetMgr.addWidget('calendar', ${x}, ${y}); window.DesktopMgr.hideContextMenu();"
-          class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1 cursor-pointer">
-          <span>📅</span><span>Calendar</span>
-        </button>
-      </div>
-
-      <!-- System Quick Access -->
-      <div class="my-1 border-t border-white/10"></div>
-      <button onclick="window.MashCore.apps.open('terminal'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="terminal" class="w-4 h-4 text-emerald-400"></i>
-        <span>Open Terminal Here</span>
-      </button>
-      <button onclick="window.filesystem.currentPath='Home/Desktop'; window.MashCore.apps.open('files'); window.MashFilesUI.refresh(); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="folder" class="w-4 h-4 text-amber-400"></i>
-        <span>Open in File Manager</span>
-      </button>
-      <button onclick="window.MashCore.apps.open('taskmanager'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="activity" class="w-4 h-4 text-rose-400"></i>
-        <span>Task Manager</span>
-      </button>
-      <button onclick="window.MashCore.apps.open('stickynotes'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="sticky-note" class="w-4 h-4 text-amber-300"></i>
-        <span>New Sticky Note</span>
-      </button>
-      <button onclick="window.MashCore.apps.open('screenshot'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="camera" class="w-4 h-4 text-sky-400"></i>
-        <span>Take Screenshot</span>
-      </button>
-      <button onclick="window.MashCore.apps.open('paint'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="palette" class="w-4 h-4 text-pink-400"></i>
-        <span>Paint & Sketch Studio</span>
-      </button>
-      <button onclick="window.MashCore.apps.open('racer'); window.DesktopMgr.hideContextMenu();"
-        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer">
-        <i data-lucide="gauge" class="w-4 h-4 text-amber-400"></i>
-        <span>3D Speed Racer</span>
-      </button>
     `;
 
-    // Display menu first so true geometry can be measured
+    // Measure all candidate blocks inside menu first so we split cleanly without overflowing screen
+    menu.style.visibility = 'hidden';
     menu.classList.remove('hidden');
+    menu.innerHTML = headerHtml + `<div id="desktop-ctx-measure-list">${blocks.map((b, i) => `<div data-ctx-idx="${i}">${b.html}</div>`).join('')}</div>`;
     refreshIcons(menu);
 
-    // Position menu securely within viewport bounds: sprout UPWARDS if near bottom of webpage!
+    const headerEl = menu.firstElementChild as HTMLElement | null;
+    const headerH = (headerEl?.offsetHeight || 28) + 20;
+    const viewportBudgetH = Math.max(210, window.innerHeight - 28);
+    // Keep main menu comfortably bounded within screen height so overflowing items go into More flyout
+    const maxMainH = Math.min(viewportBudgetH, Math.max(220, Math.floor(window.innerHeight * 0.68)));
+    const moreBtnReservedH = 42;
+
+    const measureNodes = Array.from(menu.querySelectorAll<HTMLElement>('[data-ctx-idx]'));
+    let usedH = headerH;
+    let splitIdx = blocks.length;
+
+    // First check if the entire menu already exceeds maxMainH
+    const totalFullH = headerH + measureNodes.reduce((acc, el) => acc + el.offsetHeight, 0);
+    if (totalFullH > maxMainH) {
+      for (let i = 0; i < measureNodes.length; i++) {
+        const nodeH = measureNodes[i].offsetHeight;
+        if (usedH + nodeH + moreBtnReservedH > maxMainH && i > 0) {
+          splitIdx = i;
+          break;
+        }
+        usedH += nodeH;
+      }
+    }
+
+    // Avoid leaving a trailing section label or divider alone at the bottom of main menu
+    while (splitIdx > 1 && blocks[splitIdx - 1].kind !== 'item') {
+      splitIdx--;
+    }
+
+    const mainBlocks = blocks.slice(0, splitIdx);
+    let overflowBlocks = blocks.slice(splitIdx);
+    while (overflowBlocks.length > 0 && overflowBlocks[0].kind === 'divider') {
+      overflowBlocks = overflowBlocks.slice(1);
+    }
+
+    const hasMore = overflowBlocks.length > 0;
+    const moreTriggerHtml = hasMore ? `
+      <div class="my-1 border-t border-white/10"></div>
+      <button id="desktop-ctx-more-btn" type="button"
+        class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center justify-between transition cursor-pointer text-sky-300 font-semibold">
+        <div class="flex items-center space-x-2.5">
+          <i data-lucide="ellipsis" class="w-4 h-4 text-sky-400"></i>
+          <span>More</span>
+        </div>
+        <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-sky-400"></i>
+      </button>
+    ` : '';
+
+    menu.innerHTML = headerHtml + mainBlocks.map((b) => b.html).join('') + moreTriggerHtml;
+    menu.style.visibility = '';
+    refreshIcons(menu);
+
     const menuWidth = menu.offsetWidth || 256;
-    const menuHeight = menu.offsetHeight || 420;
+    const menuHeight = menu.offsetHeight || 320;
 
     let posX = x;
     let posY = y;
 
-    if (y + menuHeight > window.innerHeight - 15) {
-      posY = Math.max(10, y - menuHeight);
+    if (y + menuHeight > window.innerHeight - 14) {
+      posY = Math.max(12, y - menuHeight);
     } else {
-      posY = Math.max(10, Math.min(y, window.innerHeight - menuHeight - 15));
+      posY = Math.max(12, Math.min(y, window.innerHeight - menuHeight - 14));
     }
 
-    if (x + menuWidth > window.innerWidth - 15) {
-      posX = Math.max(10, x - menuWidth);
+    if (x + menuWidth > window.innerWidth - 14) {
+      posX = Math.max(12, x - menuWidth);
     } else {
-      posX = Math.max(10, Math.min(x, window.innerWidth - menuWidth - 15));
+      posX = Math.max(12, Math.min(x, window.innerWidth - menuWidth - 14));
     }
 
     menu.style.left = `${posX}px`;
     menu.style.top = `${posY}px`;
+
+    if (hasMore) {
+      submenu.innerHTML = `
+        <div class="px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-white/10 flex items-center justify-between mb-1">
+          <span>More Options</span>
+          <span class="text-sky-400 font-mono">${overflowBlocks.filter((b) => b.kind === 'item').length}</span>
+        </div>
+        ${overflowBlocks.map((b) => b.html).join('')}
+      `;
+      refreshIcons(submenu);
+
+      const moreBtn = document.getElementById('desktop-ctx-more-btn');
+      const openSubmenuBesideMain = () => {
+        if (!menu || !submenu) return;
+        submenu.classList.remove('hidden');
+        submenu.style.maxHeight = `${Math.max(160, window.innerHeight - 24)}px`;
+        refreshIcons(submenu);
+
+        const mainRect = menu.getBoundingClientRect();
+        const btnRect = moreBtn?.getBoundingClientRect() || mainRect;
+        const subW = submenu.offsetWidth || 256;
+        const subH = Math.min(submenu.offsetHeight || 260, window.innerHeight - 24);
+
+        let subLeft = mainRect.right + 6;
+        if (subLeft + subW > window.innerWidth - 12) {
+          subLeft = Math.max(12, mainRect.left - subW - 6);
+        }
+        let subTop = btnRect.top - 8;
+        if (subTop + subH > window.innerHeight - 12) {
+          subTop = Math.max(12, window.innerHeight - subH - 12);
+        }
+        subTop = Math.max(12, subTop);
+
+        submenu.style.left = `${Math.round(subLeft)}px`;
+        submenu.style.top = `${Math.round(subTop)}px`;
+      };
+
+      if (moreBtn) {
+        moreBtn.addEventListener('mouseenter', openSubmenuBesideMain);
+        moreBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (submenu && submenu.classList.contains('hidden')) {
+            openSubmenuBesideMain();
+          } else if (submenu) {
+            submenu.classList.add('hidden');
+          }
+        });
+      }
+    }
   }
 
   public hideContextMenu() {
     const menu = document.getElementById('desktop-right-click-menu');
     if (menu) menu.classList.add('hidden');
+    const submenu = document.getElementById('desktop-right-click-submenu');
+    if (submenu) submenu.classList.add('hidden');
   }
 
   // --- ITEM CONTEXT MENU FOR APPS & FILES (LONG-PRESS & RIGHT-CLICK) ---
-  public showItemContextMenu(x: number, y: number, type: 'app' | 'file', targetIdOrPath: string) {
+  public showItemContextMenu(
+    x: number,
+    y: number,
+    type: 'app' | 'file',
+    targetIdOrPath: string,
+    source: 'desktop' | 'start' | 'dock' | 'spotlight' = 'desktop'
+  ) {
     this.hideContextMenu();
     this.hideItemContextMenu();
-    document.getElementById('start-menu')?.classList.add('hidden');
+    if (source !== 'spotlight') {
+      document.getElementById('start-menu')?.classList.add('hidden');
+    }
     document.getElementById('notification-panel')?.classList.add('hidden');
     document.getElementById('quick-settings-panel')?.classList.add('hidden');
     document.getElementById('files-context-menu')?.classList.add('hidden');
@@ -542,14 +767,20 @@ export class DesktopManager {
     if (!menu) {
       menu = document.createElement('div');
       menu.id = 'mash-item-context-menu';
-      menu.className = 'fixed z-[3500] w-60 glass-dark text-white rounded-2xl shadow-2xl border border-white/20 py-2 text-xs select-none backdrop-blur-2xl animate-pop';
+      menu.className = 'fixed z-[5500] w-64 glass-dark text-white rounded-2xl shadow-2xl border border-white/20 py-2 text-xs select-none backdrop-blur-2xl animate-pop';
       menu.addEventListener('click', (e) => {
         const btn = (e.target as HTMLElement | null)?.closest('button[data-item-action]') as HTMLElement | null;
-        if (!btn) return;
+        if (!btn || (btn as HTMLButtonElement).disabled) return;
         const action = btn.dataset.itemAction;
         const target = btn.dataset.itemTarget || '';
         this.hideItemContextMenu();
-        if (action === 'open-app') (window as any).MashCore?.apps?.open?.(target);
+        if (action === 'open-app') {
+          (window as any).Spotlight?.close?.();
+          document.getElementById('start-menu')?.classList.add('hidden');
+          document.getElementById('win11-start-menu')?.classList.add('hidden');
+          (window as any).MashCore?.apps?.open?.(target);
+        } else if (action === 'add-to-desktop') this.addAppToDesktop(target);
+        else if (action === 'customize-icon') this.openCustomizeIconModal(target);
         else if (action === 'delete-app') this.promptDeleteApp(target);
         else if (action === 'rename-app') this.promptRenameApp(target);
         else if (action === 'open-file') (window as any).MashFilesUI?.handleDoubleClick?.(target);
@@ -568,6 +799,7 @@ export class DesktopManager {
       const appDef = (window as any).MashCore?.apps?.registry[targetIdOrPath];
       const customLabels = this.getCustomLabels();
       const appName = customLabels[targetIdOrPath] || appDef?.name || targetIdOrPath;
+      const onDesktop = this.isAppOnDesktop(targetIdOrPath);
 
       menu.innerHTML = `
         <div class="px-3.5 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-white/10 flex items-center justify-between mb-1">
@@ -581,11 +813,38 @@ export class DesktopManager {
           <span>Open</span>
         </button>
 
+        ${source !== 'desktop' ? (
+          onDesktop ? `
+            <button type="button" disabled
+              class="w-full text-left px-3.5 py-2 text-emerald-400/90 flex items-center justify-between cursor-default opacity-80">
+              <div class="flex items-center space-x-2.5">
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+                <span>Already on Desktop</span>
+              </div>
+              <span class="text-[9px] font-mono uppercase">Pinned</span>
+            </button>
+          ` : `
+            <button data-item-action="add-to-desktop" data-item-target="${safeTarget}"
+              class="w-full text-left px-3.5 py-2 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-emerald-300 font-medium">
+              <i data-lucide="pin" class="w-4 h-4 text-emerald-400"></i>
+              <span>Add to Desktop</span>
+            </button>
+          `
+        ) : ''}
+
+        <button data-item-action="customize-icon" data-item-target="${safeTarget}"
+          class="w-full text-left px-3.5 py-2 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-violet-300 font-medium">
+          <i data-lucide="palette" class="w-4 h-4 text-violet-400"></i>
+          <span>Change Icon &amp; Color...</span>
+        </button>
+
+        ${source === 'desktop' ? `
         <button data-item-action="delete-app" data-item-target="${safeTarget}"
           class="w-full text-left px-3.5 py-2 hover:bg-rose-500/20 text-rose-300 flex items-center space-x-2.5 transition cursor-pointer">
           <i data-lucide="trash-2" class="w-4 h-4 text-rose-400"></i>
           <span>Remove from Desktop</span>
         </button>
+        ` : ''}
 
         <button data-item-action="rename-app" data-item-target="${safeTarget}"
           class="w-full text-left px-3.5 py-2 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-slate-200">
@@ -784,76 +1043,188 @@ export class DesktopManager {
     const customApp = (window as any).InstalledAppsMgr?.apps?.find((a: any) => a.id === id);
     const core = (window as any).MashCore;
     const appDef = core?.apps?.registry?.[id];
-    const name = customApp?.name || appDef?.name || id;
+    const customLabels = this.getCustomLabels();
+    const name = customLabels[id] || customApp?.name || appDef?.name || id;
 
-    if (customApp || id.startsWith('custom_') || id.startsWith('app_')) {
-      const ok = await osConfirm({
-        title: 'Uninstall App',
-        message: `Uninstall and remove "${name}" from Start Menu and Desktop?`,
-        confirmText: 'Uninstall',
-        danger: true
-      });
-      if (ok) {
-        (window as any).InstalledAppsMgr?.deleteApp(id);
+    const ok = await osConfirm({
+      title: 'Remove from Desktop',
+      message: `Remove "${name}" from the Desktop? It will remain available in the Start Menu.`,
+      confirmText: 'Remove',
+      danger: true
+    });
+    if (!ok) return;
 
-        if (core?.apps?.unregister) {
-          core.apps.unregister(id);
-        } else if (core?.apps?.registry) {
-          delete core.apps.registry[id];
-        }
-
-        const hiddenDeskList = this.getHiddenDesktopShortcuts();
-        if (!hiddenDeskList.includes(id)) {
-          hiddenDeskList.push(id);
-        }
-
-        const hiddenStartList = this.getHiddenStartApps();
-        if (!hiddenStartList.includes(id)) {
-          hiddenStartList.push(id);
-        }
-        userCloudSync.updateDesktopState({
-          hiddenDesktopShortcuts: hiddenDeskList,
-          hiddenStartApps: hiddenStartList
-        });
-
-        (window as any).MashCore?.wm?.close?.(id);
-        (window as any).MashUI?.renderDesktopShortcuts?.();
-        (window as any).MashUI?.renderStartMenu?.();
-        (window as any).MashUI?.renderDock?.();
-      }
-    } else {
-      const ok = await osConfirm({
-        title: 'Remove App Shortcut',
-        message: `Remove "${name}" from Start Menu and Desktop?`,
-        confirmText: 'Remove',
-        danger: true
-      });
-      if (ok) {
-        const hiddenStartList = this.getHiddenStartApps();
-        if (!hiddenStartList.includes(id)) {
-          hiddenStartList.push(id);
-        }
-        const hiddenDeskList = this.getHiddenDesktopShortcuts();
-        if (!hiddenDeskList.includes(id)) {
-          hiddenDeskList.push(id);
-        }
-        userCloudSync.updateDesktopState({
-          hiddenDesktopShortcuts: hiddenDeskList,
-          hiddenStartApps: hiddenStartList
-        });
-
-        if (core?.apps?.unregister) {
-          core.apps.unregister(id);
-        } else if (core?.apps?.registry) {
-          delete core.apps.registry[id];
-        }
-        (window as any).MashCore?.wm?.close?.(id);
-
-        (window as any).MashUI?.renderDesktopShortcuts?.();
-        (window as any).MashUI?.renderStartMenu?.();
-        (window as any).MashUI?.renderDock?.();
-      }
+    const hiddenDeskList = this.getHiddenDesktopShortcuts();
+    if (!hiddenDeskList.includes(id)) {
+      hiddenDeskList.push(id);
     }
+    const pinnedList = this.getPinnedDesktopApps().filter((appId) => appId !== id);
+    const hiddenStartList = this.getHiddenStartApps().filter((appId) => appId !== id);
+    userCloudSync.updateDesktopState({
+      pinnedDesktopApps: pinnedList,
+      hiddenDesktopShortcuts: hiddenDeskList,
+      hiddenStartApps: hiddenStartList
+    });
+
+    (window as any).MashUI?.renderDesktopShortcuts?.();
+    (window as any).MashUI?.renderStartMenu?.();
+  }
+
+  // --- CUSTOMIZE APP ICON & BACKGROUND COLOR MODAL ---
+  private customizingAppId: string | null = null;
+  private customizingIcon: string = 'app-window';
+  private customizingBg: string = 'bg-blue-600/90';
+
+  public openCustomizeIconModal(appId: string) {
+    const core = (window as any).MashCore;
+    const appDef = core?.apps?.registry?.[appId];
+    if (!appDef) return;
+
+    this.ensureModalsExist();
+    const appearance = this.getAppAppearance(appId, appDef.icon || 'app-window');
+    this.customizingAppId = appId;
+    this.customizingIcon = appearance.icon;
+    this.customizingBg = appearance.rawBg;
+
+    const modal = document.getElementById('mash-app-icon-modal');
+    if (!modal) return;
+
+    const customLabels = this.getCustomLabels();
+    const appName = customLabels[appId] || appDef.name || appId;
+    const titleEl = document.getElementById('custom-icon-app-title');
+    if (titleEl) titleEl.textContent = appName;
+
+    const searchInput = document.getElementById('custom-icon-search') as HTMLInputElement | null;
+    if (searchInput) searchInput.value = '';
+
+    const hexPreview = this.customizingBg.startsWith('#')
+      ? this.customizingBg
+      : (BG_PRESET_CHOICES.find((b) => b.value === this.customizingBg)?.hexPreview || '#2563eb');
+    const colorInput = document.getElementById('custom-icon-bg-color') as HTMLInputElement | null;
+    if (colorInput) colorInput.value = hexPreview;
+
+    this.renderCustomizeIconGrid('');
+    this.renderCustomizeBgGrid();
+    this.updateCustomizePreview();
+
+    modal.classList.remove('hidden');
+    refreshIcons(modal);
+  }
+
+  public closeCustomizeIconModal() {
+    document.getElementById('mash-app-icon-modal')?.classList.add('hidden');
+    this.customizingAppId = null;
+  }
+
+  public filterCustomizeIcons(q: string) {
+    this.renderCustomizeIconGrid(q);
+  }
+
+  public selectCustomIcon(iconName: string) {
+    this.customizingIcon = iconName;
+    const searchInput = document.getElementById('custom-icon-search') as HTMLInputElement | null;
+    this.renderCustomizeIconGrid(searchInput?.value || '');
+    this.updateCustomizePreview();
+  }
+
+  public selectCustomBg(bgValue: string) {
+    this.customizingBg = bgValue;
+    const colorInput = document.getElementById('custom-icon-bg-color') as HTMLInputElement | null;
+    if (colorInput && bgValue.startsWith('#')) {
+      colorInput.value = bgValue;
+    }
+    this.renderCustomizeBgGrid();
+    this.updateCustomizePreview();
+  }
+
+  public saveCustomizeIconModal() {
+    if (!this.customizingAppId) return;
+    const customIcons = this.getCustomIcons();
+    customIcons[this.customizingAppId] = {
+      icon: this.customizingIcon,
+      bg: this.customizingBg
+    };
+    userCloudSync.updateDesktopState({ customIcons }, true);
+    this.closeCustomizeIconModal();
+    this.refreshAppIconsEverywhere();
+    notifications.add('App Appearance Updated', 'Custom icon and background color saved.', 'success');
+  }
+
+  public resetCustomizeIconModal() {
+    if (!this.customizingAppId) return;
+    const customIcons = this.getCustomIcons();
+    delete customIcons[this.customizingAppId];
+    userCloudSync.updateDesktopState({ customIcons }, true);
+    this.closeCustomizeIconModal();
+    this.refreshAppIconsEverywhere();
+    notifications.add('App Appearance Reset', 'Restored default app icon and background.', 'info');
+  }
+
+  private renderCustomizeIconGrid(filterRaw: string) {
+    const grid = document.getElementById('custom-icon-picker-grid');
+    if (!grid) return;
+    const q = filterRaw.trim().toLowerCase();
+    const icons = q
+      ? ICON_GALLERY_CHOICES.filter((i) => i.includes(q))
+      : ICON_GALLERY_CHOICES;
+
+    grid.innerHTML = icons.map((iconName) => {
+      const selected = this.customizingIcon === iconName;
+      return `
+        <button type="button" onclick="window.DesktopMgr.selectCustomIcon('${escapeHTML(iconName)}')"
+          title="${escapeHTML(iconName)}"
+          class="h-10 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+            selected
+              ? 'bg-sky-600/35 border-sky-400 text-white ring-2 ring-sky-400/50 scale-105'
+              : 'bg-white/5 hover:bg-white/15 border-white/10 text-slate-300 hover:text-white'
+          }">
+          <i data-lucide="${escapeHTML(iconName)}" class="w-4 h-4"></i>
+        </button>
+      `;
+    }).join('') || `<div class="col-span-8 py-4 text-center text-[11px] text-gray-400">No matching icons</div>`;
+    refreshIcons(grid);
+  }
+
+  private renderCustomizeBgGrid() {
+    const grid = document.getElementById('custom-bg-picker-grid');
+    if (!grid) return;
+    grid.innerHTML = BG_PRESET_CHOICES.map((preset) => {
+      const selected = this.customizingBg === preset.value;
+      return `
+        <button type="button" onclick="window.DesktopMgr.selectCustomBg('${escapeHTML(preset.value)}')"
+          title="${escapeHTML(preset.label)}"
+          class="h-8 rounded-xl ${preset.value} border-2 transition cursor-pointer flex items-center justify-center ${
+            selected ? 'border-white scale-105 ring-2 ring-sky-400/60' : 'border-white/20 hover:scale-105'
+          }">
+          ${selected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-white"></i>' : ''}
+        </button>
+      `;
+    }).join('');
+    refreshIcons(grid);
+  }
+
+  private updateCustomizePreview() {
+    const box = document.getElementById('custom-icon-preview-box');
+    const hexLabel = document.getElementById('custom-icon-bg-label');
+    if (!box) return;
+    const isCssColor = this.customizingBg.startsWith('#') || this.customizingBg.startsWith('linear-gradient(');
+    box.className = `w-16 h-16 rounded-2xl flex items-center justify-center text-white shadow-xl border border-white/25 transition ${isCssColor ? '' : this.customizingBg}`;
+    if (this.customizingBg.startsWith('#')) {
+      box.style.backgroundColor = this.customizingBg;
+      box.style.backgroundImage = '';
+    } else if (this.customizingBg.startsWith('linear-gradient(')) {
+      box.style.backgroundColor = '';
+      box.style.backgroundImage = this.customizingBg;
+    } else {
+      box.style.backgroundColor = '';
+      box.style.backgroundImage = '';
+    }
+    box.innerHTML = `<i data-lucide="${escapeHTML(this.customizingIcon)}" class="w-8 h-8 text-white"></i>`;
+    if (hexLabel) {
+      const matched = BG_PRESET_CHOICES.find((b) => b.value === this.customizingBg);
+      hexLabel.textContent = matched ? matched.label : this.customizingBg.toUpperCase();
+    }
+    refreshIcons(box);
   }
 
   // --- UNIVERSAL TOUCH LONG-PRESS LISTENER ---
@@ -863,7 +1234,12 @@ export class DesktopManager {
   private isLongPressTriggered = false;
   private lastLongPressTime = 0;
 
-  public handleTouchStart(e: TouchEvent, type: 'app' | 'file', targetId: string) {
+  public handleTouchStart(
+    e: TouchEvent,
+    type: 'app' | 'file',
+    targetId: string,
+    source: 'desktop' | 'start' | 'dock' | 'spotlight' = 'desktop'
+  ) {
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     this.touchStartX = touch.clientX;
@@ -877,7 +1253,7 @@ export class DesktopManager {
       if (navigator.vibrate) {
         try { navigator.vibrate(40); } catch {}
       }
-      this.showItemContextMenu(this.touchStartX, this.touchStartY, type, targetId);
+      this.showItemContextMenu(this.touchStartX, this.touchStartY, type, targetId, source);
       this.touchTimer = null;
     }, 400);
   }
@@ -956,13 +1332,26 @@ export class DesktopManager {
     const metrics = this.getDesktopCanvasMetrics(shortcutsEl);
 
     const occupiedIconCells = new Set<string>();
+    const occupiedIconRects: Array<{ key: string; col: number; row: number; x1: number; y1: number; x2: number; y2: number }> = [];
     if (shortcutsEl) {
       const items = shortcutsEl.querySelectorAll<HTMLElement>('[data-desktop-key]');
       items.forEach((el) => {
         const ix = parseFloat(el.style.left) || el.offsetLeft || 0;
         const iy = parseFloat(el.style.top) || el.offsetTop || 0;
         const slot = this.coordsToGridSlot(ix, iy, metrics.colsCount, metrics.rowsCount);
+        const key = el.dataset.desktopKey || '';
         occupiedIconCells.add(`${slot.col},${slot.row}`);
+        const rx1 = offsetX + DesktopManager.GRID_ORIGIN_X + slot.col * DesktopManager.GRID_COL_STEP;
+        const ry1 = offsetY + DesktopManager.GRID_ORIGIN_Y + slot.row * DesktopManager.GRID_ROW_STEP;
+        occupiedIconRects.push({
+          key,
+          col: slot.col,
+          row: slot.row,
+          x1: rx1,
+          y1: ry1,
+          x2: rx1 + DesktopManager.GRID_BOX_W,
+          y2: ry1 + DesktopManager.GRID_BOX_H
+        });
       });
     }
 
@@ -979,7 +1368,8 @@ export class DesktopManager {
       rowsCount: metrics.rowsCount,
       layerW: workspaceEl?.clientWidth || metrics.availW + offsetX * 2,
       layerH: workspaceEl?.clientHeight || metrics.availH + offsetY * 2,
-      occupiedIconCells
+      occupiedIconCells,
+      occupiedIconRects
     };
   }
 
@@ -1029,9 +1419,9 @@ export class DesktopManager {
     const { colsCount, rowsCount } = this.getDesktopCanvasMetrics(containerEl);
 
     const resolved: Record<string, { x: number; y: number }> = {};
-    const occupiedSlots = new Set<string>();
+    const occupiedSlots = new Set<string>(desktopWidgetManager.getOccupiedWidgetCells?.() || []);
 
-    // 1. Place icons with saved grid positions, strictly snapping to discrete grid boxes
+    // 1. Place icons with saved grid positions, strictly snapping to discrete grid boxes (never over widgets)
     for (const key of keys) {
       const saved = this.getIconPosition(key);
       if (saved) {
@@ -1143,6 +1533,24 @@ export class DesktopManager {
         return previewEl;
       };
 
+      const resolveValidIconDropSlot = (desiredCol: number, desiredRow: number): { col: number; row: number; blockedByWidget: boolean } => {
+        const widgetCells = desktopWidgetManager.getOccupiedWidgetCells?.() || new Set<string>();
+        if (!widgetCells.has(`${desiredCol},${desiredRow}`)) {
+          return { col: desiredCol, row: desiredRow, blockedByWidget: false };
+        }
+        const blocked = new Set<string>(widgetCells);
+        const allItems = Array.from(container.querySelectorAll<HTMLElement>('[data-desktop-key]'));
+        for (const el of allItems) {
+          if (el === item) continue;
+          const ex = parseFloat(el.style.left) || el.offsetLeft || 0;
+          const ey = parseFloat(el.style.top) || el.offsetTop || 0;
+          const eSlot = this.coordsToGridSlot(ex, ey, colsCount, rowsCount);
+          blocked.add(`${eSlot.col},${eSlot.row}`);
+        }
+        const nearest = this.findNearestFreeSlot(desiredCol, desiredRow, colsCount, rowsCount, blocked);
+        return { col: nearest.col, row: nearest.row, blockedByWidget: true };
+      };
+
       const onPointerMove = (moveEvt: PointerEvent) => {
         if (moveEvt.pointerId !== pointerId) return;
         const dx = moveEvt.clientX - startX;
@@ -1184,12 +1592,16 @@ export class DesktopManager {
         const box = ensurePreviewBox();
         if (hoveredFolderEl) {
           box.classList.add('hidden');
+          item.classList.remove('ring-2', 'ring-rose-400/80');
         } else {
           box.classList.remove('hidden');
-          const targetSlot = this.coordsToGridSlot(currentLeft, currentTop, colsCount, rowsCount);
-          const snapCoords = this.gridSlotToCoords(targetSlot.col, targetSlot.row);
+          const rawSlot = this.coordsToGridSlot(currentLeft, currentTop, colsCount, rowsCount);
+          const validSlot = resolveValidIconDropSlot(rawSlot.col, rawSlot.row);
+          const snapCoords = this.gridSlotToCoords(validSlot.col, validSlot.row);
           box.style.left = `${snapCoords.x}px`;
           box.style.top = `${snapCoords.y}px`;
+          item.classList.toggle('ring-2', validSlot.blockedByWidget);
+          item.classList.toggle('ring-rose-400/80', validSlot.blockedByWidget);
         }
       };
 
@@ -1209,7 +1621,7 @@ export class DesktopManager {
 
         if (hasMoved) {
           this.lastDragEndTime = Date.now();
-          item.classList.remove('opacity-90', 'scale-105', 'z-50', 'cursor-grabbing');
+          item.classList.remove('opacity-90', 'scale-105', 'z-50', 'cursor-grabbing', 'ring-2', 'ring-rose-400/80');
           item.style.transition = '';
           try {
             if (item.hasPointerCapture?.(pointerId)) {
@@ -1229,23 +1641,27 @@ export class DesktopManager {
             }
           }
 
-          const targetSlot = this.coordsToGridSlot(currentLeft, currentTop, colsCount, rowsCount);
-          const snapPos = this.gridSlotToCoords(targetSlot.col, targetSlot.row);
+          const rawSlot = this.coordsToGridSlot(currentLeft, currentTop, colsCount, rowsCount);
+          const resolvedSlot = resolveValidIconDropSlot(rawSlot.col, rawSlot.row);
+          const snapPos = this.gridSlotToCoords(resolvedSlot.col, resolvedSlot.row);
 
-          // If another icon occupies this grid box, swap it into the dragged icon's previous grid box
-          const allItems = Array.from(container.querySelectorAll<HTMLElement>('[data-desktop-key]'));
-          const occupant = allItems.find((el) => {
-            if (el === item) return false;
-            const ex = parseFloat(el.style.left) || el.offsetLeft || 0;
-            const ey = parseFloat(el.style.top) || el.offsetTop || 0;
-            const eSlot = this.coordsToGridSlot(ex, ey, colsCount, rowsCount);
-            return eSlot.col === targetSlot.col && eSlot.row === targetSlot.row;
-          });
+          // If another icon occupies this non-widget grid box, swap it into the dragged icon's previous grid box
+          const widgetCells = desktopWidgetManager.getOccupiedWidgetCells?.() || new Set<string>();
+          if (!resolvedSlot.blockedByWidget && !widgetCells.has(`${origSlot.col},${origSlot.row}`)) {
+            const allItems = Array.from(container.querySelectorAll<HTMLElement>('[data-desktop-key]'));
+            const occupant = allItems.find((el) => {
+              if (el === item) return false;
+              const ex = parseFloat(el.style.left) || el.offsetLeft || 0;
+              const ey = parseFloat(el.style.top) || el.offsetTop || 0;
+              const eSlot = this.coordsToGridSlot(ex, ey, colsCount, rowsCount);
+              return eSlot.col === resolvedSlot.col && eSlot.row === resolvedSlot.row;
+            });
 
-          if (occupant && occupant.dataset.desktopKey) {
-            occupant.style.left = `${origSnapped.x}px`;
-            occupant.style.top = `${origSnapped.y}px`;
-            this.iconPositions[occupant.dataset.desktopKey] = { x: origSnapped.x, y: origSnapped.y };
+            if (occupant && occupant.dataset.desktopKey) {
+              occupant.style.left = `${origSnapped.x}px`;
+              occupant.style.top = `${origSnapped.y}px`;
+              this.iconPositions[occupant.dataset.desktopKey] = { x: origSnapped.x, y: origSnapped.y };
+            }
           }
 
           item.style.left = `${snapPos.x}px`;
@@ -1589,6 +2005,89 @@ export class DesktopManager {
               </button>
             </div>
           </form>
+        </div>
+      `;
+      document.body.appendChild(modal);
+    }
+
+    // 3. Customize App Icon & Background Color Modal
+    if (!document.getElementById('mash-app-icon-modal')) {
+      const modal = document.createElement('div');
+      modal.id = 'mash-app-icon-modal';
+      modal.className = 'hidden fixed inset-0 z-[5600] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4';
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closeCustomizeIconModal();
+      });
+      modal.innerHTML = `
+        <div class="w-full max-w-md glass-dark text-white rounded-3xl shadow-2xl border border-white/20 p-5 space-y-4 animate-pop select-none">
+          <div class="flex items-center justify-between border-b border-white/10 pb-3">
+            <div class="flex items-center space-x-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-300 flex items-center justify-center shrink-0">
+                <i data-lucide="palette" class="w-4 h-4"></i>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-bold text-sm truncate">Customize App Icon</h3>
+                <p class="text-[11px] text-gray-400 truncate" id="custom-icon-app-title">Application</p>
+              </div>
+            </div>
+            <button type="button" onclick="window.DesktopMgr.closeCustomizeIconModal()"
+              class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-gray-300 hover:text-white transition cursor-pointer">
+              ✕
+            </button>
+          </div>
+
+          <!-- Live Preview -->
+          <div class="p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-center space-x-4">
+            <div id="custom-icon-preview-box" class="w-16 h-16 rounded-2xl bg-blue-600/90 flex items-center justify-center text-white shadow-xl border border-white/25"></div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="text-xs font-semibold text-white">Live Shortcut Preview</div>
+              <div class="text-[11px] text-gray-400">Applies across Desktop, Start Menu, Dock, and Spotlight</div>
+              <div class="text-[10px] font-mono text-sky-300 truncate" id="custom-icon-bg-label">Cobalt Blue</div>
+            </div>
+          </div>
+
+          <!-- Icon Picker -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-semibold text-gray-200">Choose Icon <span class="text-[10px] text-gray-400 font-normal">(${ICON_GALLERY_CHOICES.length} icons)</span></label>
+              <input type="text" id="custom-icon-search" placeholder="Search icons (music, code, shield...)"
+                oninput="window.DesktopMgr.filterCustomizeIcons(this.value)"
+                class="w-48 h-7 px-2.5 text-[11px] bg-white/10 border border-white/15 rounded-lg text-white placeholder-gray-400 outline-none focus:border-sky-400" />
+            </div>
+            <div id="custom-icon-picker-grid" class="grid grid-cols-8 gap-1.5 max-h-48 overflow-y-auto pr-1"></div>
+          </div>
+
+          <!-- Background Color Picker -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs font-semibold text-gray-200">Icon Background Color</label>
+              <label class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer text-[11px] font-medium text-gray-200">
+                <input type="color" id="custom-icon-bg-color" value="#2563eb"
+                  oninput="window.DesktopMgr.selectCustomBg(this.value)"
+                  class="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0" />
+                <span>Custom Color</span>
+              </label>
+            </div>
+            <div id="custom-bg-picker-grid" class="grid grid-cols-6 gap-2"></div>
+          </div>
+
+          <!-- Footer Actions -->
+          <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2">
+            <button type="button" onclick="window.DesktopMgr.resetCustomizeIconModal()"
+              class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] font-semibold text-gray-300 transition cursor-pointer">
+              Reset Default
+            </button>
+            <div class="flex items-center space-x-2">
+              <button type="button" onclick="window.DesktopMgr.closeCustomizeIconModal()"
+                class="px-3.5 py-1.5 rounded-xl text-xs text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer">
+                Cancel
+              </button>
+              <button type="button" onclick="window.DesktopMgr.saveCustomizeIconModal()"
+                class="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold shadow-xs transition cursor-pointer">
+                Save
+              </button>
+            </div>
+          </div>
         </div>
       `;
       document.body.appendChild(modal);

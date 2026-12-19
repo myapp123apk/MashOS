@@ -1,4 +1,5 @@
 import { filesystem } from '../core/filesystem.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, evaluateMathExpression } from '../core/utils.ts';
 
@@ -284,7 +285,9 @@ export const spreadsheetsApp: AppDefinition = {
         const filename = `${title}.msheet`;
         const content = JSON.stringify(this.data);
 
-        filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        appChangeTracker.runWithApp('spreadsheets', () => {
+          filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        });
 
         const status = document.getElementById('sheet-save-status');
         if (status) status.innerText = "Cloud Synced";
@@ -328,7 +331,9 @@ export const spreadsheetsApp: AppDefinition = {
         }
 
         const csvContent = lines.join('\n');
-        filesystem.saveToDownloads(`${title}.csv`, csvContent, 'text/csv', true);
+        appChangeTracker.runWithApp('spreadsheets', () => {
+          filesystem.saveToDownloads(`${title}.csv`, csvContent, 'text/csv', true);
+        });
       },
 
       importCSV(files: FileList | null) {

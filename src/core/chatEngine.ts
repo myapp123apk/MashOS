@@ -23,7 +23,7 @@ import { ref as storageRef, uploadString, getDownloadURL } from 'firebase/storag
 import { notifications } from './notifications.ts';
 import { weatherService } from './weatherService.ts';
 import { escapeHTML, isSafeHttpUrl, isSafeImageUrl, refreshIcons } from './utils.ts';
-import { osPrompt } from './osDialog.ts';
+import { osConfirm, osPrompt } from './osDialog.ts';
 import { CLOUD_APP_STATE_EVENT, userCloudSync } from './userCloudSync.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 import type { ChatMessage, ChatContact, UserStatusStory } from '../apps/chatApp.ts';
@@ -979,7 +979,7 @@ export class ChatEngine {
 
       return `
         <div data-chat-id="${escapeHTML(c.id)}" onclick="window.MashChatCtrl.openChat(this.dataset.chatId)"
-          class="flex items-center space-x-3 p-3 hover:bg-amber-50/70 transition cursor-pointer select-none ${isActive ? 'bg-amber-100/60 border-l-4 border-amber-500' : ''}">
+          class="group relative flex items-center space-x-3 p-3 hover:bg-amber-50/70 transition cursor-pointer select-none ${isActive ? 'bg-amber-100/60 border-l-4 border-amber-500' : ''}">
           <!-- Contact Avatar -->
           <div class="relative shrink-0">
             <div class="w-11 h-11 rounded-full bg-gradient-to-tr from-amber-400 to-amber-600 text-white font-bold flex items-center justify-center text-lg shadow-sm overflow-hidden">
@@ -995,7 +995,14 @@ export class ChatEngine {
                 <span>${escapeHTML(c.name)}</span>
                 ${c.id === 'global_mass_chat' ? `<span class="text-[9px] px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded font-bold font-mono">LIVE SYNC</span>` : (c.isGroup ? `<span class="text-[9px] px-1 py-0.2 bg-amber-200 text-amber-900 rounded font-semibold">Group</span>` : '')}
               </h4>
-              <span class="text-[10px] text-gray-400 shrink-0 ml-1 font-mono">${escapeHTML(timeStr)}</span>
+              <div class="flex items-center gap-1 shrink-0 ml-1">
+                <span class="text-[10px] text-gray-400 font-mono">${escapeHTML(timeStr)}</span>
+                <button type="button" data-chat-id="${escapeHTML(c.id)}" onclick="event.stopPropagation(); window.MashChatCtrl.deleteChat(this.dataset.chatId)"
+                  title="Delete Chat"
+                  class="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-red-100 text-gray-400 hover:text-red-600 transition cursor-pointer">
+                  <i data-lucide="trash-2" class="w-3 h-3"></i>
+                </button>
+              </div>
             </div>
             <div class="flex items-center justify-between mt-0.5">
               <p class="text-xs text-gray-500 truncate text-left pr-2">
@@ -2027,24 +2034,50 @@ export class ChatEngine {
     }, 20);
   }
 
-  public clearChatHistory() {
-    if (!this.activeChatId) return;
-    const existing = this.messages[this.activeChatId] || [];
+  public async deleteChat(chatId?: string) {
+    const targetId = chatId || this.activeChatId;
+    if (!targetId) return;
+
+    const contact = this.contacts.find((c) => c.id === targetId);
+    const displayName = contact?.name || 'this conversation';
+
+    const confirmed = await osConfirm({
+      title: 'Delete Chat',
+      message: `Delete chat with "${displayName}"? All messages in this conversation will be permanently removed.`,
+      confirmText: 'Delete Chat',
+      danger: true
+    });
+    if (!confirmed) return;
+
+    const existing = this.messages[targetId] || [];
     for (const m of existing) {
       if (m?.id) this.deletedMessageIds.add(m.id);
     }
     this.saveDeletedTombstones();
-    this.messages[this.activeChatId] = [];
-    const contact = this.contacts.find(c => c.id === this.activeChatId);
-    if (contact) {
-      contact.lastMessage = undefined;
-      contact.lastMessageTime = undefined;
+    delete this.messages[targetId];
+
+    if (targetId === 'global_mass_chat') {
+      if (contact) {
+        contact.lastMessage = undefined;
+        contact.lastMessageTime = undefined;
+        contact.unreadCount = 0;
+      }
+    } else {
+      this.contacts = this.contacts.filter((c) => c.id !== targetId);
     }
+
+    if (this.activeChatId === targetId) {
+      this.activeChatId = null;
+      document.getElementById('chat-empty-state')?.classList.remove('hidden');
+      document.getElementById('chat-conversation-pane')?.classList.add('hidden');
+      document.getElementById('chat-info-drawer')?.classList.add('hidden');
+    }
+
     this.saveData();
     void this.syncCloudChatData();
-    this.renderMessages();
     this.renderContactsList();
-    document.getElementById('chat-info-drawer')?.classList.add('hidden');
+    this.renderMessages();
+    notifications.add('Chat Deleted', `Deleted conversation with "${displayName}".`, 'info');
   }
 
   // --- Status Stories ---
@@ -2337,7 +2370,26 @@ export class ChatEngine {
         }
       },
 
-      clearChatHistory: () => this.clearChatHistory(),
+      clearChatHistory: () => {
+        if (!this.activeChatId) return;
+        const existing = this.messages[this.activeChatId] || [];
+        for (const m of existing) {
+          if (m?.id) this.deletedMessageIds.add(m.id);
+        }
+        this.saveDeletedTombstones();
+        this.messages[this.activeChatId] = [];
+        const contact = this.contacts.find(c => c.id === this.activeChatId);
+        if (contact) {
+          contact.lastMessage = undefined;
+          contact.lastMessageTime = undefined;
+        }
+        this.saveData();
+        void this.syncCloudChatData();
+        this.renderMessages();
+        this.renderContactsList();
+        document.getElementById('chat-info-drawer')?.classList.add('hidden');
+      },
+      deleteChat: (chatId?: string) => this.deleteChat(chatId),
 
       viewStarredMessages: () => {
         if (!this.activeChatId) return;

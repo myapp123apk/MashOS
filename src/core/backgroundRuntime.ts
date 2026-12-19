@@ -7,6 +7,8 @@ import { CLOUD_PREFS_EVENT, userCloudSync } from './userCloudSync.ts';
 import { syncContactsFromCloudNow } from '../apps/contactsApp.ts';
 import { syncCalendarCloudNow } from '../apps/calendarApp.ts';
 import { syncStickyNotesCloudNow } from '../apps/stickyNotesApp.ts';
+import { syncVaultFromCloudSilent } from '../apps/vaultApp.ts';
+import { listUserCloudProjects } from './appCloudStore.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 import { chatEngine } from './chatEngine.ts';
 
@@ -179,11 +181,22 @@ class BackgroundRuntime {
 
     window.addEventListener('online', () => {
       if (this.isBackgroundSyncEnabled()) {
-        void this.performBackgroundCloudSync();
+        const fs = (window as any).MashCore?.files;
+        const queued = (fs?.getPendingSyncCount?.() || 0);
+        void (async () => {
+          await userCloudSync.syncAllUp();
+          if (typeof fs?.syncToCloud === 'function') await fs.syncToCloud(true);
+          await this.performBackgroundCloudSync();
+          if (queued > 0) {
+            notifications.add('Back Online', `Synced ${queued} queued offline change${queued === 1 ? '' : 's'}.`, 'success', { appId: 'system', silent: true });
+          }
+        })();
       }
     });
 
     window.addEventListener('offline', () => {
+      const fs = (window as any).MashCore?.files;
+      fs?.refreshStorageAlertUI?.();
       notifications.add('Offline Mode', 'MashOS continues locally via offline cache and will sync once reconnected.', 'warning', { appId: 'system', silent: true });
     });
 
@@ -230,7 +243,7 @@ class BackgroundRuntime {
   }
 
   public setRestoreWorkspaceEnabled(enabled: boolean) {
-    userCloudSync.updatePreferences({ restoreWorkspace: !!enabled });
+    userCloudSync.updatePreferences({ restoreWorkspace: !!enabled }, true);
   }
 
   public isBackgroundSyncEnabled(): boolean {
@@ -238,7 +251,7 @@ class BackgroundRuntime {
   }
 
   public setBackgroundSyncEnabled(enabled: boolean) {
-    userCloudSync.updatePreferences({ backgroundSyncEnabled: !!enabled });
+    userCloudSync.updatePreferences({ backgroundSyncEnabled: !!enabled }, true);
     if (enabled) {
       this.startBackgroundSyncTimer();
       if (navigator.onLine && auth?.currentUser) {
@@ -255,7 +268,7 @@ class BackgroundRuntime {
   }
 
   public async setTauriBackgroundEnabled(enabled: boolean): Promise<boolean> {
-    userCloudSync.updatePreferences({ tauriBackgroundEnabled: !!enabled });
+    userCloudSync.updatePreferences({ tauriBackgroundEnabled: !!enabled }, true);
     const res = await tauriBridge.setBackgroundMode(!!enabled);
     return res ?? !!enabled;
   }
@@ -349,22 +362,31 @@ class BackgroundRuntime {
       const stickyNotesCtrl = (window as any).MashStickyCtrl || (window as any).MashStickyNotesCtrl;
 
       await userCloudSync.syncAllUp();
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         fs?.refreshCloudSyncSilent
           ? fs.refreshCloudSyncSilent()
           : (typeof fs?.syncToCloud === 'function' ? fs.syncToCloud(false) : Promise.resolve(false)),
+        typeof fs?.runTrashAutoEmpty === 'function' ? fs.runTrashAutoEmpty() : Promise.resolve(0),
         chatCtrl?.refreshCloudSilent
           ? chatCtrl.refreshCloudSilent()
           : chatEngine.refreshCloudSilent(),
         contactsCtrl?.refreshCloudSilent ? contactsCtrl.refreshCloudSilent() : syncContactsFromCloudNow(),
         calendarCtrl?.syncCloud ? calendarCtrl.syncCloud() : syncCalendarCloudNow(),
         stickyNotesCtrl?.syncCloud ? stickyNotesCtrl.syncCloud() : syncStickyNotesCloudNow(),
+        syncVaultFromCloudSilent(),
         notifications.syncFromCloud(),
         automateEngine.syncFromCloud(),
-        userCloudSync.syncAllDown()
+        userCloudSync.syncAllDown(),
+        listUserCloudProjects('board'),
+        listUserCloudProjects('imageeditor'),
+        listUserCloudProjects('converter'),
+        (window as any).AtlasVoice?.syncFromCloud?.() ?? Promise.resolve()
       ]);
 
       this.lastBgRefreshAt = Date.now();
+      if (results.slice(10, 13).some((r) => r.status === 'fulfilled')) {
+        window.dispatchEvent(new CustomEvent('mashos_cloud_projects_refreshed', { detail: { updatedAt: this.lastBgRefreshAt } }));
+      }
       window.dispatchEvent(new CustomEvent('mashos_bg_cloud_refreshed', { detail: { updatedAt: this.lastBgRefreshAt } }));
     } catch {
       /* ignore silent background refresh errors */
@@ -419,7 +441,7 @@ class BackgroundRuntime {
         }
       } catch { /* ignore */ }
     }
-    userCloudSync.updatePreferences({ backgroundWorkPermissionGranted: !!granted });
+    userCloudSync.updatePreferences({ backgroundWorkPermissionGranted: !!granted }, true);
   }
 
   public async getBackgroundPermissionDetails(): Promise<{

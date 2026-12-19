@@ -36,7 +36,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + N`,
       description: 'Launch Notes',
       action: () => (window as any).MashCore?.apps?.open('notes'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'n' || e.code === 'KeyN')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'n' || e.code === 'KeyN')
     });
 
     this.register({
@@ -46,7 +46,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + T`,
       description: 'Launch Unix Shell Terminal',
       action: () => (window as any).MashCore?.apps?.open('terminal'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 't' || e.code === 'KeyT')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 't' || e.code === 'KeyT')
     });
 
     this.register({
@@ -56,7 +56,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + E`,
       description: 'Open Files Explorer',
       action: () => (window as any).MashCore?.apps?.open('files'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'e' || e.code === 'KeyE')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'e' || e.code === 'KeyE')
     });
 
     this.register({
@@ -66,7 +66,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + B`,
       description: 'Launch Cloud Web Browser',
       action: () => (window as any).MashCore?.apps?.open('browser'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'b' || e.code === 'KeyB')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'b' || e.code === 'KeyB')
     });
 
     this.register({
@@ -76,7 +76,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + K`,
       description: 'Open Code Studio Editor',
       action: () => (window as any).MashCore?.apps?.open('codeeditor'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'k' || e.code === 'KeyK')
     });
 
     this.register({
@@ -86,7 +86,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + D`,
       description: 'Open Documents Studio',
       action: () => (window as any).MashCore?.apps?.open('docs'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'd' || e.code === 'KeyD')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'd' || e.code === 'KeyD')
     });
 
     this.register({
@@ -96,7 +96,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + S`,
       description: 'Open Spreadsheets (Formula Editor)',
       action: () => (window as any).MashCore?.apps?.open('spreadsheets'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 's' || e.code === 'KeyS')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 's' || e.code === 'KeyS')
     });
 
     this.register({
@@ -106,7 +106,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + Shift + G`,
       description: 'Open Maps (MapTiler Navigation & Places)',
       action: () => (window as any).MashCore?.apps?.open('maps'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'g' || e.code === 'KeyG')
+      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'g' || e.code === 'KeyG')
     });
 
     this.register({
@@ -116,7 +116,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + Shift + M`,
       description: 'Open Chat (Real-Time Messaging)',
       action: () => (window as any).MashCore?.apps?.open('chat'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'm' || e.code === 'KeyM')
+      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'm' || e.code === 'KeyM')
     });
 
     this.register({
@@ -126,7 +126,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + Shift + C`,
       description: 'Open System Calculator',
       action: () => (window as any).MashCore?.apps?.open('calculator'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'c' || e.code === 'KeyC')
+      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'c' || e.code === 'KeyC')
     });
 
     this.register({
@@ -150,23 +150,13 @@ export class ShortcutManager {
     });
 
     this.register({
-      id: 'app-screenshot',
-      category: 'apps',
-      keys: [mod, 'Shift', 'S'],
-      keyLabel: `${mod} + Shift + S`,
-      description: 'Capture Screen / Area',
-      action: () => (window as any).MashCore?.apps?.open('screenshot'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === 's' || e.code === 'KeyS')
-    });
-
-    this.register({
       id: 'app-media',
       category: 'apps',
       keys: [mod, 'M'],
       keyLabel: `${mod} + M`,
       description: 'Open Media Player (Audio & Video)',
       action: () => (window as any).MashCore?.apps?.open('mediaplayer'),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'm' || e.code === 'KeyM')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'm' || e.code === 'KeyM')
     });
 
     // 2. Window Management & Quadrant Snapping
@@ -287,7 +277,7 @@ export class ShortcutManager {
         const active = (window as any).MashCore?.wm?.getFocusedWindow();
         if (active) (window as any).MashCore?.wm?.close(active.id);
       },
-      matches: (e) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === 'w' || e.code === 'KeyW')
+      matches: (e) => e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && ((e.key || '').toLowerCase() === 'w' || e.code === 'KeyW')
     });
 
     this.register({
@@ -303,7 +293,7 @@ export class ShortcutManager {
           wm.windows.slice().forEach((w: any) => wm.close(w.id));
         }
       },
-      matches: (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === 'w' || e.code === 'KeyW')
+      matches: (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && ((e.key || '').toLowerCase() === 'w' || e.code === 'KeyW')
     });
 
     // 3. System & Native Navigation Gestures
@@ -364,7 +354,7 @@ export class ShortcutManager {
       keyLabel: 'Alt + Shift + S',
       description: 'Sleep Mode (Turn Screen Black)',
       action: () => (window as any).MashLauncherTheme?.sleepScreen(),
-      matches: (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === 's' || e.code === 'KeyS')
+      matches: (e) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && ((e.key || '').toLowerCase() === 's' || e.code === 'KeyS')
     });
 
     this.register({
@@ -374,7 +364,7 @@ export class ShortcutManager {
       keyLabel: `${mod} + L`,
       description: 'Lock Session & Show Lock Screen',
       action: () => (window as any).LockScreenMgr?.lock(true),
-      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'l' || e.code === 'KeyL')
+      matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ((e.key || '').toLowerCase() === 'l' || e.code === 'KeyL')
     });
 
     this.register({
@@ -413,6 +403,7 @@ export class ShortcutManager {
 
     // 2. Keyboard shortcuts interceptor with CAPTURE phase to preempt all shortcuts
     window.addEventListener('keydown', (e: KeyboardEvent) => {
+      const key = typeof e.key === 'string' ? e.key : '';
       // The right click and shortcuts shouldn't work on the lock screen or login page
       if (isScreenLockedOrLogin()) {
         const target = e.target as HTMLElement | null;
@@ -424,7 +415,7 @@ export class ShortcutManager {
 
         if (isInput) {
           // In login/signup inputs: strictly block all shortcuts (Ctrl, Alt, Meta, F-keys)
-          if (e.ctrlKey || e.metaKey || e.altKey || e.key.startsWith('F')) {
+          if (e.ctrlKey || e.metaKey || e.altKey || key.startsWith('F')) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation();
@@ -438,7 +429,7 @@ export class ShortcutManager {
         // Check if on lock screen: allow Space, Enter, or ArrowUp for unlocking
         const lock = document.getElementById('lock-screen');
         const isLockScreenVisible = lock && !lock.classList.contains('hidden') && lock.style.display !== 'none';
-        if (isLockScreenVisible && (e.code === 'Space' || e.key === ' ' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+        if (isLockScreenVisible && (e.code === 'Space' || key === ' ' || key === 'ArrowUp' || key === 'Enter')) {
           return;
         }
 
@@ -458,12 +449,13 @@ export class ShortcutManager {
 
       // Never block basic copy/paste/select/undo/save inside text fields
       if (isInput && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-        if (['c', 'v', 'x', 'a', 'z', 'y', 's'].includes(e.key.toLowerCase())) {
+        if (['c', 'v', 'x', 'a', 'z', 'y', 's'].includes(key.toLowerCase())) {
           return;
         }
       }
 
       // Check shortcuts
+      if (!key && !e.code) return;
       for (const s of this.shortcuts) {
         if (s.matches(e)) {
           e.preventDefault();

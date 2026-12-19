@@ -37,9 +37,43 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Live Theme Builder accent border/ring helpers on core shell */
+/* Live Theme Builder accent border/ring/surface helpers on core shell */
 .draggable-window.ring-2 {
-  --tw-ring-color: rgba(var(--mash-accent-rgb), 0.55) !important;
+  --tw-ring-color: rgba(var(--mash-accent-rgb), 0.58) !important;
+}
+
+.mash-accent-bg {
+  background-color: var(--mash-accent) !important;
+  color: #ffffff !important;
+}
+
+.mash-accent-soft-bg {
+  background-color: var(--mash-accent-soft) !important;
+}
+
+.mash-accent-text {
+  color: var(--mash-accent) !important;
+}
+
+.mash-accent-border {
+  border-color: var(--mash-accent) !important;
+}
+
+#start-category-filters .start-filter-btn.bg-blue-600,
+#start-category-filters .start-filter-btn[data-active="true"] {
+  background-color: var(--mash-accent) !important;
+  color: #ffffff !important;
+}
+
+#spotlight-results [data-spotlight-active="true"] {
+  background-color: var(--mash-accent) !important;
+  box-shadow: 0 8px 20px rgba(var(--mash-accent-rgb), 0.35);
+}
+
+#mash-settings-main [data-set-active="true"] {
+  background-color: var(--mash-accent-soft) !important;
+  border-left: 3px solid var(--mash-accent);
+  color: #0f172a !important;
 }
 
 /* Subtle glass elevation applied universally across floating MashOS panels & windows */

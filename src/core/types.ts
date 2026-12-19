@@ -31,6 +31,7 @@ export interface VDir {
   trashed?: boolean;
   trashedAt?: number;
   originalPath?: string;
+  appAssociation?: string;
 }
 
 export type VNode = VFile | VDir;

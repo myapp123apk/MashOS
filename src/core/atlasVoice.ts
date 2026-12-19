@@ -26,6 +26,7 @@ import { userCloudSync } from './userCloudSync.ts';
 import { addSyncedStickyNote } from '../apps/stickyNotesApp.ts';
 import { addSyncedContact, deleteSyncedContactByName, getSyncedContactsList, syncContactsFromCloudNow } from '../apps/contactsApp.ts';
 import { addSyncedCalendarEvent, getSyncedCalendarEvents, removeSyncedCalendarEventsByTitle, syncCalendarCloudNow } from '../apps/calendarApp.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export class AtlasMemoryEngine {
   private memoriesByUid = new Map<string, Record<string, { value: string; timestamp: number }>>();
@@ -71,6 +72,12 @@ export class AtlasMemoryEngine {
   public getAll(): Record<string, any> {
     const uid = this.getUid();
     return { ...(this.memoriesByUid.get(uid) || {}) };
+  }
+
+  public clearAll() {
+    const uid = this.getUid();
+    this.memoriesByUid.delete(uid);
+    void this.syncToCloud();
   }
 
   public async syncFromCloud(): Promise<void> {
@@ -154,8 +161,28 @@ export class AtlasVoiceController {
 
   public init() {
     this.loadSystemEnabledState();
-    this.ensureDockVoiceButton();
+    this.syncInstalledState();
     this.refreshLauncherWaves();
+  }
+
+  public isAtlasInstalled(): boolean {
+    const svc = (window as any).MarketSvc;
+    if (svc && typeof svc.isInstalled === 'function') {
+      return Boolean(svc.isInstalled('atlas'));
+    }
+    return Boolean((window as any).MashCore?.apps?.registry?.['atlas']);
+  }
+
+  public syncInstalledState() {
+    const installed = this.isAtlasInstalled();
+    if (!installed && this.isVoiceActive()) {
+      this.endSession();
+    }
+    this.ensureDockVoiceButton();
+    this.updateStatusDot();
+    this.syncSystemToggleUI();
+    this.applyLauncherThemeColors();
+    this.ensureLauncherWaveLoop();
   }
 
   private loadSystemEnabledState() {
@@ -183,7 +210,7 @@ export class AtlasVoiceController {
     if (!isVmSandboxMode()) {
       safeSetItem('mashos_atlas_voice_enabled', next ? 'true' : 'false');
       if (options?.syncCloud !== false) {
-        userCloudSync.updatePreferences({ atlasVoiceEnabled: next });
+        userCloudSync.updatePreferences({ atlasVoiceEnabled: next }, true);
       }
     }
 
@@ -208,12 +235,20 @@ export class AtlasVoiceController {
   }
 
   public toggleSystemEnabled(): boolean {
+    if (!this.isAtlasInstalled()) {
+      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to enable Atlas Voice.', 'info', { appId: 'market' });
+      return false;
+    }
     const next = !this.systemEnabled;
     this.setSystemEnabled(next, { notify: true, syncCloud: true });
     return next;
   }
 
   public handleLauncherVoiceButtonClick() {
+    if (!this.isAtlasInstalled()) {
+      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to use Atlas Voice.', 'info', { appId: 'market' });
+      return;
+    }
     if (!this.systemEnabled) {
       this.setSystemEnabled(true, { notify: true, syncCloud: true });
       return;
@@ -259,9 +294,10 @@ export class AtlasVoiceController {
   // --------------------------------------------------------------------------
 
   public ensureDockVoiceButton() {
-    if (!this.isDefaultLauncherMode()) {
+    if (!this.isAtlasInstalled() || !this.isDefaultLauncherMode()) {
       document.getElementById('atlas-dock-voice-slot')?.remove();
       this.dockSlotEl = null;
+      this.stopWaveAnimation();
       return;
     }
 
@@ -288,7 +324,7 @@ export class AtlasVoiceController {
   }
 
   public renderDockUI() {
-    if (!this.isDefaultLauncherMode()) {
+    if (!this.isAtlasInstalled() || !this.isDefaultLauncherMode()) {
       document.getElementById('atlas-dock-voice-slot')?.remove();
       this.dockSlotEl = null;
       this.stopWaveAnimation();
@@ -371,6 +407,14 @@ export class AtlasVoiceController {
   private lastErrorMsg: string = '';
 
   public async startSession() {
+    if (!this.isAtlasInstalled()) {
+      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to use Atlas Voice.', 'info', { appId: 'market' });
+      this.state = 'idle';
+      this.renderDockUI();
+      this.updateStatusDot();
+      return;
+    }
+
     if (!this.systemEnabled) {
       notifications.add('Atlas Voice', 'Atlas AI Voice is currently turned OFF. Turn it ON from Control Center, Quick Settings, or Settings.', 'info', { appId: 'atlas' });
       this.state = 'idle';
@@ -845,10 +889,6 @@ export class AtlasVoiceController {
       'gmail': 'browser',
       'system diagnostics': 'diagnostics',
       'health': 'diagnostics',
-      'snip': 'screenshot',
-      'snipping tool': 'screenshot',
-      'screen capture': 'screenshot',
-      'screenshot studio': 'screenshot',
       'archive': 'archivemanager',
       'zip': 'archivemanager',
       'unzip': 'archivemanager',
@@ -1053,6 +1093,7 @@ export class AtlasVoiceController {
     let result: any = { success: true };
 
     try {
+      await appChangeTracker.runWithAppAsync('atlas', async () => {
       switch (name) {
         case 'get_desktop_state': {
           result = this.captureDesktopContext();
@@ -2207,6 +2248,7 @@ export class AtlasVoiceController {
       if (['open_app', 'close_tab', 'close_app', 'switch_app', 'manage_window', 'switch_launcher', 'change_theme', 'open_settings'].includes(name)) {
         this.schedulePostActionScreenFrame(320);
       }
+      });
     } catch (toolErr: any) {
       result = { success: false, error: toolErr?.message || String(toolErr) };
     }
@@ -2452,21 +2494,39 @@ export class AtlasVoiceController {
   }
 
   public syncSystemToggleUI() {
+    const installed = this.isAtlasInstalled();
     const enabled = this.systemEnabled;
+
+    // Hide all launcher voice wrappers when ATLAS AI is not installed
+    const win11Wrap = document.getElementById('win11-voice-taskbar-wrap');
+    if (win11Wrap) win11Wrap.classList.toggle('hidden', !installed);
+    const macosWrap = document.getElementById('macos-voice-topbar-wrap');
+    if (macosWrap) macosWrap.classList.toggle('hidden', !installed);
+    const win11Btn = document.getElementById('win11-voice-taskbar-btn');
+    if (win11Btn && !installed) win11Btn.classList.add('hidden');
+    else if (win11Btn && installed) win11Btn.classList.remove('hidden');
+    const win11MuteBtn = document.getElementById('win11-voice-mute-btn');
+    if (win11MuteBtn && !installed) win11MuteBtn.classList.add('hidden');
+    const macosBtn = document.getElementById('macos-voice-topbar-btn');
+    if (macosBtn && !installed) macosBtn.classList.add('hidden');
+    else if (macosBtn && installed) macosBtn.classList.remove('hidden');
+    const macosMuteBtn = document.getElementById('macos-voice-mute-btn');
+    if (macosMuteBtn && !installed) macosMuteBtn.classList.add('hidden');
 
     // macOS Control Center toggle
     const macSwitch = document.getElementById('macos-cc-voice-switch');
     const macCard = document.getElementById('macos-cc-voice-card');
     const macStateEl = document.getElementById('macos-cc-voice-state');
+    if (macCard) {
+      macCard.classList.toggle('hidden', !installed);
+      macCard.classList.toggle('border-sky-400/35', enabled);
+      macCard.classList.toggle('border-white/10', !enabled);
+    }
     if (macSwitch) {
       macSwitch.textContent = enabled ? 'On' : 'Off';
       macSwitch.className = `px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition ${
         enabled ? 'bg-blue-600 text-white' : 'bg-white/15 text-slate-300'
       }`;
-    }
-    if (macCard) {
-      macCard.classList.toggle('border-sky-400/35', enabled);
-      macCard.classList.toggle('border-white/10', !enabled);
     }
     if (macStateEl) {
       macStateEl.textContent = !enabled
@@ -2477,8 +2537,12 @@ export class AtlasVoiceController {
     }
 
     // Windows 11 Action Center toggle
+    const winCard = document.getElementById('win11-ac-voice-card');
     const winSwitch = document.getElementById('win11-ac-voice-switch');
     const winStateEl = document.getElementById('win11-ac-voice-state');
+    if (winCard) {
+      winCard.classList.toggle('hidden', !installed);
+    }
     if (winSwitch) {
       winSwitch.textContent = enabled ? 'On' : 'Off';
       winSwitch.className = `px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition ${
@@ -2497,6 +2561,7 @@ export class AtlasVoiceController {
     const qsBtn = document.getElementById('qs-atlas-voice-toggle');
     const qsBadge = document.getElementById('qs-atlas-voice-badge');
     if (qsBtn) {
+      qsBtn.classList.toggle('hidden', !installed);
       qsBtn.classList.toggle('bg-blue-600/20', enabled);
       qsBtn.classList.toggle('border-blue-400/40', enabled);
     }
@@ -2508,6 +2573,8 @@ export class AtlasVoiceController {
     }
 
     // Settings App toggle
+    const setRow = document.getElementById('set-atlas-voice-row');
+    if (setRow) setRow.classList.toggle('hidden', !installed);
     const setToggle = document.getElementById('set-atlas-voice-toggle') as HTMLInputElement | null;
     if (setToggle) setToggle.checked = enabled;
   }
@@ -2530,9 +2597,10 @@ export class AtlasVoiceController {
       });
       window.addEventListener('mashos_user_changed', () => {
         this.loadSystemEnabledState();
-        this.syncSystemToggleUI();
-        this.updateStatusDot();
-        this.ensureLauncherWaveLoop();
+        this.syncInstalledState();
+      });
+      window.addEventListener('mashos_market_changed', () => {
+        this.syncInstalledState();
       });
     }
     this.applyLauncherThemeColors();
@@ -2560,6 +2628,13 @@ export class AtlasVoiceController {
   }
 
   private ensureLauncherWaveLoop() {
+    if (!this.isAtlasInstalled()) {
+      if (this.launcherWaveFrameId) {
+        cancelAnimationFrame(this.launcherWaveFrameId);
+        this.launcherWaveFrameId = null;
+      }
+      return;
+    }
     const hasWin11 = !!document.getElementById('win11-voice-waves-canvas');
     const hasMacos = !!document.getElementById('macos-voice-waves-canvas');
     if (!hasWin11 && !hasMacos) {

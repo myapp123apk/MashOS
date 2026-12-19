@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mash-os.ai.studio/sitemap.xml

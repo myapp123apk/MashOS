@@ -21,9 +21,18 @@ import { backgroundRuntime } from './core/backgroundRuntime.ts';
 import { automateEngine } from './core/automateEngine.ts';
 import { wirelessService } from './core/wirelessService.ts';
 import { atlasVoice } from './core/atlasVoice.ts';
+import { clipboardManager } from './core/clipboardManager.ts';
+import { macroManager } from './core/macroManager.ts';
+import { workspaceLayouts } from './core/workspaceLayouts.ts';
+import { versionHistory } from './core/versionHistory.ts';
+import { collabManager } from './core/collabManager.ts';
+import { voiceMemoService } from './core/voiceMemoService.ts';
+import { quickControls } from './core/quickControls.ts';
+import { marketService } from './core/marketService.ts';
 import { isVmSandboxMode } from './core/vmSandbox.ts';
 
 // Attach to window for backwards compatibility with HTML inline handlers
+(window as any).MarketSvc = marketService;
 (window as any).AtlasVoice = atlasVoice;
 (window as any).MashCore = mashCore;
 (window as any).MashUI = mashUI;
@@ -40,6 +49,13 @@ import { isVmSandboxMode } from './core/vmSandbox.ts';
 (window as any).MashChatEngine = chatEngine;
 (window as any).MashChatCtrl = chatEngine.getController();
 (window as any).MashWireless = wirelessService;
+(window as any).ClipboardMgr = clipboardManager;
+(window as any).MacroMgr = macroManager;
+(window as any).WorkspaceLayouts = workspaceLayouts;
+(window as any).VersionHistory = versionHistory;
+(window as any).CollabMgr = collabManager;
+(window as any).VoiceMemoSvc = voiceMemoService;
+(window as any).QuickControls = quickControls;
 (window as any).MashSettings = {
   apply(size: 'small' | 'medium' | 'large') {
     settings.applyIconSize(size);
@@ -64,6 +80,9 @@ function bootMashOS() {
   // Apply saved theme and icon scale
   settings.load();
 
+  // Initialize Market install state before UI & Atlas Voice so uninstalled apps/voice stay hidden
+  marketService.init();
+
   // Initialize UI & background components
   mashUI.init();
   gestureManager.init();
@@ -72,6 +91,15 @@ function bootMashOS() {
   automateEngine.init();
   wirelessService.init();
   atlasVoice.init();
+  workspaceLayouts.init();
+  clipboardManager.init();
+  macroManager.init();
+  voiceMemoService.init();
+  quickControls.init();
+  window.addEventListener('mashos_user_changed', () => {
+    void collabManager.checkUrlShareParam();
+  });
+  setTimeout(() => { void collabManager.checkUrlShareParam(); }, 1800);
 
   // Boot immediately inside VirtualOS VM sandbox frame without 5-second splash delay
   const startupScreen = document.getElementById('startup-screen');

@@ -17,11 +17,50 @@ export function escapeHTML(str: unknown): string {
   return String(str ?? '').replace(/[&<>"']/g, ch => HTML_ENTITY_MAP[ch] || ch);
 }
 
+export const MAX_USER_STORAGE_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB per user
+export const MAX_USER_STORAGE_LABEL = '10 GB';
+export const STORAGE_WARNING_BYTES = 9 * 1024 * 1024 * 1024; // 9 GB warning threshold
+export const STORAGE_WARNING_LABEL = '9 GB';
+
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/**
+ * Measures the real byte size of stored file content:
+ * - For base64 data URIs (images, audio, video, PDFs), computes decoded binary bytes (not inflated base64 text length).
+ * - For text/code/markup, computes exact UTF-8 byte length.
+ */
+export function measureContentBytes(content: unknown): number {
+  if (typeof content !== 'string' || content.length === 0) return 0;
+  if (content.startsWith('data:')) {
+    const commaIdx = content.indexOf(',');
+    if (commaIdx > 0) {
+      const meta = content.slice(5, commaIdx);
+      const payload = content.slice(commaIdx + 1);
+      if (/;base64$/i.test(meta)) {
+        const clean = payload.replace(/\s+/g, '');
+        if (!clean.length) return 0;
+        const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+        return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+      }
+      try {
+        const decoded = decodeURIComponent(payload);
+        return typeof TextEncoder !== 'undefined'
+          ? new TextEncoder().encode(decoded).byteLength
+          : new Blob([decoded]).size;
+      } catch {
+        // Fall through to raw UTF-8 length
+      }
+    }
+  }
+  return typeof TextEncoder !== 'undefined'
+    ? new TextEncoder().encode(content).byteLength
+    : new Blob([content]).size;
 }
 
 /**

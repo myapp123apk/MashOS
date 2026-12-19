@@ -2,9 +2,22 @@ import { filesystem } from '../core/filesystem.ts';
 import { openFileInApp, getFileAssociation } from '../core/fileAssociations.ts';
 import { osConfirm, osPrompt } from '../core/osDialog.ts';
 import type { AppDefinition, VNode } from '../core/types.ts';
-import { escapeHTML, refreshIcons } from '../core/utils.ts';
+import { escapeHTML, formatBytes, refreshIcons } from '../core/utils.ts';
+import {
+  fileTagsService,
+  FILE_TAG_DEFS,
+  FILE_TAGS_CHANGED_EVENT,
+  type FileTagColor
+} from '../core/fileTagsService.ts';
+
+type SmartFolderMode = 'browse' | 'recent' | 'favorites' | 'large' | 'media' | 'tagged';
 
 let filesOutsideClickBound = false;
+let fileTagsListenerBound = false;
+let activeSmartFolder: SmartFolderMode = 'browse';
+let activeTagColor: FileTagColor | null = null;
+
+const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/i;
 
 export const filesApp: AppDefinition = {
   id: 'files',
@@ -36,42 +49,83 @@ export const filesApp: AppDefinition = {
       `;
     }).join('');
 
-    // Child items
+    // Child items (or Smart Folder collection)
     let entries: Array<{ name: string; node: VNode; fullPath: string }> = [];
-    if (currentNode && currentNode.type === 'dir') {
-      entries = Object.entries(currentNode.children).map(([name, node]) => ({
-        name,
-        node,
-        fullPath: `${currentPath}/${name}`
-      }));
+    if (activeSmartFolder === 'browse') {
+      if (currentNode && currentNode.type === 'dir') {
+        entries = Object.entries(currentNode.children).map(([name, node]) => ({
+          name,
+          node,
+          fullPath: `${currentPath}/${name}`
+        }));
 
-      // Sort entries
-      entries.sort((a, b) => {
-        if (a.node.type !== b.node.type) {
-          return a.node.type === 'dir' ? -1 : 1; // folders first
-        }
-        if (filesystem.sortBy === 'date') {
-          return filesystem.sortOrder === 'asc' ? a.node.modified - b.node.modified : b.node.modified - a.node.modified;
-        }
-        if (filesystem.sortBy === 'size') {
-          const sa = a.node.type === 'file' ? (a.node.size || 0) : 0;
-          const sb = b.node.type === 'file' ? (b.node.size || 0) : 0;
-          return filesystem.sortOrder === 'asc' ? sa - sb : sb - sa;
-        }
-        return filesystem.sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
-      });
+        // Sort entries
+        entries.sort((a, b) => {
+          if (a.node.type !== b.node.type) {
+            return a.node.type === 'dir' ? -1 : 1; // folders first
+          }
+          if (filesystem.sortBy === 'date') {
+            return filesystem.sortOrder === 'asc' ? a.node.modified - b.node.modified : b.node.modified - a.node.modified;
+          }
+          if (filesystem.sortBy === 'size') {
+            const sa = a.node.type === 'file' ? filesystem.getFileSize(a.node) : 0;
+            const sb = b.node.type === 'file' ? filesystem.getFileSize(b.node) : 0;
+            return filesystem.sortOrder === 'asc' ? sa - sb : sb - sa;
+          }
+          return filesystem.sortOrder === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name);
+        });
+      }
+    } else {
+      const all = filesystem.collectAllEntries().filter((e) => !e.isTrash);
+      if (activeSmartFolder === 'recent') {
+        const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        entries = all
+          .filter((e) => e.node.type === 'file' && (e.node.modified || 0) >= cutoff)
+          .sort((a, b) => (b.node.modified || 0) - (a.node.modified || 0));
+      } else if (activeSmartFolder === 'favorites') {
+        const favSet = new Set(fileTagsService.getFavorites());
+        entries = all.filter((e) => favSet.has(e.fullPath));
+      } else if (activeSmartFolder === 'large') {
+        entries = all
+          .filter((e) => e.node.type === 'file')
+          .sort((a, b) => filesystem.getFileSize(b.node as any) - filesystem.getFileSize(a.node as any))
+          .slice(0, 30);
+      } else if (activeSmartFolder === 'media') {
+        entries = all
+          .filter((e) => e.node.type === 'file' && MEDIA_EXT_RE.test(e.name))
+          .sort((a, b) => (b.node.modified || 0) - (a.node.modified || 0));
+      } else if (activeSmartFolder === 'tagged') {
+        const taggedSet = new Set(fileTagsService.getTaggedPaths(activeTagColor));
+        entries = all.filter((e) => taggedSet.has(e.fullPath));
+      }
     }
+
+    const emptyLabel = activeSmartFolder === 'favorites'
+      ? 'No favorited files yet'
+      : activeSmartFolder === 'tagged'
+        ? 'No files with this tag'
+        : activeSmartFolder === 'media'
+          ? 'No media files found'
+          : activeSmartFolder === 'recent'
+            ? 'No files modified in the last 7 days'
+            : activeSmartFolder === 'large'
+              ? 'No files found'
+              : isTrash
+                ? 'Trash is empty'
+                : 'This folder is empty';
 
     // Render items according to viewMode (grid or list)
     let contentHtml = '';
     if (entries.length === 0) {
       contentHtml = `
         <div id="files-empty-state" class="flex flex-col items-center justify-center min-h-full p-6 text-gray-400 space-y-2 select-none">
-          <i data-lucide="${isTrash ? 'trash' : 'folder'}" class="w-12 h-12 text-gray-300"></i>
-          <p class="text-xs font-medium text-gray-500">${isTrash ? 'Trash is empty' : 'This folder is empty'}</p>
-          ${!isTrash ? `
+          <i data-lucide="${activeSmartFolder === 'favorites' ? 'star' : activeSmartFolder === 'tagged' ? 'tag' : isTrash ? 'trash' : 'folder'}" class="w-12 h-12 text-gray-300"></i>
+          <p class="text-xs font-medium text-gray-500">${emptyLabel}</p>
+          ${activeSmartFolder === 'browse' && !isTrash ? `
             <p class="text-[11px] text-gray-400">Drag files here or right-click for folder options</p>
             <button onclick="window.MashFilesUI.newFile()" class="text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg shadow-sm hover:bg-blue-700 transition cursor-pointer">Create a File</button>
+          ` : activeSmartFolder !== 'browse' ? `
+            <p class="text-[11px] text-gray-400">Right-click any file to favorite or assign a color tag</p>
           ` : ''}
         </div>
       `;
@@ -83,6 +137,12 @@ export const filesApp: AppDefinition = {
             const assoc = isDir ? null : getFileAssociation(item.name);
             const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
             const isSelected = filesystem.selectedPaths.has(item.fullPath);
+            const isFav = fileTagsService.isFavorite(item.fullPath);
+            const tags = fileTagsService.getTags(item.fullPath);
+            const tagDotsHtml = tags.map((c) => {
+              const def = fileTagsService.getTagDef(c);
+              return def ? `<span class="w-2 h-2 rounded-full ${def.dotClass}" title="${escapeHTML(def.label)}"></span>` : '';
+            }).join('');
 
             return `
               <div class="mash-file-card p-3 rounded-xl border ${isSelected ? 'bg-blue-100/80 border-blue-400 shadow-sm' : 'bg-white/60 hover:bg-white/90 border-black/5'} transition flex flex-col items-center text-center cursor-pointer select-none group relative"
@@ -103,12 +163,18 @@ export const filesApp: AppDefinition = {
                 ontouchstart="window.MashFilesUI.handleTouchStart(event, this.dataset.path)"
                 ontouchmove="window.MashFilesUI.handleTouchMove(event)"
                 ontouchend="window.MashFilesUI.handleTouchEnd()">
+                ${(isFav || tagDotsHtml) ? `
+                  <div class="absolute top-2 right-2 flex items-center gap-1 pointer-events-none">
+                    ${tagDotsHtml}
+                    ${isFav ? `<i data-lucide="star" class="w-3 h-3 text-amber-500 fill-amber-400"></i>` : ''}
+                  </div>
+                ` : ''}
                 <div class="w-12 h-12 rounded-xl ${isDir ? 'bg-amber-100 text-amber-600' : 'bg-blue-50 text-blue-600'} flex items-center justify-center mb-2 group-hover:scale-105 transition shadow-sm">
                   <i data-lucide="${iconName}" class="w-6 h-6"></i>
                 </div>
                 <div class="w-full text-xs font-semibold text-gray-800 truncate" title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</div>
-                <div class="text-[10px] text-gray-400 mt-0.5">
-                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes((item.node as any).size || 0)}
+                <div class="text-[10px] text-gray-400 mt-0.5 tabular-nums">
+                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes(filesystem.getFileSize(item.node as any))}
                 </div>
               </div>
             `;
@@ -130,6 +196,12 @@ export const filesApp: AppDefinition = {
             const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
             const isSelected = filesystem.selectedPaths.has(item.fullPath);
             const modDate = new Date(item.node.modified).toLocaleDateString();
+            const isFav = fileTagsService.isFavorite(item.fullPath);
+            const tags = fileTagsService.getTags(item.fullPath);
+            const tagDotsHtml = tags.map((c) => {
+              const def = fileTagsService.getTagDef(c);
+              return def ? `<span class="w-2 h-2 rounded-full ${def.dotClass} shrink-0" title="${escapeHTML(def.label)}"></span>` : '';
+            }).join('');
 
             return `
               <div class="mash-file-row grid grid-cols-12 px-3 py-2 rounded-lg items-center ${isSelected ? 'bg-blue-100/80 text-blue-900 font-medium' : 'hover:bg-black/5 text-gray-700'} transition cursor-pointer select-none"
@@ -150,13 +222,15 @@ export const filesApp: AppDefinition = {
                 ontouchstart="window.MashFilesUI.handleTouchStart(event, this.dataset.path)"
                 ontouchmove="window.MashFilesUI.handleTouchMove(event)"
                 ontouchend="window.MashFilesUI.handleTouchEnd()">
-                <div class="col-span-6 flex items-center space-x-2.5 truncate">
+                <div class="col-span-6 flex items-center space-x-2 truncate">
                   <i data-lucide="${iconName}" class="w-4 h-4 ${isDir ? 'text-amber-500' : 'text-blue-500'} shrink-0"></i>
                   <span class="truncate">${escapeHTML(item.name)}</span>
+                  ${isFav ? `<i data-lucide="star" class="w-3 h-3 text-amber-500 fill-amber-400 shrink-0"></i>` : ''}
+                  ${tagDotsHtml ? `<span class="flex items-center gap-1 shrink-0">${tagDotsHtml}</span>` : ''}
                 </div>
                 <div class="col-span-3 text-gray-400 text-[11px] truncate">${modDate}</div>
-                <div class="col-span-3 text-right text-gray-400 text-[11px]">
-                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes((item.node as any).size || 0)}
+                <div class="col-span-3 text-right text-gray-400 text-[11px] tabular-nums">
+                  ${isDir ? `${Object.keys((item.node as any).children || {}).length} items` : formatBytes(filesystem.getFileSize(item.node as any))}
                 </div>
               </div>
             `;
@@ -220,6 +294,42 @@ export const filesApp: AppDefinition = {
           </div>
         </div>
 
+        <!-- Smart Folders Strip -->
+        <div class="px-3 py-1.5 bg-white/80 border-b border-gray-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] select-none">
+          <div class="flex items-center gap-1 overflow-x-auto">
+            ${([
+              { id: 'browse', label: 'Browse', icon: 'folder' },
+              { id: 'recent', label: 'Recent', icon: 'clock' },
+              { id: 'favorites', label: 'Favorites', icon: 'star' },
+              { id: 'large', label: 'Large Files', icon: 'hard-drive' },
+              { id: 'media', label: 'Media', icon: 'image' },
+              { id: 'tagged', label: 'Tagged', icon: 'tag' }
+            ] as Array<{ id: SmartFolderMode; label: string; icon: string }>).map((sf) => `
+              <button type="button" onclick="window.MashFilesUI.setSmartFolder('${sf.id}')"
+                class="px-2 py-1 rounded-md flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 font-medium ${
+                  activeSmartFolder === sf.id
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-gray-600 hover:bg-gray-100'
+                }">
+                <i data-lucide="${sf.icon}" class="w-3 h-3"></i>
+                <span>${sf.label}</span>
+              </button>
+            `).join('')}
+          </div>
+          ${activeSmartFolder === 'tagged' ? `
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="window.MashFilesUI.setTagFilter(null)"
+                class="px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${activeTagColor === null ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'}">
+                All
+              </button>
+              ${FILE_TAG_DEFS.map((t) => `
+                <button type="button" onclick="window.MashFilesUI.setTagFilter('${t.id}')" title="${escapeHTML(t.label)}"
+                  class="w-4 h-4 rounded-full ${t.dotClass} cursor-pointer transition ${activeTagColor === t.id ? 'ring-2 ring-offset-1 ring-gray-800 scale-110' : 'opacity-70 hover:opacity-100'}"></button>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+
         <!-- Quick Action Toolbar for Selected Files -->
         <div id="files-quick-action-bar" class="px-3 py-1.5 bg-blue-50/90 border-b border-blue-200/80 flex items-center justify-between text-xs transition-all ${filesystem.selectedPaths.size > 0 ? 'flex' : 'hidden'}">
           <div class="flex items-center space-x-2 text-blue-900 font-medium truncate">
@@ -227,17 +337,25 @@ export const filesApp: AppDefinition = {
             <span id="files-selected-count-label">${filesystem.selectedPaths.size} item(s) selected</span>
           </div>
           <div class="flex items-center space-x-1.5">
+            <button onclick="window.MashFilesUI.quickActionFavorite()" title="Toggle Favorite" class="px-2 py-1 bg-white hover:bg-amber-50 text-amber-700 rounded-lg border border-amber-200 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="star" class="w-3.5 h-3.5 text-amber-500"></i>
+              <span class="hidden sm:inline">Favorite</span>
+            </button>
             <button onclick="window.MashFilesUI.quickActionPreview()" title="Preview / Open" class="px-2.5 py-1 bg-white hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-300 flex items-center space-x-1 transition cursor-pointer shadow-xs font-medium">
               <i data-lucide="eye" class="w-3.5 h-3.5 text-blue-600"></i>
               <span>Preview</span>
             </button>
             <button onclick="window.MashFilesUI.quickActionDuplicate()" title="Duplicate" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
               <i data-lucide="copy-plus" class="w-3.5 h-3.5 text-amber-600"></i>
-              <span>Duplicate</span>
+              <span class="hidden sm:inline">Duplicate</span>
             </button>
             <button onclick="window.MashFilesUI.quickActionShare()" title="Share / Copy Link" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
               <i data-lucide="share-2" class="w-3.5 h-3.5 text-emerald-600"></i>
-              <span>Share</span>
+              <span class="hidden sm:inline">Share</span>
+            </button>
+            <button onclick="window.MashFilesUI.quickActionHistory()" title="Version History" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="history" class="w-3.5 h-3.5 text-sky-600"></i>
+              <span class="hidden sm:inline">History</span>
             </button>
             <button onclick="window.MashFilesUI.deleteSelected()" title="Delete" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg border border-rose-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
               <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-600"></i>
@@ -254,6 +372,39 @@ export const filesApp: AppDefinition = {
           <button onclick="window.MashFilesUI.toggleSearch()" class="text-xs text-gray-500 hover:text-gray-800 cursor-pointer">Close</button>
         </div>
 
+        <!-- Storage Warning Banner (>= 9 GB or >= 10 GB) -->
+        ${(() => {
+          const b = filesystem.getStorageBreakdown();
+          if (!b.isWarning && !b.isFull) return '';
+          const bannerTone = b.isFull
+            ? 'bg-rose-50 border-rose-200 text-rose-900'
+            : 'bg-amber-50 border-amber-200 text-amber-900';
+          const iconTone = b.isFull ? 'text-rose-600' : 'text-amber-600';
+          const btnBorder = b.isFull
+            ? 'border-rose-300 text-rose-800 hover:bg-rose-100'
+            : 'border-amber-300 text-amber-800 hover:bg-amber-100';
+          const title = b.isFull
+            ? `Storage limit reached (${escapeHTML(b.maxFormatted)})`
+            : `Approaching ${escapeHTML(b.maxFormatted)} storage limit`;
+          const desc = b.isFull
+            ? `Using ${escapeHTML(b.sizeFormatted)} of ${escapeHTML(b.maxFormatted)}. Delete files or empty Trash to save new items.`
+            : `Using ${escapeHTML(b.sizeFormatted)} of ${escapeHTML(b.maxFormatted)} (${escapeHTML(b.remainingFormatted)} free).`;
+          return `
+        <div id="files-storage-warning-banner" class="px-3 py-2 border-b ${bannerTone} flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 ${iconTone}"></i>
+            <div class="min-w-0 leading-snug">
+              <span class="font-semibold">${title}</span>
+              <span class="hidden sm:inline opacity-90"> — ${desc}</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${b.trash.bytes > 0 ? `<button onclick="window.MashFilesUI.emptyTrash()" class="px-2 py-1 bg-white border ${btnBorder} rounded-lg font-medium text-[11px] transition cursor-pointer whitespace-nowrap">Empty Trash (${escapeHTML(b.trash.sizeFormatted)})</button>` : ''}
+            <button onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('cloud'), 60);" class="px-2 py-1 bg-white border ${btnBorder} rounded-lg font-medium text-[11px] transition cursor-pointer whitespace-nowrap">Clean Up Storage</button>
+          </div>
+        </div>`;
+        })()}
+
         <!-- Files list container -->
         <div class="flex-1 overflow-y-auto" id="files-content-area"
           onclick="window.MashFilesUI.handleBackgroundClick(event)"
@@ -265,10 +416,25 @@ export const filesApp: AppDefinition = {
         </div>
 
         <!-- Bottom Status Bar -->
-        <div class="px-3 py-1.5 bg-white/80 border-t border-gray-200/80 text-[11px] text-gray-500 flex justify-between items-center">
-          <span>${entries.length} items ${filesystem.selectedPaths.size > 0 ? `(${filesystem.selectedPaths.size} selected)` : ''}</span>
-          <span>Cloud Storage Virtual Path: /${escapeHTML(currentPath)}</span>
-        </div>
+        ${(() => {
+          const m = filesystem.getTotalStorageMetrics();
+          const barColor = m.isFull ? 'bg-rose-500' : m.isWarning ? 'bg-amber-500' : m.percentUsed >= 75 ? 'bg-amber-400' : 'bg-blue-500';
+          const textColor = m.isFull ? 'text-rose-600 font-semibold' : m.isWarning ? 'text-amber-700 font-semibold' : '';
+          return `
+        <div class="px-3 py-1.5 bg-white/80 border-t border-gray-200/80 text-[11px] text-gray-500 flex justify-between items-center gap-3">
+          <span class="whitespace-nowrap">${entries.length} items ${filesystem.selectedPaths.size > 0 ? `(${filesystem.selectedPaths.size} selected)` : ''}</span>
+          <div class="flex items-center gap-2 min-w-0">
+            <button type="button" onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('cloud'), 60);" class="flex items-center gap-2 hover:text-gray-800 transition cursor-pointer" title="${escapeHTML(m.sizeFormatted)} of ${escapeHTML(m.maxFormatted)} used (${escapeHTML(m.filesFormatted)} files · ${escapeHTML(m.appsFormatted)} apps) · Click to manage storage">
+              <div class="w-20 h-1.5 bg-gray-200 rounded-full overflow-hidden shrink-0">
+                <div class="h-full ${barColor} rounded-full transition-all" style="width: ${Math.max(m.totalSizeBytes > 0 ? 1 : 0, Math.min(100, m.percentUsed)).toFixed(1)}%"></div>
+              </div>
+              <span class="tabular-nums whitespace-nowrap ${textColor}">${escapeHTML(m.sizeFormatted)} / ${escapeHTML(m.maxFormatted)}</span>
+            </button>
+            <span class="hidden sm:inline text-gray-300" aria-hidden="true">·</span>
+            <span class="hidden sm:inline truncate">/${escapeHTML(currentPath)}</span>
+          </div>
+        </div>`;
+        })()}
 
         <!-- Hidden upload input triggered from folder context menu -->
         <input type="file" multiple id="files-context-upload-input" class="hidden" onchange="window.MashFilesUI.handleUpload(this.files); this.value='';">
@@ -307,6 +473,17 @@ export const filesApp: AppDefinition = {
       }
     });
 
+    // Initialize file tags & listen for cross-tab/cloud updates
+    fileTagsService.init();
+    if (!fileTagsListenerBound) {
+      fileTagsListenerBound = true;
+      window.addEventListener(FILE_TAGS_CHANGED_EVENT, () => {
+        if (document.getElementById('win-body-files')) {
+          (window as any).MashFilesUI?.refresh();
+        }
+      });
+    }
+
     // Close context menu on outside click (bind once)
     if (!filesOutsideClickBound) {
       filesOutsideClickBound = true;
@@ -317,12 +494,6 @@ export const filesApp: AppDefinition = {
     }
   }
 };
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 // Global UI helper for Files operations
 (window as any).MashFilesUI = {
@@ -337,6 +508,7 @@ function formatBytes(bytes: number): string {
   },
 
   navigateTo(path: string) {
+    activeSmartFolder = 'browse';
     filesystem.currentPath = path;
     filesystem.selectedPaths.clear();
     if (filesystem.history[filesystem.historyIndex] !== path) {
@@ -345,6 +517,38 @@ function formatBytes(bytes: number): string {
       filesystem.historyIndex++;
     }
     this.refresh();
+  },
+
+  setSmartFolder(mode: SmartFolderMode) {
+    activeSmartFolder = mode;
+    if (mode !== 'tagged') activeTagColor = null;
+    filesystem.selectedPaths.clear();
+    this.refresh();
+  },
+
+  setTagFilter(color: FileTagColor | null) {
+    activeSmartFolder = 'tagged';
+    activeTagColor = color;
+    filesystem.selectedPaths.clear();
+    this.refresh();
+  },
+
+  toggleFavorite(path: string) {
+    fileTagsService.toggleFavorite(path);
+    this.refresh();
+  },
+
+  toggleTag(path: string, color: FileTagColor) {
+    fileTagsService.toggleTag(path, color);
+    this.refresh();
+  },
+
+  quickActionFavorite() {
+    const first = Array.from(filesystem.selectedPaths)[0];
+    if (first) {
+      fileTagsService.toggleFavorite(first);
+      this.refresh();
+    }
   },
 
   goBack() {
@@ -469,15 +673,18 @@ function formatBytes(bytes: number): string {
       ? Array.from(filesystem.selectedPaths)
       : [path];
     this.draggingPaths = paths;
+    (window as any).__mashosDraggedFilePath = path;
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = 'copyMove';
       e.dataTransfer.setData('application/x-mashos-paths', JSON.stringify(paths));
+      e.dataTransfer.setData('application/x-mashos-path', path);
       e.dataTransfer.setData('text/plain', path);
     }
   },
 
   handleItemDragEnd() {
     this.draggingPaths = [];
+    (window as any).__mashosDraggedFilePath = null;
     document.querySelectorAll('.mash-drop-target-active').forEach((el) => {
       el.classList.remove('mash-drop-target-active', 'ring-2', 'ring-blue-500', 'bg-blue-50/90', 'border-blue-400');
     });
@@ -711,6 +918,25 @@ function formatBytes(bytes: number): string {
           <i data-lucide="edit-3" class="w-3.5 h-3.5 text-amber-500"></i>
           <span>Rename</span>
         </button>
+
+        <div class="border-t border-gray-100 my-1"></div>
+        <!-- FAVORITE & TAGS -->
+        <button data-path="${safePath}" onclick="window.MashFilesUI.toggleFavorite(this.dataset.path); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-amber-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="star" class="w-3.5 h-3.5 text-amber-500 ${fileTagsService.isFavorite(path) ? 'fill-amber-400' : ''}"></i>
+          <span>${fileTagsService.isFavorite(path) ? 'Remove Favorite' : 'Add to Favorites'}</span>
+        </button>
+        <div class="px-3 py-1.5 flex items-center justify-between gap-2">
+          <span class="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Tag</span>
+          <div class="flex items-center gap-1.5">
+            ${FILE_TAG_DEFS.map((t) => {
+              const active = fileTagsService.getTags(path).includes(t.id);
+              return `<button type="button" data-path="${safePath}" title="${escapeHTML(t.label)}"
+                onclick="window.MashFilesUI.toggleTag(this.dataset.path, '${t.id}'); document.getElementById('files-context-menu')?.classList.add('hidden');"
+                class="w-4 h-4 rounded-full ${t.dotClass} cursor-pointer transition ${active ? 'ring-2 ring-offset-1 ring-gray-800 scale-110' : 'opacity-65 hover:opacity-100'}"></button>`;
+            }).join('')}
+          </div>
+        </div>
 
         ${isCode ? `
           <div class="border-t border-gray-100 my-1"></div>
@@ -1028,6 +1254,17 @@ function formatBytes(bytes: number): string {
         (window as any).MashCore?.notifications?.add('Share Link', url, 'info');
       }
     }
+  },
+
+  quickActionHistory() {
+    const first = Array.from(filesystem.selectedPaths)[0];
+    if (!first) return;
+    const node = filesystem.getNode(first);
+    if (!node || node.type !== 'file') {
+      (window as any).MashCore?.notifications?.add('Version History', 'Select a file to inspect its revision history.', 'info');
+      return;
+    }
+    void (window as any).VersionHistory?.openForFile(first);
   },
 
   async syncCloudNow() {

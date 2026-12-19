@@ -72,7 +72,7 @@ service cloud.firestore {
           'uid', 'ownerUid', 'theme', 'accentColor', 'blurIntensity', 'glassOpacity',
           'wallpaper', 'preservedMashosWallpaper', 'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
           'soundVolume', 'soundMuted', 'soundEffectsEnabled',
-          'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled',
+          'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled', 'atlasVoiceEnabled',
           'dnd', 'notifAppPrefs', 'updatedAt'
         ])
         && (!('uid' in data) || (data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128))
@@ -94,6 +94,7 @@ service cloud.firestore {
         && (!('backgroundSyncEnabled' in data) || data.backgroundSyncEnabled is bool)
         && (!('backgroundWorkPermissionGranted' in data) || data.backgroundWorkPermissionGranted is bool)
         && (!('tauriBackgroundEnabled' in data) || data.tauriBackgroundEnabled is bool)
+        && (!('atlasVoiceEnabled' in data) || data.atlasVoiceEnabled is bool)
         && (!('dnd' in data) || data.dnd is bool)
         && (!('notifAppPrefs' in data) || (data.notifAppPrefs is map && data.notifAppPrefs.keys().size() <= 100))
         && (!('updatedAt' in data) || data.updatedAt is number)
@@ -145,13 +146,16 @@ service cloud.firestore {
         && data.keys().hasAll(['ownerUid', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'widgets', 'iconPositions', 'sortMode',
-          'customLabels', 'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
+          'customLabels', 'customIcons', 'pinnedDesktopApps',
+          'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
         ])
         && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
         && (!('widgets' in data) || (data.widgets is list && data.widgets.size() <= 60))
         && (!('iconPositions' in data) || (data.iconPositions is map && data.iconPositions.keys().size() <= 200))
         && (!('sortMode' in data) || (data.sortMode is string && data.sortMode in ['name', 'date', 'type', 'custom']))
         && (!('customLabels' in data) || (data.customLabels is map && data.customLabels.keys().size() <= 200))
+        && (!('customIcons' in data) || (data.customIcons is map && data.customIcons.keys().size() <= 200))
+        && (!('pinnedDesktopApps' in data) || (data.pinnedDesktopApps is list && data.pinnedDesktopApps.size() <= 120 && (data.pinnedDesktopApps.size() == 0 || data.pinnedDesktopApps[0] is string)))
         && (!('hiddenDesktopShortcuts' in data) || (data.hiddenDesktopShortcuts is list && data.hiddenDesktopShortcuts.size() <= 120))
         && (!('hiddenStartApps' in data) || (data.hiddenStartApps is list && data.hiddenStartApps.size() <= 120))
         && data.updatedAt is number;
@@ -535,6 +539,55 @@ service cloud.firestore {
         && data.updatedAt is number;
     }
 
+    function isValidVaultItem(data, itemId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerUid', 'title', 'category', 'ciphertext', 'iv', 'salt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'title', 'category', 'ciphertext', 'iv', 'salt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == itemId
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category in ['login', 'apikey', 'card', 'note', 'wifi']
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 64000
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 128
+        && data.salt is string && data.salt.size() >= 8 && data.salt.size() <= 128
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidFileVersion(data, versionId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerUid', 'path', 'fileName', 'content', 'size', 'savedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'path', 'fileName', 'content', 'size', 'label', 'savedAt'])
+        && isValidId(data.id) && data.id == versionId
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.path is string && data.path.size() >= 1 && data.path.size() <= 512
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.content is string && data.content.size() <= 250000
+        && data.size is number && data.size >= 0
+        && (!('label' in data) || (data.label is string && data.label.size() <= 80))
+        && data.savedAt is number;
+    }
+
+    function isValidSharedDoc(data, shareId) {
+      return data is map
+        && data.keys().hasAll(['shareId', 'ownerUid', 'kind', 'title', 'content', 'permission', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'shareId', 'ownerUid', 'ownerName', 'kind', 'title', 'content',
+          'permission', 'lastEditedByUid', 'lastEditedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.shareId) && data.shareId == shareId && data.shareId.size() >= 12
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120))
+        && data.kind is string && data.kind in ['docs', 'notes', 'board']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.content is string && data.content.size() <= 500000
+        && data.permission is string && data.permission in ['view', 'edit']
+        && (!('lastEditedByUid' in data) || (data.lastEditedByUid is string && data.lastEditedByUid == request.auth.uid && data.lastEditedByUid.size() <= 128))
+        && (!('lastEditedByName' in data) || (data.lastEditedByName is string && data.lastEditedByName.size() <= 120))
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
     function canAccessConversation(convId) {
       return isSignedIn() && (
         convId == 'global_mass_chat' ||
@@ -635,7 +688,7 @@ service cloud.firestore {
             'theme', 'accentColor', 'blurIntensity', 'glassOpacity', 'wallpaper', 'preservedMashosWallpaper',
             'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
             'soundVolume', 'soundMuted', 'soundEffectsEnabled',
-            'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled',
+            'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled', 'atlasVoiceEnabled',
             'dnd', 'notifAppPrefs', 'updatedAt', 'ownerUid', 'uid'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(settingId);
@@ -650,8 +703,8 @@ service cloud.firestore {
           && isValidDesktopStateDoc(incoming())
           && incoming().ownerUid == existing().ownerUid
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'widgets', 'iconPositions', 'sortMode', 'customLabels',
-            'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
+            'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
+            'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
       }
@@ -667,6 +720,31 @@ service cloud.firestore {
           && incoming().appId == existing().appId
           && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(appId);
+      }
+
+      match /vault_items/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidVaultItem(incoming(), itemId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(itemId)
+          && isValidVaultItem(incoming(), itemId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'ciphertext', 'iv', 'salt', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+
+      match /file_versions/{versionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(versionId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(versionId)
+          && isValidFileVersion(incoming(), versionId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(versionId);
       }
 
       match /app_calendar/{docId} {
@@ -1069,6 +1147,36 @@ service cloud.firestore {
           'totalForged', 'doomForgedCount', 'lastDoomBlock', 'lastUpdatedByUid', 'updatedAt'
         ]);
       allow delete: if false;
+    }
+
+    // 16. Live Collaboration & Shared Documents (/shared_docs/{shareId})
+    // Exact unguessable shareId required for get; list is strictly owner-only.
+    match /shared_docs/{shareId} {
+      allow get: if isSignedIn() && isValidId(shareId);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(shareId)
+        && isValidSharedDoc(incoming(), shareId)
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(shareId)
+        && isValidSharedDoc(incoming(), shareId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().shareId == existing().shareId
+        && incoming().kind == existing().kind
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'permission', 'lastEditedByUid', 'lastEditedByName', 'updatedAt'
+            ])
+          ) || (
+            existing().permission == 'edit'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'content', 'lastEditedByUid', 'lastEditedByName', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(shareId) && existing().ownerUid == request.auth.uid;
     }
   }
 }

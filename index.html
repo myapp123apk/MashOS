@@ -31,12 +31,17 @@
         } catch (e) {}
       })();
     </script>
-    <title>MashOS v1.8.0 - Cloud Web Operating Environment</title>
-    <meta name="description" content="Cloud-based web operating system featuring real virtual filesystem, productivity apps, and window manager." />
-    <meta property="og:title" content="MashOS v1.8.0 - Cloud Web Operating Environment" />
-    <meta property="og:description" content="Cloud-based web operating system featuring real virtual filesystem, productivity apps, and window manager." />
+    <title>MashOS – Browser-Based Desktop Environment</title>
+    <meta name="description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
+    <meta name="keywords" content="MashOS, browser-based desktop, virtual operating system, cloud desktop, web OS, ATLAS AI, productivity suite, virtual filesystem" />
+    <link rel="canonical" href="https://mash-os.ai.studio/" />
+    <meta property="og:title" content="MashOS – Browser-Based Desktop Environment" />
+    <meta property="og:description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://mash-os.ai.studio/" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="MashOS – Browser-Based Desktop Environment" />
+    <meta name="twitter:description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -811,6 +816,9 @@
                         <i data-lucide="cloud-check" class="w-3.5 h-3.5"></i>
                         <span class="hidden md:inline">Cloud Synced</span>
                     </button>
+                    <button id="tray-clipboard-btn" onclick="window.ClipboardMgr?.toggle()" title="Clipboard History (Ctrl+Shift+V)" class="hover:text-white transition text-sky-400 cursor-pointer">
+                        <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+                    </button>
                     <button id="tray-bluetooth-btn" onclick="window.MashCore.hardware.connectBluetooth()" title="Web Bluetooth Pair" class="hover:text-white transition text-indigo-400 cursor-pointer">
                         <i data-lucide="bluetooth" class="w-4 h-4"></i>
                     </button>
@@ -861,6 +869,9 @@
                     <div><div class="text-xs font-medium">Bluetooth</div><div id="bt-status-text" class="text-[10px] text-gray-400">Click to Pair</div></div>
                 </div>
             </div>
+
+            <!-- Storage Quota Meter Widget -->
+            <div id="start-storage-meter" class="mb-3"></div>
 
             <!-- Launcher Apps Category Tabs & Grid -->
             <div class="flex items-center justify-between mb-2 px-1">
@@ -951,7 +962,7 @@
                     <span class="font-medium text-gray-300">Do Not Disturb</span>
                     <i data-lucide="bell-off" class="w-3.5 h-3.5 text-amber-400"></i>
                 </button>
-                <button id="qs-atlas-voice-toggle" onclick="window.AtlasVoice?.toggleSystemEnabled?.()" class="col-span-2 bg-blue-600/20 hover:bg-white/15 p-2 rounded-xl flex items-center justify-between border border-blue-400/40 transition cursor-pointer">
+                <button id="qs-atlas-voice-toggle" onclick="window.AtlasVoice?.toggleSystemEnabled?.()" class="hidden col-span-2 bg-blue-600/20 hover:bg-white/15 p-2 rounded-xl flex items-center justify-between border border-blue-400/40 transition cursor-pointer">
                     <span class="font-medium text-gray-200 flex items-center space-x-1.5">
                         <i data-lucide="audio-lines" class="w-3.5 h-3.5 text-cyan-400"></i>
                         <span>Atlas AI Voice</span>
@@ -1055,17 +1066,7 @@
         <aside class="fixed left-3 top-16 bottom-4 w-16 glass-dock rounded-2xl z-40 flex flex-col items-center justify-between py-4 shadow-2xl">
             <div id="dock-apps-container" class="flex flex-col items-center space-y-3.5 w-full"></div>
             <div class="flex flex-col items-center space-y-3.5 w-full pt-3 border-t border-white/20">
-                <!-- Atlas Live Voice Oval Slot (immediately ABOVE Settings) -->
-                <div id="atlas-dock-voice-slot" class="w-full flex items-center justify-center relative transition-all duration-300">
-                    <button id="atlas-voice-dock-btn" onclick="window.AtlasVoice?.startSession()"
-                        class="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cyan-500 via-indigo-600 to-violet-600 hover:from-cyan-400 hover:to-violet-500 active:scale-95 text-white flex items-center justify-center shadow-lg shadow-indigo-500/25 transition-all duration-300 group relative cursor-pointer"
-                        title="Atlas Live Voice Mode">
-                        <i data-lucide="audio-lines" class="w-5 h-5 transition-transform group-hover:scale-110"></i>
-                        <span class="absolute left-16 bg-gray-900/95 backdrop-blur-md text-white text-xs px-2.5 py-1 rounded-lg shadow-xl border border-white/10 opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">
-                            Atlas Live Voice
-                        </span>
-                    </button>
-                </div>
+                <!-- Atlas Live Voice Oval Slot (injected only when ATLAS AI is installed from Market) -->
 
                 <button onclick="window.MashCore.apps.open('settings')" class="w-11 h-11 bg-gradient-to-b from-gray-500 to-gray-700 rounded-2xl flex items-center justify-center text-white shadow-lg hover:scale-110 active:scale-95 transition group relative cursor-pointer" title="Settings">
                     <i data-lucide="settings" class="w-5 h-5"></i>

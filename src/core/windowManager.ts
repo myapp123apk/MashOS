@@ -3,6 +3,8 @@ import type { AppDefinition, WindowSnapMode, WindowState } from './types.ts';
 import { processManager } from './processManager.ts';
 import { settings } from './settings.ts';
 import { soundSystem } from './soundSystem.ts';
+import { workspaceLayouts } from './workspaceLayouts.ts';
+import { osPrompt } from './osDialog.ts';
 import { escapeHTML, refreshIcons } from './utils.ts';
 
 interface WorkAreaBounds {
@@ -823,9 +825,11 @@ export class WindowManager {
 
   private renderOverviewContent(overlay: HTMLElement) {
     const currentWsWindows = this.windows.filter(w => w.workspaceId === this.currentWorkspace);
+    const savedPresets = workspaceLayouts.listPresets();
     const wsTabs = [1, 2, 3, 4].map(ws => {
       const count = this.windows.filter(w => w.workspaceId === ws).length;
       const active = ws === this.currentWorkspace;
+      const wsName = workspaceLayouts.getName(ws);
       return `
         <button type="button" data-ov-ws="${ws}"
           class="ov-ws-btn px-3.5 py-2 rounded-xl border text-xs font-medium transition cursor-pointer flex items-center gap-2 ${
@@ -833,7 +837,7 @@ export class WindowManager {
               ? 'bg-blue-600/90 border-blue-400 text-white shadow-lg'
               : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
           }">
-          <span>Desktop ${ws}</span>
+          <span>${ws}: ${escapeHTML(wsName)}</span>
           <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono ${active ? 'bg-white/20' : 'bg-black/30 text-slate-300'}">${count}</span>
         </button>
       `;
@@ -885,13 +889,42 @@ export class WindowManager {
       <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10 max-w-5xl w-full mx-auto">
         <div>
           <h2 class="text-base font-bold text-white tracking-tight">Task View &amp; Workspaces</h2>
-          <p class="text-[11px] text-slate-400">Switch virtual desktops or jump to any open window</p>
+          <p class="text-[11px] text-slate-400">Named desktops, Snap Layouts &amp; cloud-saved window arrangements</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           ${wsTabs}
           <button type="button" id="ov-close-overlay" class="ml-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs text-white cursor-pointer">Done</button>
         </div>
       </div>
+
+      <!-- Snap Layouts & Saved Presets Bar -->
+      <div class="max-w-5xl w-full mx-auto pt-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">Snap Layout:</span>
+          <button type="button" data-snap-preset="split-50" class="ov-snap-btn px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-sky-600/70 border border-white/10 text-[11px] cursor-pointer transition">50 / 50</button>
+          <button type="button" data-snap-preset="focus-70-30" class="ov-snap-btn px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-sky-600/70 border border-white/10 text-[11px] cursor-pointer transition">70 / 30</button>
+          <button type="button" data-snap-preset="triple-col" class="ov-snap-btn px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-sky-600/70 border border-white/10 text-[11px] cursor-pointer transition">3 Columns</button>
+          <button type="button" data-snap-preset="grid-2x2" class="ov-snap-btn px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-sky-600/70 border border-white/10 text-[11px] cursor-pointer transition">2×2 Grid</button>
+          <button type="button" data-snap-preset="top-bottom" class="ov-snap-btn px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-sky-600/70 border border-white/10 text-[11px] cursor-pointer transition">Top / Bottom</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="ov-rename-ws" class="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-[11px] cursor-pointer">Rename</button>
+          <button type="button" id="ov-save-layout" class="px-3 py-1.5 rounded-xl bg-emerald-600/85 hover:bg-emerald-500 text-[11px] font-semibold cursor-pointer">Save Layout</button>
+        </div>
+      </div>
+
+      ${savedPresets.length > 0 ? `
+        <div class="max-w-5xl w-full mx-auto pt-3 flex flex-wrap items-center gap-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Saved:</span>
+          ${savedPresets.map((p) => `
+            <div class="flex items-center rounded-xl bg-white/10 border border-white/15 overflow-hidden text-[11px]">
+              <button type="button" data-ov-restore="${escapeHTML(p.id)}" class="ov-restore-btn px-2.5 py-1 hover:bg-sky-600/60 cursor-pointer">${escapeHTML(p.name)} (${p.windows.length})</button>
+              <button type="button" data-ov-del-preset="${escapeHTML(p.id)}" class="ov-del-preset-btn px-1.5 py-1 hover:bg-rose-600/70 text-slate-300 hover:text-white cursor-pointer">×</button>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
       <div id="mash-overview-grid-wrap" class="flex-1 overflow-y-auto py-6 flex items-start">
         ${cardsHtml}
       </div>
@@ -900,6 +933,42 @@ export class WindowManager {
     refreshIcons(overlay);
 
     overlay.querySelector('#ov-close-overlay')?.addEventListener('click', () => this.closeOverview());
+    overlay.querySelector('#ov-save-layout')?.addEventListener('click', () => {
+      workspaceLayouts.saveCurrentLayout(undefined, this.currentWorkspace);
+      this.renderOverviewContent(overlay);
+    });
+    overlay.querySelector('#ov-rename-ws')?.addEventListener('click', async () => {
+      const next = await osPrompt({
+        title: `Rename Desktop ${this.currentWorkspace}`,
+        message: 'Enter a custom workspace name:',
+        defaultValue: workspaceLayouts.getName(this.currentWorkspace)
+      });
+      if (next && next.trim()) {
+        workspaceLayouts.setName(this.currentWorkspace, next.trim());
+        this.renderOverviewContent(overlay);
+      }
+    });
+    overlay.querySelectorAll('.ov-snap-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = (btn as HTMLElement).dataset.snapPreset as any;
+        this.closeOverview();
+        workspaceLayouts.applySnapPreset(preset);
+      });
+    });
+    overlay.querySelectorAll('.ov-restore-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.ovRestore || '';
+        this.closeOverview();
+        workspaceLayouts.restorePreset(id);
+      });
+    });
+    overlay.querySelectorAll('.ov-del-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.ovDelPreset || '';
+        workspaceLayouts.deletePreset(id);
+        this.renderOverviewContent(overlay);
+      });
+    });
     overlay.querySelectorAll('.ov-ws-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const ws = Number((btn as HTMLElement).dataset.ovWs || '1');
@@ -1041,9 +1110,10 @@ export class WindowManager {
     container.innerHTML = [1, 2, 3, 4].map(num => {
       const count = this.windows.filter(w => w.workspaceId === num).length;
       const isActive = num === this.currentWorkspace;
+      const wsName = workspaceLayouts.getName(num);
       return `
         <button onclick="window.MashCore.wm.switchWorkspace(${num})"
-          title="Desktop ${num}${count > 0 ? ` (${count} open)` : ''}"
+          title="${escapeHTML(wsName)} (Desktop ${num})${count > 0 ? ` • ${count} open` : ''}"
           class="relative px-2 py-0.5 rounded text-[11px] font-mono transition cursor-pointer flex items-center space-x-1 ${
             isActive
               ? 'bg-blue-600 text-white font-bold shadow-xs'
@@ -1054,6 +1124,7 @@ export class WindowManager {
         </button>
       `;
     }).join('');
+    window.dispatchEvent(new CustomEvent('mashos_wm_changed'));
   }
 
   private handleGlobalShortcuts(e: KeyboardEvent) {

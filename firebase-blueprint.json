@@ -90,6 +90,7 @@
         "backgroundSyncEnabled": { "type": "boolean" },
         "backgroundWorkPermissionGranted": { "type": "boolean" },
         "tauriBackgroundEnabled": { "type": "boolean" },
+        "atlasVoiceEnabled": { "type": "boolean" },
         "dnd": { "type": "boolean" },
         "notifAppPrefs": { "type": "object" },
         "updatedAt": { "type": "number" }
@@ -98,7 +99,7 @@
     },
     "DesktopStateDoc": {
       "title": "DesktopStateDoc",
-      "description": "Synchronized MashOS desktop widgets, icon positions, sort mode, custom labels, and hidden shortcut/app lists",
+      "description": "Synchronized MashOS desktop widgets, icon positions, sort mode, custom labels, custom icons, pinned shortcuts, and hidden shortcut/app lists",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128 },
@@ -106,6 +107,8 @@
         "iconPositions": { "type": "object" },
         "sortMode": { "type": "string", "enum": ["name", "date", "type", "custom"] },
         "customLabels": { "type": "object" },
+        "customIcons": { "type": "object" },
+        "pinnedDesktopApps": { "type": "array" },
         "hiddenDesktopShortcuts": { "type": "array" },
         "hiddenStartApps": { "type": "array" },
         "updatedAt": { "type": "number" }
@@ -455,6 +458,58 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["totalForged", "doomForgedCount", "lastDoomBlock", "lastUpdatedByUid", "updatedAt"]
+    },
+    "VaultItem": {
+      "title": "VaultItem",
+      "description": "Client-side AES-GCM encrypted vault secret entry isolated per user UID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["login", "apikey", "card", "note", "wifi"] },
+        "ciphertext": { "type": "string", "maxLength": 64000 },
+        "iv": { "type": "string", "maxLength": 128 },
+        "salt": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "title", "category", "ciphertext", "iv", "salt", "createdAt", "updatedAt"]
+    },
+    "FileVersion": {
+      "title": "FileVersion",
+      "description": "Historical revision snapshot for Files, Docs, and Notes owned by user UID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "path": { "type": "string", "maxLength": 512 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 250000 },
+        "size": { "type": "number" },
+        "label": { "type": "string", "maxLength": 80 },
+        "savedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "path", "fileName", "content", "size", "savedAt"]
+    },
+    "SharedDoc": {
+      "title": "SharedDoc",
+      "description": "Collaborative live-synced document, note, or whiteboard accessible by unguessable shareId",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["docs", "notes", "board"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 500000 },
+        "permission": { "type": "string", "enum": ["view", "edit"] },
+        "lastEditedByUid": { "type": "string", "maxLength": 128 },
+        "lastEditedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["shareId", "ownerUid", "kind", "title", "content", "permission", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -581,6 +636,18 @@
     "/system/{docId}": {
       "schema": "UserProfile",
       "description": "Read-only system configuration for signed-in users"
+    },
+    "/users/{userId}/vault_items/{itemId}": {
+      "schema": "VaultItem",
+      "description": "Owner-only encrypted vault entries (ciphertext + IV + salt only)"
+    },
+    "/users/{userId}/file_versions/{versionId}": {
+      "schema": "FileVersion",
+      "description": "Owner-only automatic revision history snapshots for Files, Docs, and Notes"
+    },
+    "/shared_docs/{shareId}": {
+      "schema": "SharedDoc",
+      "description": "Real-time collaborative Docs, Notes, and Board documents accessed via share link ID"
     },
     "/test/{docId}": {
       "schema": "UserProfile",

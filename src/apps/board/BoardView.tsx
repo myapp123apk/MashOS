@@ -54,7 +54,8 @@ import {
   Edit3,
   X,
   Check,
-  Sparkles
+  Sparkles,
+  Users
 } from 'lucide-react';
 import {
   AnchorSide,
@@ -2014,6 +2015,21 @@ export const BoardView: React.FC = () => {
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Boards</span>
+          </button>
+
+          <button
+            onClick={() => {
+              (window as any).CollabMgr?.openShareModal?.(
+                'board',
+                () => doc.name || 'Untitled Board',
+                () => JSON.stringify(doc)
+              );
+            }}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/35 text-emerald-500 dark:text-emerald-300 transition cursor-pointer"
+            title="Live Collaboration & Share Link"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Share</span>
           </button>
 
           <button

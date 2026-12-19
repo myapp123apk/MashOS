@@ -3,6 +3,7 @@ import { ref, uploadString, getBytes, getDownloadURL, deleteObject } from 'fireb
 import { db, auth, storage } from './firebase.ts';
 import { filesystem } from './filesystem.ts';
 import { userCloudSync } from './userCloudSync.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export interface CloudProjectRecord<T = any> {
   id: string;
@@ -140,7 +141,9 @@ export async function saveUserCloudProject<T = any>(
   // Mirror into MashOS Virtual Filesystem if requested
   if (fsMirror) {
     try {
-      filesystem.saveFile(fsMirror.folder, fsMirror.filename, fsMirror.content, fsMirror.mime || 'application/json');
+      appChangeTracker.runWithApp(record.appId, () => {
+        filesystem.saveFile(fsMirror.folder, fsMirror.filename, fsMirror.content, fsMirror.mime || 'application/json');
+      });
     } catch { /* ignore */ }
   }
 
@@ -155,6 +158,10 @@ export async function saveUserCloudProject<T = any>(
       if (dataByteSize > FIRESTORE_PROJECT_INLINE_LIMIT) {
         if (!storage) {
           throw new Error('Firebase Storage is unavailable for large project offload');
+        }
+        if (!filesystem.canStoreAdditionalBytes(dataByteSize)) {
+          filesystem.notifyStorageQuotaExceeded(dataByteSize);
+          throw new Error('Per-user 10 GB storage limit reached.');
         }
         const safeId = record.id.replace(/[^a-zA-Z0-9_-]/g, '_');
         const storagePath = `users/${authUid}/projects/${record.appId}/${safeId}.json`;

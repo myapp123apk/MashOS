@@ -1,8 +1,9 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import { CLOUD_PREFS_EVENT, userCloudSync, type CloudPreferencesPayload } from './userCloudSync.ts';
 import { isSafeImageUrl, safeGetItem, safeSetItem } from './utils.ts';
 import { getVmSandboxOs, isVmSandboxMode, readHostLauncherMode, type OsLauncherMode } from './vmSandbox.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export const DEFAULT_MASHOS_WALLPAPER = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?q=80&w=2560&auto=format&fit=crop";
 const WIN11_OS_WALLPAPER = "/assets/aistudio/image_dc6b9faf.png";
@@ -88,8 +89,13 @@ export class SettingsManager {
   public savePreservedMashosWallpaper(url: string) {
     if (isVmSandboxMode() || !isSafeImageUrl(url)) return;
     if (url === WIN11_OS_WALLPAPER || url === MACOS_OS_WALLPAPER) return;
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('preservedMashosWallpaper', this.getPreservedMashosWallpaper());
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('preservedMashosWallpaper');
+    }
     safeSetItem(PRESERVED_WALLPAPER_KEY, url);
-    userCloudSync.updatePreferences({ preservedMashosWallpaper: url });
+    userCloudSync.updatePreferences({ preservedMashosWallpaper: url }, true);
   }
 
   private bindUserListener() {
@@ -177,31 +183,33 @@ export class SettingsManager {
 
   private applyPreferencesPayload(data: CloudPreferencesPayload) {
     if (isVmSandboxMode()) return;
-    if (typeof data.theme === 'string' && data.theme) {
+    if (!userCloudSync.hasPendingPrefsKey('theme') && typeof data.theme === 'string' && data.theme) {
       this.applyTheme(data.theme, false);
     }
-    if (typeof data.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(data.accentColor)) {
+    if (!userCloudSync.hasPendingPrefsKey('accentColor') && typeof data.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(data.accentColor)) {
       this.applyAccentColor(data.accentColor, false);
     }
-    if (typeof data.blurIntensity === 'number' && Number.isFinite(data.blurIntensity)) {
+    if (!userCloudSync.hasPendingPrefsKey('blurIntensity') && typeof data.blurIntensity === 'number' && Number.isFinite(data.blurIntensity)) {
       this.applyBlurIntensity(data.blurIntensity, false);
     }
-    if (typeof data.glassOpacity === 'number' && Number.isFinite(data.glassOpacity)) {
+    if (!userCloudSync.hasPendingPrefsKey('glassOpacity') && typeof data.glassOpacity === 'number' && Number.isFinite(data.glassOpacity)) {
       this.applyGlassOpacity(data.glassOpacity, false);
     }
-    if (typeof data.iconSize === 'string' && ['small', 'medium', 'large'].includes(data.iconSize)) {
+    if (!userCloudSync.hasPendingPrefsKey('iconSize') && typeof data.iconSize === 'string' && ['small', 'medium', 'large'].includes(data.iconSize)) {
       this.applyIconSize(data.iconSize as 'small' | 'medium' | 'large', false);
     }
-    if (typeof data.nativeGesturesEnabled === 'boolean') {
+    if (!userCloudSync.hasPendingPrefsKey('nativeGesturesEnabled') && typeof data.nativeGesturesEnabled === 'boolean') {
       this.applyNativeGestures(data.nativeGesturesEnabled, false);
     }
-    if (typeof data.windowControlStyle === 'string' && (data.windowControlStyle === 'macos' || data.windowControlStyle === 'windows11')) {
+    if (!userCloudSync.hasPendingPrefsKey('windowControlStyle') && typeof data.windowControlStyle === 'string' && (data.windowControlStyle === 'macos' || data.windowControlStyle === 'windows11')) {
       this.applyWindowControlStyle(data.windowControlStyle, false);
     }
 
-    const preservedCandidate = (typeof data.preservedMashosWallpaper === 'string' && isSafeImageUrl(data.preservedMashosWallpaper))
+    const wallpaperPending = userCloudSync.hasPendingPrefsKey('wallpaper');
+    const preservedPending = userCloudSync.hasPendingPrefsKey('preservedMashosWallpaper');
+    const preservedCandidate = (!preservedPending && typeof data.preservedMashosWallpaper === 'string' && isSafeImageUrl(data.preservedMashosWallpaper))
       ? data.preservedMashosWallpaper
-      : (typeof data.wallpaper === 'string' && isSafeImageUrl(data.wallpaper) && data.wallpaper !== WIN11_OS_WALLPAPER && data.wallpaper !== MACOS_OS_WALLPAPER
+      : (!wallpaperPending && typeof data.wallpaper === 'string' && isSafeImageUrl(data.wallpaper) && data.wallpaper !== WIN11_OS_WALLPAPER && data.wallpaper !== MACOS_OS_WALLPAPER
         ? data.wallpaper
         : '');
     if (preservedCandidate) {
@@ -209,7 +217,7 @@ export class SettingsManager {
     }
 
     const activeMode = this.getActiveOsMode();
-    if (!this.hasSessionOverride) {
+    if (!this.hasSessionOverride && !wallpaperPending && !preservedPending) {
       if (activeMode === 'default') {
         const target = preservedCandidate || (typeof data.wallpaper === 'string' && isSafeImageUrl(data.wallpaper) ? data.wallpaper : '');
         if (target) {
@@ -273,14 +281,16 @@ export class SettingsManager {
 
     if (auth?.currentUser?.uid !== requestedUid) return;
 
+    const wallpaperPending = userCloudSync.hasPendingPrefsKey('wallpaper');
+    const preservedPending = userCloudSync.hasPendingPrefsKey('preservedMashosWallpaper');
+    if (this.hasSessionOverride || wallpaperPending || preservedPending) return;
+
     const preserved = foundPreservedWallpaper || (
       foundWallpaper && foundWallpaper !== WIN11_OS_WALLPAPER && foundWallpaper !== MACOS_OS_WALLPAPER ? foundWallpaper : ''
     );
     if (preserved) {
       safeSetItem(PRESERVED_WALLPAPER_KEY, preserved);
     }
-
-    if (this.hasSessionOverride) return;
 
     const activeMode = this.getActiveOsMode();
     if (activeMode === 'default') {
@@ -297,35 +307,13 @@ export class SettingsManager {
     return this.loadCloudPreferences();
   }
 
-  private async saveWallpaperToCloud(url: string, updatePreservedMashos = true): Promise<void> {
+  private saveWallpaperToCloud(url: string, updatePreservedMashos = true): void {
     if (isVmSandboxMode()) return;
-    const uid = auth?.currentUser?.uid;
     const shouldPreserve = updatePreservedMashos && this.getActiveOsMode() === 'default' && url !== WIN11_OS_WALLPAPER && url !== MACOS_OS_WALLPAPER;
     userCloudSync.updatePreferences({
       wallpaper: url,
       ...(shouldPreserve ? { preservedMashosWallpaper: url } : {})
-    });
-    if (!db || !uid || !isSafeImageUrl(url) || url.length > 2048) return;
-    const settingsPath = `users/${uid}/settings/preferences`;
-    try {
-      await setDoc(
-        doc(db, 'users', uid, 'settings', 'preferences'),
-        {
-          uid,
-          ownerUid: uid,
-          wallpaper: url,
-          ...(shouldPreserve ? { preservedMashosWallpaper: url } : {}),
-          updatedAt: Date.now()
-        },
-        { merge: true }
-      );
-    } catch (err: any) {
-      if (String(err?.message || '').toLowerCase().includes('permission')) {
-        try {
-          handleFirestoreError(err, OperationType.WRITE, settingsPath);
-        } catch { /* logged for diagnostics */ }
-      }
-    }
+    }, true);
   }
 
   public syncCssThemeTokens() {
@@ -369,14 +357,21 @@ export class SettingsManager {
   public applyNativeGestures(enabled: boolean, syncCloud = true) {
     this.nativeGesturesEnabled = !!enabled;
     if (syncCloud) {
-      userCloudSync.updatePreferences({ nativeGesturesEnabled: this.nativeGesturesEnabled });
+      userCloudSync.updatePreferences({ nativeGesturesEnabled: this.nativeGesturesEnabled }, true);
     }
   }
 
   public applyWindowControlStyle(style: 'macos' | 'windows11', syncCloud = true) {
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('windowControlStyle', this.windowControlStyle);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('windowControlStyle');
+      }
+    }
     this.windowControlStyle = style;
     if (syncCloud) {
-      userCloudSync.updatePreferences({ windowControlStyle: style });
+      userCloudSync.updatePreferences({ windowControlStyle: style }, true);
     }
     (window as any).MashCore?.wm?.refreshAllWindowControls?.();
   }
@@ -384,6 +379,13 @@ export class SettingsManager {
   public applyTheme(themeName: string, syncCloud = true) {
     const allowed = ['dark', 'light', 'matrix', 'cyber', 'ocean', 'amoled'];
     const cleanTheme = allowed.includes(themeName) ? themeName : 'dark';
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('theme', this.theme);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('theme');
+      }
+    }
     this.theme = cleanTheme;
 
     document.body.classList.remove('theme-dark', 'theme-light', 'theme-matrix', 'theme-cyber', 'theme-ocean', 'theme-amoled');
@@ -393,27 +395,41 @@ export class SettingsManager {
 
     this.syncCssThemeTokens();
     if (syncCloud) {
-      userCloudSync.updatePreferences({ theme: cleanTheme });
+      userCloudSync.updatePreferences({ theme: cleanTheme }, true);
     }
     window.dispatchEvent(new CustomEvent('mashos_theme_builder_changed'));
   }
 
   public applyAccentColor(hexColor: string, syncCloud = true) {
     const cleanHex = /^#[0-9a-fA-F]{6}$/.test(hexColor.trim()) ? hexColor.trim().toLowerCase() : DEFAULT_ACCENT_COLOR;
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('accentColor', this.accentColor);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('accentColor');
+      }
+    }
     this.accentColor = cleanHex;
     this.syncCssThemeTokens();
     if (syncCloud) {
-      userCloudSync.updatePreferences({ accentColor: cleanHex });
+      userCloudSync.updatePreferences({ accentColor: cleanHex }, true);
     }
     window.dispatchEvent(new CustomEvent('mashos_theme_builder_changed'));
   }
 
   public applyBlurIntensity(px: number, syncCloud = true) {
     const clamped = Math.max(0, Math.min(36, Math.round(Number(px) || 0)));
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('blurIntensity', this.blurIntensity);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('blurIntensity');
+      }
+    }
     this.blurIntensity = clamped;
     this.syncCssThemeTokens();
     if (syncCloud) {
-      userCloudSync.updatePreferences({ blurIntensity: clamped });
+      userCloudSync.updatePreferences({ blurIntensity: clamped }, true);
     }
     window.dispatchEvent(new CustomEvent('mashos_theme_builder_changed'));
   }
@@ -421,10 +437,17 @@ export class SettingsManager {
   public applyGlassOpacity(opacityOrPct: number, syncCloud = true) {
     const normalized = opacityOrPct > 1 ? opacityOrPct / 100 : opacityOrPct;
     const clamped = Math.max(0.35, Math.min(0.98, Number(normalized.toFixed(2))));
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('glassOpacity', this.glassOpacity);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('glassOpacity');
+      }
+    }
     this.glassOpacity = clamped;
     this.syncCssThemeTokens();
     if (syncCloud) {
-      userCloudSync.updatePreferences({ glassOpacity: clamped });
+      userCloudSync.updatePreferences({ glassOpacity: clamped }, true);
     }
     window.dispatchEvent(new CustomEvent('mashos_theme_builder_changed'));
   }
@@ -445,11 +468,18 @@ export class SettingsManager {
   }
 
   public applyIconSize(size: 'small' | 'medium' | 'large', syncCloud = true) {
+    if (syncCloud) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('iconSize', this.iconSize);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('iconSize');
+      }
+    }
     this.iconSize = size;
     document.body.classList.remove('icon-small', 'icon-medium', 'icon-large');
     document.body.classList.add(`icon-${size}`);
     if (syncCloud) {
-      userCloudSync.updatePreferences({ iconSize: size });
+      userCloudSync.updatePreferences({ iconSize: size }, true);
     }
   }
 
@@ -463,6 +493,13 @@ export class SettingsManager {
     }
   ) {
     if (!isSafeImageUrl(url)) return;
+    if (options?.syncCloud !== false) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('wallpaper', this.wallpaper);
+      } else {
+        appChangeTracker.clearPrefKeyAcrossApps('wallpaper');
+      }
+    }
     this.wallpaper = url;
     if (options?.markOverride !== false) {
       this.hasSessionOverride = true;
@@ -475,6 +512,9 @@ export class SettingsManager {
       && url !== MACOS_OS_WALLPAPER;
 
     if (shouldPreserve) {
+      if (appChangeTracker.getActiveApp()) {
+        appChangeTracker.recordPrefMutation('preservedMashosWallpaper', this.getPreservedMashosWallpaper());
+      }
       safeSetItem(PRESERVED_WALLPAPER_KEY, url);
     }
 

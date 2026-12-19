@@ -6,6 +6,7 @@ import { CLOUD_PREFS_EVENT, userCloudSync } from './userCloudSync.ts';
 import type { SystemNotification } from './types.ts';
 import { escapeHTML, refreshIcons } from './utils.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
+import { appChangeTracker } from './appChangeTracker.ts';
 
 export interface NotificationAddOptions {
   appId?: string;
@@ -100,8 +101,15 @@ export class NotificationManager {
   }
 
   public setDnd(enabled: boolean): boolean {
-    this.dnd = !!enabled;
-    userCloudSync.updatePreferences({ dnd: this.dnd });
+    const next = !!enabled;
+    const prev = this.dnd;
+    if (appChangeTracker.getActiveApp()) {
+      appChangeTracker.recordPrefMutation('dnd', prev);
+    } else {
+      appChangeTracker.clearPrefKeyAcrossApps('dnd');
+    }
+    this.dnd = next;
+    userCloudSync.updatePreferences({ dnd: this.dnd }, true);
     this.updateIndicators();
     window.dispatchEvent(new CustomEvent('mashos_dnd_changed', { detail: { enabled: this.dnd } }));
     return this.dnd;
@@ -118,7 +126,7 @@ export class NotificationManager {
 
   public setAppPref(appId: string, enabled: boolean) {
     this.appPrefs[appId] = !!enabled;
-    userCloudSync.updatePreferences({ notifAppPrefs: { ...this.appPrefs } });
+    userCloudSync.updatePreferences({ notifAppPrefs: { ...this.appPrefs } }, true);
   }
 
   public getManagedAppPrefs(): Array<{ id: string; label: string; enabled: boolean }> {
@@ -260,6 +268,30 @@ export class NotificationManager {
       existingIds.slice(0, 25).forEach((idStr) => {
         void deleteDoc(doc(fsDb, 'users', uid, 'notifications', idStr)).catch(() => {});
       });
+    }
+  }
+
+  public removeByAppId(appId: string) {
+    if (!appId) return;
+    const removedIds = this.list.filter((n) => n.appId === appId).map((n) => String(n.id));
+    if (removedIds.length > 0) {
+      this.list = this.list.filter((n) => n.appId !== appId);
+      this.save();
+      this.render();
+      this.updateIndicators();
+
+      const uid = auth?.currentUser?.uid;
+      if (db && uid && !isVmSandboxMode()) {
+        const fsDb = db;
+        removedIds.slice(0, 25).forEach((idStr) => {
+          void deleteDoc(doc(fsDb, 'users', uid, 'notifications', idStr)).catch(() => {});
+        });
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(this.appPrefs, appId)) {
+      delete this.appPrefs[appId];
+      userCloudSync.updatePreferences({ notifAppPrefs: { ...this.appPrefs } }, true);
     }
   }
 

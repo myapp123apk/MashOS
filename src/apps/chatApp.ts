@@ -306,6 +306,11 @@ export const chatApp: AppDefinition = {
                   class="p-2 rounded-xl hover:bg-amber-100/60 text-gray-700 hover:text-amber-800 transition cursor-pointer">
                   <i data-lucide="info" class="w-4 h-4"></i>
                 </button>
+                <button onclick="window.MashChatCtrl.deleteChat()"
+                  title="Delete Chat"
+                  class="p-2 rounded-xl hover:bg-red-100 text-gray-500 hover:text-red-600 transition cursor-pointer">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
               </div>
             </div>
 
@@ -463,10 +468,10 @@ export const chatApp: AppDefinition = {
                   View Starred Messages ⭐
                 </button>
               </div>
-              <div class="pt-2">
-                <button onclick="window.MashChatCtrl.clearChatHistory()" class="w-full py-1.5 px-3 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center space-x-1.5">
+              <div class="pt-2 space-y-2">
+                <button onclick="window.MashChatCtrl.deleteChat()" class="w-full py-2 px-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center space-x-1.5 shadow-xs">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                  <span>Clear Chat History</span>
+                  <span>Delete Chat</span>
                 </button>
               </div>
             </div>

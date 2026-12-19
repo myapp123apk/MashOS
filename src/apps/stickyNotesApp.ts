@@ -4,6 +4,7 @@ import { auth, db } from '../core/firebase.ts';
 import { filesystem } from '../core/filesystem.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 
 export interface StickyNote {
   id: string;
@@ -120,8 +121,18 @@ export function addSyncedStickyNote(input: { title?: string; content?: string; c
     updatedAt: Date.now()
   };
   notes.unshift(note);
+  appChangeTracker.recordStickyNoteCreated(note.id);
   void persistStickyNotesCloudNow(notes);
   return note;
+}
+
+export async function removeSyncedStickyNotesByIds(ids: string[]): Promise<void> {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const idSet = new Set(ids);
+  const current = getSyncedStickyNotes();
+  const next = current.filter((n) => !idSet.has(n.id));
+  if (next.length === current.length) return;
+  await persistStickyNotesCloudNow(next, ids);
 }
 
 if (typeof window !== 'undefined') {

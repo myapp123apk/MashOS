@@ -23,6 +23,7 @@ import {
   saveUserCloudProject
 } from '../../core/appCloudStore.ts';
 import { filesystem } from '../../core/filesystem.ts';
+import { appChangeTracker } from '../../core/appChangeTracker.ts';
 import { notifications } from '../../core/notifications.ts';
 import {
   convertFile,
@@ -271,17 +272,22 @@ export const ConverterView: React.FC = () => {
 
   const handleSaveToMashDownloads = async (item: QueuedFileItem) => {
     if (!item.outputBlob || !item.outputFilename) return;
+    const outName = item.outputFilename;
     const mime = item.outputBlob.type || 'application/octet-stream';
     if (mime.startsWith('text/') || mime.includes('json') || mime.includes('xml') || mime.includes('svg')) {
       const text = await item.outputBlob.text();
-      filesystem.saveFile('Home/Downloads', item.outputFilename, text, mime);
+      appChangeTracker.runWithApp('converter', () => {
+        filesystem.saveFile('Home/Downloads', outName, text, mime);
+      });
     } else {
       const dataUrl = await new Promise<string>((resolve) => {
         const r = new FileReader();
         r.onload = () => resolve(String(r.result || ''));
         r.readAsDataURL(item.outputBlob!);
       });
-      filesystem.saveFile('Home/Downloads', item.outputFilename, dataUrl, mime);
+      appChangeTracker.runWithApp('converter', () => {
+        filesystem.saveFile('Home/Downloads', outName, dataUrl, mime);
+      });
     }
   };
 

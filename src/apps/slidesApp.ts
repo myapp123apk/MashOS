@@ -1,4 +1,5 @@
 import { filesystem } from '../core/filesystem.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 import { osAlert } from '../core/osDialog.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, isScreenLockedOrAuth } from '../core/utils.ts';
@@ -253,7 +254,9 @@ export const slidesApp: AppDefinition = {
         const filename = `${title}.mslide`;
         const content = JSON.stringify(this.slides);
 
-        filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        appChangeTracker.runWithApp('slides', () => {
+          filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        });
 
         const status = document.getElementById('slide-save-status');
         if (status) status.innerText = "Cloud Synced";
@@ -281,7 +284,9 @@ export const slidesApp: AppDefinition = {
           .slide-num{position:absolute;bottom:1.5rem;right:2rem;font-size:0.8rem;color:#94a3b8;}
         </style></head><body>${slidesHtml}</body></html>`;
 
-        filesystem.saveToDownloads(`${title}.html`, presentationDoc, 'text/html', true);
+        appChangeTracker.runWithApp('slides', () => {
+          filesystem.saveToDownloads(`${title}.html`, presentationDoc, 'text/html', true);
+        });
       },
 
       startPresentation() {

@@ -1,4 +1,5 @@
 import { filesystem } from '../core/filesystem.ts';
+import { appChangeTracker } from '../core/appChangeTracker.ts';
 import { osPrompt } from '../core/osDialog.ts';
 import { userCloudSync } from '../core/userCloudSync.ts';
 import type { AppDefinition } from '../core/types.ts';
@@ -65,6 +66,14 @@ export const docsApp: AppDefinition = {
             <button onclick="window.MashDocsCtrl.newDoc()" class="px-2.5 py-1 bg-white hover:bg-gray-100 border rounded-lg text-gray-700 transition cursor-pointer flex items-center space-x-1">
               <i data-lucide="file-plus" class="w-3.5 h-3.5 text-blue-500"></i>
               <span>New</span>
+            </button>
+            <button onclick="window.MashDocsCtrl.openHistory()" title="Version History" class="px-2 py-1 bg-white hover:bg-gray-100 border rounded-lg text-gray-700 transition cursor-pointer flex items-center space-x-1">
+              <i data-lucide="history" class="w-3.5 h-3.5 text-sky-600"></i>
+              <span class="hidden sm:inline">History</span>
+            </button>
+            <button onclick="window.MashDocsCtrl.shareLive()" title="Live Collaboration Share Link" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-emerald-700 transition cursor-pointer flex items-center space-x-1 font-medium">
+              <i data-lucide="users" class="w-3.5 h-3.5 text-emerald-600"></i>
+              <span class="hidden sm:inline">Share</span>
             </button>
             <button onclick="window.MashDocsCtrl.save()" class="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium shadow-xs transition cursor-pointer flex items-center space-x-1">
               <i data-lucide="save" class="w-3.5 h-3.5"></i>
@@ -140,11 +149,52 @@ export const docsApp: AppDefinition = {
         const status = document.getElementById('doc-save-status');
         if (status) status.innerText = "Unsaved changes...";
 
+        // Live collaboration push if connected
+        const collab = (window as any).CollabMgr;
+        const shareId = collab?.getActiveShareId?.('docs');
+        if (shareId) {
+          const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
+          const editor = document.getElementById('doc-editor');
+          if (editor) {
+            collab.pushLiveEdit(shareId, titleInput?.value || 'Untitled Document', editor.innerHTML);
+          }
+        }
+
         // Debounced autosave
         clearTimeout(this.debounceTimer);
         this.debounceTimer = setTimeout(() => {
           this.save(true);
         }, 3000);
+      },
+
+      openHistory() {
+        const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
+        const title = (titleInput?.value.trim() || 'Untitled Document').replace(/[\\/:*?"<>|]/g, '');
+        const path = `Home/Documents/${title}.mdoc`;
+        void (window as any).VersionHistory?.openForFile(path, (content: string) => {
+          const editor = document.getElementById('doc-editor');
+          if (editor) editor.innerHTML = sanitizeDocHtml(content);
+          this.updateStats();
+        });
+      },
+
+      shareLive() {
+        const collab = (window as any).CollabMgr;
+        collab?.openShareModal?.(
+          'docs',
+          () => (document.getElementById('doc-title-input') as HTMLInputElement | null)?.value?.trim() || 'Untitled Document',
+          () => document.getElementById('doc-editor')?.innerHTML || '',
+          (rec: any) => {
+            collab.connectLive(rec.shareId, 'docs', (remote: any) => {
+              const titleEl = document.getElementById('doc-title-input') as HTMLInputElement | null;
+              const editorEl = document.getElementById('doc-editor');
+              const statusEl = document.getElementById('doc-save-status');
+              if (titleEl && document.activeElement !== titleEl) titleEl.value = remote.title;
+              if (editorEl && document.activeElement !== editorEl) editorEl.innerHTML = sanitizeDocHtml(remote.content);
+              if (statusEl) statusEl.innerText = `Synced from ${remote.lastEditedByName || 'collaborator'}`;
+            });
+          }
+        );
       },
 
       updateStats() {
@@ -199,7 +249,9 @@ export const docsApp: AppDefinition = {
         const content = editor.innerHTML;
 
         // Save to Home/Documents in virtual cloud filesystem
-        filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        appChangeTracker.runWithApp('docs', () => {
+          filesystem.saveFile('Home/Documents', filename, content, 'application/json');
+        });
 
         if (status) status.innerText = "Cloud Synced";
         (window as any).MashFilesUI?.refresh();
@@ -231,9 +283,13 @@ export const docsApp: AppDefinition = {
         if (type === 'html') {
           const cleanBody = sanitizeDocHtml(editor.innerHTML);
           const htmlContent = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:2rem auto;padding:1rem;line-height:1.6;color:#333;}</style></head><body>${cleanBody}</body></html>`;
-          filesystem.saveToDownloads(`${title}.html`, htmlContent, 'text/html', true);
+          appChangeTracker.runWithApp('docs', () => {
+            filesystem.saveToDownloads(`${title}.html`, htmlContent, 'text/html', true);
+          });
         } else {
-          filesystem.saveToDownloads(`${title}.txt`, editor.innerText, 'text/plain', true);
+          appChangeTracker.runWithApp('docs', () => {
+            filesystem.saveToDownloads(`${title}.txt`, editor.innerText, 'text/plain', true);
+          });
         }
       },
 

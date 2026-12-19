@@ -31,6 +31,14 @@ export const notesApp: AppDefinition = {
               <i data-lucide="file-plus" class="w-3 h-3 text-amber-600"></i>
               <span>New</span>
             </button>
+            <button onclick="window.MashEditCtrl.openHistory()" title="Version History" class="px-2 py-1 bg-white hover:bg-amber-50 border border-amber-200 rounded text-gray-700 transition cursor-pointer flex items-center space-x-1">
+              <i data-lucide="history" class="w-3 h-3 text-sky-600"></i>
+              <span class="hidden sm:inline">History</span>
+            </button>
+            <button onclick="window.MashEditCtrl.shareLive()" title="Live Collaboration Share Link" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded text-emerald-700 transition cursor-pointer flex items-center space-x-1 font-medium">
+              <i data-lucide="users" class="w-3 h-3 text-emerald-600"></i>
+              <span class="hidden sm:inline">Share</span>
+            </button>
             <button onclick="window.MashEditCtrl.saveToMashOS()" class="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-medium shadow-xs transition cursor-pointer flex items-center space-x-1">
               <i data-lucide="save" class="w-3 h-3"></i>
               <span>Save</span>
@@ -69,10 +77,47 @@ export const notesApp: AppDefinition = {
 
         userCloudSync.setAppState('notes_draft', { content: el.value });
 
+        const collab = (window as any).CollabMgr;
+        const shareId = collab?.getActiveShareId?.('notes');
+        if (shareId) {
+          const nameInput = document.getElementById('note-filename-input') as HTMLInputElement | null;
+          collab.pushLiveEdit(shareId, (nameInput?.value || 'Note').replace(/\.[^/.]+$/, ''), el.value);
+        }
+
         clearTimeout(this.debounceTimer);
         this.debounceTimer = setTimeout(() => {
           this.saveToMashOS(true);
         }, 3000);
+      },
+
+      openHistory() {
+        const nameInput = document.getElementById('note-filename-input') as HTMLInputElement | null;
+        let filename = (nameInput?.value.trim() || 'Note.txt').replace(/[\\/:*?"<>|]/g, '');
+        if (!filename.includes('.')) filename += '.txt';
+        void (window as any).VersionHistory?.openForFile(`Home/Documents/${filename}`, (content: string) => {
+          const ta = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
+          if (ta) ta.value = content;
+          this.updateStats(ta || undefined);
+        });
+      },
+
+      shareLive() {
+        const collab = (window as any).CollabMgr;
+        collab?.openShareModal?.(
+          'notes',
+          () => ((document.getElementById('note-filename-input') as HTMLInputElement | null)?.value?.trim() || 'Note').replace(/\.[^/.]+$/, ''),
+          () => (document.getElementById('note-textarea') as HTMLTextAreaElement | null)?.value || '',
+          (rec: any) => {
+            collab.connectLive(rec.shareId, 'notes', (remote: any) => {
+              const nameEl = document.getElementById('note-filename-input') as HTMLInputElement | null;
+              const areaEl = document.getElementById('note-textarea') as HTMLTextAreaElement | null;
+              const statusEl = document.getElementById('note-save-status');
+              if (nameEl && document.activeElement !== nameEl) nameEl.value = `${remote.title}.txt`;
+              if (areaEl && document.activeElement !== areaEl) areaEl.value = remote.content;
+              if (statusEl) statusEl.innerText = `Synced from ${remote.lastEditedByName || 'collaborator'}`;
+            });
+          }
+        );
       },
 
       updateStats(el?: HTMLTextAreaElement) {

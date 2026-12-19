@@ -36,6 +36,7 @@ import {
   ZoomOut
 } from 'lucide-react';
 import { useMashTheme, useMashUserKey } from '../../core/useMashTheme.ts';
+import { appChangeTracker } from '../../core/appChangeTracker.ts';
 import {
   deleteUserCloudProject,
   listUserCloudProjects,
@@ -951,7 +952,9 @@ export const ImageEditorView: React.FC = () => {
     if (saveToMashPictures) {
       const dataUrl = out.toDataURL(mime, quality);
       const filename = `${projectName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'artwork'}.${ext}`;
-      filesystem.saveFile('Home/Pictures', filename, dataUrl, mime);
+      appChangeTracker.runWithApp('imageeditor', () => {
+        filesystem.saveFile('Home/Pictures', filename, dataUrl, mime);
+      });
       setExportModalOpen(false);
       return;
     }

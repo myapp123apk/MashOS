@@ -2,7 +2,8 @@
   "name": "MashOS v1.8.0",
   "description": "Cloud-based web operating system featuring real virtual filesystem, ATLAS AI, productivity apps, and window manager.",
   "requestFramePermissions": [
-    "microphone"
+    "microphone",
+    "camera"
   ],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

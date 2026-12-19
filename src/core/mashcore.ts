@@ -15,11 +15,7 @@ import { spatial3DViewManager } from './spatial3DView.ts';
 // Applications
 import { filesApp } from '../apps/filesApp.ts';
 import { notesApp } from '../apps/notesApp.ts';
-import { docsApp } from '../apps/docsApp.ts';
-import { spreadsheetsApp } from '../apps/spreadsheetsApp.ts';
-import { slidesApp } from '../apps/slidesApp.ts';
 import { browserApp } from '../apps/browserApp.ts';
-import { atlasApp } from '../apps/atlasApp.ts';
 import { contactsApp } from '../apps/contactsApp.ts';
 import { calendarApp } from '../apps/calendarApp.ts';
 import { clockApp, calculatorApp } from '../apps/clockApp.ts';
@@ -29,30 +25,22 @@ import { diagnosticsApp } from '../apps/diagnosticsApp.ts';
 import { settingsApp } from '../apps/settingsApp.ts';
 import { imageViewerApp, audioPlayerApp, videoPlayerApp, pdfViewerApp, textViewerApp } from '../apps/viewersApp.ts';
 import { mediaPlayerApp } from '../apps/mediaPlayerApp.ts';
-import { codeEditorApp } from '../apps/codeEditorApp.ts';
-import { screenshotApp } from '../apps/screenshotApp.ts';
 import { archiveApp } from '../apps/archiveApp.ts';
 import { stickyNotesApp } from '../apps/stickyNotesApp.ts';
-import { minesweeperApp } from '../apps/games/minesweeperApp.ts';
-import { solitaireApp } from '../apps/games/solitaireApp.ts';
-import { snakeApp } from '../apps/games/snakeApp.ts';
-import { racer3DApp } from '../apps/games/racer3DApp.ts';
-import { pingpong3DApp } from '../apps/games/pingpong3DApp.ts';
-import { chessApp } from '../apps/games/chessApp.ts';
-import { carromApp } from '../apps/games/carromApp.ts';
 import { focusTimerApp } from '../apps/focusTimerApp.ts';
 import { paintApp } from '../apps/paintApp.ts';
 import { mapsApp } from '../apps/mapsApp.ts';
 import { aboutApp } from '../apps/aboutApp.ts';
-import { chatApp } from '../apps/chatApp.ts';
-import { imageEditorApp } from '../apps/imageEditorApp.ts';
-import { converterApp } from '../apps/converterApp.ts';
-import { boardApp } from '../apps/boardApp.ts';
 import { automateApp } from '../apps/automateApp.ts';
 import { wirelessApp } from '../apps/wirelessApp.ts';
 import { developApp } from '../apps/developApp.ts';
-import { marvelCardForgeApp } from '../apps/marvelCardForgeApp.ts';
-import { virtualOsApp, getVirtualOsDisplayName } from '../apps/virtualOsApp.ts';
+import { getVirtualOsDisplayName } from '../apps/virtualOsApp.ts';
+import { voiceMemosApp } from '../apps/voiceMemosApp.ts';
+import { journalApp } from '../apps/journalApp.ts';
+import { vaultApp } from '../apps/vaultApp.ts';
+import { cameraApp } from '../apps/cameraApp.ts';
+import { marketApp } from '../apps/marketApp.ts';
+import { marketService } from './marketService.ts';
 import { launcherTheme } from './launcherThemeManager.ts';
 import { spotlightSearch } from '../apps/spotlightApp.ts';
 import { desktopManager } from './desktopManager.ts';
@@ -75,6 +63,17 @@ export class MashCoreEngine {
       const app = this.registry[id];
       if (app) {
         windowManager.createWindow(app);
+        return;
+      }
+      if (marketService.isMarketApp(id)) {
+        const entry = marketService.getEntry(id);
+        notifications.add(
+          'Install from Market',
+          `Install ${entry?.name || id} from Market to open it.`,
+          'info',
+          { appId: 'market' }
+        );
+        marketService.openInMarket(id);
       }
     }
   };
@@ -358,19 +357,12 @@ export class MashCoreEngine {
   }
 
   private registerAllApps() {
-    // 4 Key Dock apps
+    // Core pre-installed OS apps
     this.apps.register(browserApp);
     this.apps.register(notesApp);
     this.apps.register(filesApp);
     this.apps.register(settingsApp);
-
-    // Productivity suite
-    this.apps.register(docsApp);
-    this.apps.register(spreadsheetsApp);
-    this.apps.register(slidesApp);
-
-    // AI
-    this.apps.register(atlasApp);
+    this.apps.register(marketApp);
 
     // System Utilities
     this.apps.register(contactsApp);
@@ -379,32 +371,21 @@ export class MashCoreEngine {
     this.apps.register(calculatorApp);
     this.apps.register(terminalApp);
     this.apps.register(taskManagerApp);
-    this.apps.register(codeEditorApp);
     this.apps.register(mediaPlayerApp);
     this.apps.register(diagnosticsApp);
-    this.apps.register(screenshotApp);
     this.apps.register(archiveApp);
     this.apps.register(stickyNotesApp);
-    this.apps.register(racer3DApp);
-    this.apps.register(pingpong3DApp);
-    this.apps.register(chessApp);
-    this.apps.register(carromApp);
-    this.apps.register(minesweeperApp);
-    this.apps.register(solitaireApp);
-    this.apps.register(snakeApp);
     this.apps.register(focusTimerApp);
     this.apps.register(paintApp);
     this.apps.register(mapsApp);
     this.apps.register(aboutApp);
-    this.apps.register(chatApp);
-    this.apps.register(imageEditorApp);
-    this.apps.register(converterApp);
-    this.apps.register(boardApp);
     this.apps.register(automateApp);
     this.apps.register(wirelessApp);
     this.apps.register(developApp);
-    this.apps.register(marvelCardForgeApp);
-    this.apps.register(virtualOsApp);
+    this.apps.register(voiceMemosApp);
+    this.apps.register(vaultApp);
+    this.apps.register(journalApp);
+    this.apps.register(cameraApp);
 
     // Viewers
     this.apps.register(imageViewerApp);
@@ -421,15 +402,24 @@ export const mashCore = new MashCoreEngine();
 export const mashUI = {
   startMenuCategory: 'all',
   _shortcutsBound: false,
+  _storageEventsBound: false,
   _clockInterval: null as any,
 
   init() {
     this.renderStartMenu();
     this.renderDock();
     this.renderDesktopShortcuts();
+    this.renderStartStorageMeter();
     if (!this._shortcutsBound) {
       this._shortcutsBound = true;
       this.bindGlobalShortcuts();
+    }
+    if (!this._storageEventsBound) {
+      this._storageEventsBound = true;
+      window.addEventListener('mashos_storage_changed', () => this.renderStartStorageMeter());
+      window.addEventListener('mashos_cloud_synced', () => this.renderStartStorageMeter());
+      window.addEventListener('mashos_bg_cloud_refreshed', () => this.renderStartStorageMeter());
+      window.addEventListener('mashos_user_changed', () => this.renderStartStorageMeter());
     }
     this.startClockTimer();
     windowManager.updateWorkspaceIndicators();
@@ -437,6 +427,80 @@ export const mashUI = {
     spotlightSearch.init();
     launcherTheme.init();
     this.syncQuickSettingsAudio();
+  },
+
+  renderStartStorageMeter() {
+    const container = document.getElementById('start-storage-meter');
+    if (!container) return;
+
+    const b = filesystem.getStorageBreakdown();
+    const borderTone = b.isFull
+      ? 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/15'
+      : b.isWarning
+        ? 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15'
+        : 'border-white/10 bg-white/5 hover:bg-white/10';
+    const labelTone = b.isFull
+      ? 'text-rose-300'
+      : b.isWarning
+        ? 'text-amber-300'
+        : 'text-gray-300';
+    const statusText = b.isFull
+      ? 'Limit reached'
+      : b.isWarning
+        ? 'Near 9 GB threshold'
+        : `${b.remainingFormatted} free`;
+
+    const nonZeroCats = b.categories.filter(c => c.bytes > 0);
+    const totalPct = b.percentUsed;
+    const minDisplayPct = b.totalSizeBytes > 0 && totalPct < 1.5 ? 1.5 : totalPct;
+
+    const segmentsHtml = nonZeroCats.length > 0
+      ? nonZeroCats.map(c => {
+          const rawShare = b.totalSizeBytes > 0 ? (c.bytes / b.totalSizeBytes) * minDisplayPct : 0;
+          return `<div class="h-full ${c.colorClass} transition-all" style="width:${rawShare.toFixed(2)}%" title="${escapeHTML(c.label)}: ${escapeHTML(c.sizeFormatted)} (${c.count})"></div>`;
+        }).join('')
+      : '';
+
+    const legendItems = [
+      ...(b.apps.bytes > 0 ? [{ label: 'Apps', size: b.apps.sizeFormatted, dot: b.apps.dotClass }] : []),
+      { label: 'Docs', size: b.documents.sizeFormatted, dot: b.documents.dotClass },
+      { label: 'Media', size: b.media.sizeFormatted, dot: b.media.dotClass },
+      ...(b.trash.bytes > 0 ? [{ label: 'Trash', size: b.trash.sizeFormatted, dot: b.trash.dotClass }] : []),
+      { label: 'Free', size: b.remainingFormatted, dot: 'bg-white/25' }
+    ];
+
+    container.innerHTML = `
+      <button type="button"
+        onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('cloud'), 60); document.getElementById('start-menu')?.classList.add('hidden');"
+        class="w-full text-left p-2.5 rounded-xl border ${borderTone} transition cursor-pointer"
+        title="Open Storage Settings">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <i data-lucide="${b.isWarning || b.isFull ? 'alert-triangle' : 'hard-drive'}" class="w-3.5 h-3.5 shrink-0 ${labelTone}"></i>
+            <span class="text-[11px] font-semibold text-white">Storage</span>
+            ${(b.isWarning || b.isFull) ? `<span class="text-[10px] font-semibold ${labelTone}">${b.isFull ? 'Full' : 'Warning'}</span>` : ''}
+          </div>
+          <span class="text-[11px] font-medium tabular-nums ${labelTone}">${escapeHTML(b.sizeFormatted)} / ${escapeHTML(b.maxFormatted)}</span>
+        </div>
+        <div class="relative w-full h-1.5 bg-white/10 rounded-full overflow-hidden flex">
+          ${segmentsHtml}
+          <span class="absolute top-0 bottom-0 w-px bg-white/30" style="left:90%" title="9 GB warning threshold"></span>
+        </div>
+        <div class="flex items-center justify-between gap-2 mt-1.5 text-[10px] text-gray-400">
+          <div class="flex items-center gap-2 min-w-0 flex-wrap">
+            ${legendItems.map(item => `
+              <span class="inline-flex items-center gap-1 whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full ${item.dot}"></span>
+                <span>${item.label}</span>
+                <span class="tabular-nums text-gray-300">${escapeHTML(item.size)}</span>
+              </span>
+            `).join('')}
+          </div>
+        </div>
+        ${(b.isWarning || b.isFull) ? `<div class="mt-1 text-[10px] ${labelTone}">${escapeHTML(statusText)} · Click to manage</div>` : ''}
+      </button>
+    `;
+    refreshIcons(container);
   },
 
   syncQuickSettingsAudio() {
@@ -479,8 +543,10 @@ export const mashUI = {
     this.startMenuCategory = cat;
     document.querySelectorAll('.start-filter-btn').forEach((btn: any) => {
       if (btn.dataset.cat === cat) {
+        btn.setAttribute('data-active', 'true');
         btn.className = "start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white transition cursor-pointer";
       } else {
+        btn.removeAttribute('data-active');
         btn.className = "start-filter-btn px-2.5 py-0.5 rounded-full text-[10px] font-medium text-gray-300 hover:text-white hover:bg-white/10 transition cursor-pointer";
       }
     });
@@ -491,17 +557,14 @@ export const mashUI = {
     const grid = document.getElementById('start-apps-grid');
     if (!grid) return;
 
-    const hiddenStartApps = desktopManager.getHiddenStartApps();
-
-    // Filter out internal viewers and user-deleted/hidden apps from the start menu to keep it clean
+    // Filter out internal viewers; installed apps always remain in the Start Menu
     let launchableApps = Object.values(mashCore.apps.registry).filter(a =>
-      !['imageviewer', 'audioplayer', 'videoplayer', 'pdfviewer', 'textviewer'].includes(a.id) &&
-      !hiddenStartApps.includes(a.id)
+      !['imageviewer', 'audioplayer', 'videoplayer', 'pdfviewer', 'textviewer'].includes(a.id)
     );
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
-    const prodIds = ['docs', 'spreadsheets', 'slides', 'notes', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop'];
-    const utilIds = ['virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'screenshot', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop'];
+    const prodIds = ['docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera'];
+    const utilIds = ['market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera'];
 
     if (this.startMenuCategory === 'games') {
       launchableApps = launchableApps.filter(a => gameIds.includes(a.id));
@@ -516,24 +579,34 @@ export const mashUI = {
       return;
     }
 
+    const customLabels = desktopManager.getCustomLabels();
+
     grid.innerHTML = launchableApps.map(app => {
       const isCustomApp = app.id.startsWith('custom_') || app.id.startsWith('app_');
       const emojiMatch = app.name.match(/^(\p{Extended_Pictographic}+|\S+)\s/u);
       const emoji = isCustomApp && emojiMatch ? emojiMatch[1] : null;
       const safeId = escapeHTML(app.id);
+      const displayName = customLabels[app.id] || app.name;
+      const appearance = desktopManager.getAppAppearance(
+        app.id,
+        app.icon || 'app-window',
+        isCustomApp ? 'bg-slate-800 border border-slate-700' : undefined
+      );
+      const hasCustom = Boolean(desktopManager.getCustomIcons()[app.id]);
 
       return `
-        <button data-app-id="${safeId}" data-launcher-fullname="${escapeHTML(app.name)}" title="${escapeHTML(app.name)}"
+        <button data-app-id="${safeId}" data-launcher-fullname="${escapeHTML(displayName)}" title="${escapeHTML(displayName)} (Right-click for options)"
           onclick="if(window.DesktopMgr?.wasJustLongPressed()) return; window.MashCore.apps.open(this.dataset.appId); window.MashUI.toggleStartMenu();"
-          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId); event.preventDefault(); event.stopPropagation();"
-          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId)"
+          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'start'); event.preventDefault(); event.stopPropagation();"
+          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId, 'start')"
           ontouchmove="window.DesktopMgr.handleTouchMove(event)"
           ontouchend="window.DesktopMgr.handleTouchEnd()"
           class="flex flex-col items-center group p-2 hover:bg-white/10 rounded-xl transition cursor-pointer select-none relative">
-          <div class="w-10 h-10 ${isCustomApp ? 'bg-slate-800 border border-slate-700' : 'bg-blue-600/90'} rounded-xl flex items-center justify-center text-white shadow-md group-hover:scale-105 group-hover:bg-blue-500 transition text-lg">
-            ${emoji ? escapeHTML(emoji) : `<i data-lucide="${escapeHTML(app.icon)}" class="w-5 h-5"></i>`}
+          <div class="w-10 h-10 ${escapeHTML(appearance.bgClass)} rounded-xl flex items-center justify-center text-white shadow-md group-hover:scale-105 transition text-lg"
+            ${appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}>
+            ${emoji && !hasCustom ? escapeHTML(emoji) : `<i data-lucide="${escapeHTML(appearance.icon)}" class="w-5 h-5"></i>`}
           </div>
-          <span class="text-[11px] mt-1 text-gray-300 group-hover:text-white truncate max-w-[70px]">${escapeHTML(app.name)}</span>
+          <span class="text-[11px] mt-1 text-gray-300 group-hover:text-white truncate max-w-[70px]">${escapeHTML(displayName)}</span>
         </button>
       `;
     }).join('');
@@ -546,28 +619,36 @@ export const mashUI = {
     const dock = document.getElementById('dock-apps-container');
     if (!dock) return;
 
-    // Only browser, files, chat, and taskmanager on the left dock
-    const dockAppIds = ['browser', 'files', 'chat', 'taskmanager'];
+    // Core Dock apps (uninstalled Market apps are skipped automatically)
+    const dockAppIds = ['market', 'browser', 'files', 'chat', 'taskmanager'];
+    const customIcons = desktopManager.getCustomIcons();
+    const customLabels = desktopManager.getCustomLabels();
 
     dock.innerHTML = dockAppIds.map(id => {
       const app = mashCore.apps.registry[id];
       if (!app) return '';
       const isRunning = windowManager.windows.some(w => w.id === id);
       const safeId = escapeHTML(app.id);
+      const custom = customIcons[id];
+      const appearance = desktopManager.getAppAppearance(id, app.icon || 'app-window', 'bg-white/20');
+      const displayName = customLabels[id] || app.name;
+      const customBgClass = custom?.bg ? appearance.bgClass : 'bg-white/20 hover:bg-white/30';
+      const iconTextClass = custom?.bg ? 'text-white' : 'text-gray-800';
 
       return `
         <button data-app-id="${safeId}"
           onclick="if(window.DesktopMgr?.wasJustLongPressed()) return; window.MashCore.apps.open(this.dataset.appId)"
-          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId); event.preventDefault(); event.stopPropagation();"
-          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId)"
+          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'dock'); event.preventDefault(); event.stopPropagation();"
+          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId, 'dock')"
           ontouchmove="window.DesktopMgr.handleTouchMove(event)"
           ontouchend="window.DesktopMgr.handleTouchEnd()"
-          class="w-11 h-11 bg-white/20 hover:bg-white/30 backdrop-blur-md rounded-2xl flex items-center justify-center text-gray-800 shadow-sm hover:scale-110 active:scale-95 transition group relative cursor-pointer ${isRunning ? 'border-b-2 border-blue-500' : ''}">
-          <i data-lucide="${escapeHTML(app.icon)}" class="w-5 h-5 text-gray-800"></i>
+          ${custom?.bg && appearance.bgStyle ? `style="${escapeHTML(appearance.bgStyle)}"` : ''}
+          class="w-11 h-11 ${escapeHTML(customBgClass)} backdrop-blur-md rounded-2xl flex items-center justify-center ${iconTextClass} shadow-sm hover:scale-110 active:scale-95 transition group relative cursor-pointer ${isRunning ? 'border-b-2 mash-accent-border' : ''}">
+          <i data-lucide="${escapeHTML(appearance.icon)}" class="w-5 h-5 ${iconTextClass}"></i>
           <span class="absolute left-16 bg-gray-900 text-white text-xs px-2.5 py-1 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition pointer-events-none whitespace-nowrap z-50">
-            ${escapeHTML(app.name)}
+            ${escapeHTML(displayName)}
           </span>
-          ${isRunning ? '<span class="absolute bottom-1 w-1 h-1 rounded-full bg-blue-500"></span>' : ''}
+          ${isRunning ? '<span class="absolute bottom-1 w-1 h-1 rounded-full mash-accent-bg"></span>' : ''}
         </button>
       `;
     }).join('');
@@ -587,21 +668,51 @@ export const mashUI = {
 
     desktopFiles = desktopManager.sortDesktopItems(desktopFiles);
 
-    // System pinned shortcuts (Files, Maps, Win11, macOS, Chat, Docs)
+    // System default shortcuts + user-pinned Desktop apps from Start Menu / Spotlight
     const hiddenShortcuts = desktopManager.getHiddenDesktopShortcuts();
-    const hiddenStartApps = desktopManager.getHiddenStartApps();
     const customLabels = desktopManager.getCustomLabels();
+    const pinnedDesktopApps = desktopManager.getPinnedDesktopApps();
 
     const defaultSystemShortcuts = [
-      { id: 'files', name: customLabels['files'] || 'Files', icon: 'folder-open', isApp: true, bg: 'bg-amber-600/80' },
-      { id: 'maps', name: customLabels['maps'] || 'Maps', icon: 'map', isApp: true, bg: 'bg-emerald-600/80' },
-      { id: 'chat', name: customLabels['chat'] || 'Chat', icon: 'message-square', isApp: true, bg: 'bg-amber-500/90' },
-      { id: 'docs', name: customLabels['docs'] || 'Docs', icon: 'file-text', isApp: true, bg: 'bg-sky-600/80' },
-      { id: 'virtualos', name: customLabels['virtualos'] || getVirtualOsDisplayName(), icon: 'layers', isApp: true, bg: 'bg-indigo-600/90' },
-      { id: 'marvelcardforge', name: customLabels['marvelcardforge'] || 'Marvel Card Forge', icon: 'shield', isApp: true, bg: 'bg-emerald-700/90' }
+      { id: 'market', fallbackName: 'Market', defaultIcon: 'shopping-bag', defaultBg: 'bg-sky-600/90' },
+      { id: 'files', fallbackName: 'Files', defaultIcon: 'folder-open', defaultBg: 'bg-amber-600/80' },
+      { id: 'maps', fallbackName: 'Maps', defaultIcon: 'map', defaultBg: 'bg-emerald-600/80' },
+      { id: 'chat', fallbackName: 'Chat', defaultIcon: 'message-square', defaultBg: 'bg-amber-500/90' },
+      { id: 'docs', fallbackName: 'Docs', defaultIcon: 'file-text', defaultBg: 'bg-sky-600/80' },
+      { id: 'virtualos', fallbackName: getVirtualOsDisplayName(), defaultIcon: 'layers', defaultBg: 'bg-indigo-600/90' },
+      { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' }
     ];
 
-    const systemShortcuts = defaultSystemShortcuts.filter(s => !hiddenShortcuts.includes(s.id) && !hiddenStartApps.includes(s.id));
+    const shortcutMap = new Map<string, { id: string; name: string; icon: string; bgClass: string; bgStyle: string }>();
+
+    for (const s of defaultSystemShortcuts) {
+      const reg = mashCore.apps.registry[s.id];
+      if (!reg || hiddenShortcuts.includes(s.id)) continue;
+      const appAppearance = desktopManager.getAppAppearance(s.id, s.defaultIcon, s.defaultBg);
+      shortcutMap.set(s.id, {
+        id: s.id,
+        name: customLabels[s.id] || s.fallbackName || reg.name,
+        icon: appAppearance.icon,
+        bgClass: appAppearance.bgClass,
+        bgStyle: appAppearance.bgStyle
+      });
+    }
+
+    for (const appId of pinnedDesktopApps) {
+      if (shortcutMap.has(appId) || hiddenShortcuts.includes(appId)) continue;
+      const reg = mashCore.apps.registry[appId];
+      if (!reg) continue;
+      const appAppearance = desktopManager.getAppAppearance(appId, reg.icon || 'app-window');
+      shortcutMap.set(appId, {
+        id: appId,
+        name: customLabels[appId] || (appId === 'virtualos' ? getVirtualOsDisplayName() : reg.name),
+        icon: appAppearance.icon,
+        bgClass: appAppearance.bgClass,
+        bgStyle: appAppearance.bgStyle
+      });
+    }
+
+    const systemShortcuts = Array.from(shortcutMap.values());
 
     const allKeys = [
       ...systemShortcuts.map((app) => `app:${app.id}`),
@@ -611,7 +722,7 @@ export const mashUI = {
 
     let html = '';
 
-    // Render system apps
+    // Render system & pinned desktop apps
     for (const app of systemShortcuts) {
       const safeId = escapeHTML(app.id);
       const desktopKey = `app:${app.id}`;
@@ -620,12 +731,13 @@ export const mashUI = {
         <div data-app-id="${safeId}" data-desktop-key="${escapeHTML(desktopKey)}"
           style="position: absolute; left: ${pos.x}px; top: ${pos.y}px; width: 88px; touch-action: none;"
           onclick="if(window.DesktopMgr?.wasJustLongPressed() || window.DesktopMgr?.wasJustDragged()) return; window.MashCore.apps.open(this.dataset.appId)"
-          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId); event.preventDefault(); event.stopPropagation();"
-          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId)"
+          oncontextmenu="window.DesktopMgr.showItemContextMenu(event.clientX, event.clientY, 'app', this.dataset.appId, 'desktop'); event.preventDefault(); event.stopPropagation();"
+          ontouchstart="window.DesktopMgr.handleTouchStart(event, 'app', this.dataset.appId, 'desktop')"
           ontouchmove="window.DesktopMgr.handleTouchMove(event)"
           ontouchend="window.DesktopMgr.handleTouchEnd()"
           class="flex flex-col items-center justify-center p-2 rounded-2xl hover:bg-white/20 cursor-pointer text-white transition group select-none">
-          <div class="w-12 h-12 ${app.bg} rounded-2xl flex items-center justify-center shadow-lg group-hover:scale-105 transition backdrop-blur-xs">
+          <div class="w-12 h-12 ${escapeHTML(app.bgClass)} rounded-2xl flex items-center justify-center shadow-lg group-hover:scale-105 transition backdrop-blur-xs"
+            ${app.bgStyle ? `style="${escapeHTML(app.bgStyle)}"` : ''}>
             <i data-lucide="${escapeHTML(app.icon)}" class="w-6 h-6 text-white"></i>
           </div>
           <span class="text-xs mt-1 font-medium drop-shadow-md text-center truncate max-w-[80px]">${escapeHTML(app.name)}</span>
@@ -665,13 +777,21 @@ export const mashUI = {
     container.innerHTML = html;
     desktopManager.bindDesktopIconDragging(container);
     refreshIcons(container);
+    const widgetMgr = (window as any).DesktopWidgetMgr;
+    if (widgetMgr?.isInitialized?.()) {
+      widgetMgr.repositionAllWidgets();
+    }
   },
 
   toggleStartMenu() {
     const el = document.getElementById('start-menu');
     const notif = document.getElementById('notification-panel');
     if (notif) notif.classList.add('hidden');
-    if (el) el.classList.toggle('hidden');
+    if (el) {
+      const opening = el.classList.contains('hidden');
+      el.classList.toggle('hidden');
+      if (opening) this.renderStartStorageMeter();
+    }
   },
 
   toggleNotifications() {
@@ -865,6 +985,31 @@ export const mashUI = {
         e.preventDefault();
         this.openCommandPalette();
       }
+
+      // Auto-open Spotlight when Start Menu is open and user starts typing
+      const startMenuEl = document.getElementById('start-menu');
+      const spotlightModalEl = document.getElementById('spotlight-modal');
+      if (
+        startMenuEl &&
+        !startMenuEl.classList.contains('hidden') &&
+        (!spotlightModalEl || spotlightModalEl.classList.contains('hidden')) &&
+        typeof e.key === 'string' &&
+        e.key.length === 1 &&
+        /\S/.test(e.key) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+        const isEditable = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || Boolean((document.activeElement as HTMLElement | null)?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          startMenuEl.classList.add('hidden');
+          spotlightSearch.open(e.key);
+          return;
+        }
+      }
+
       // Escape closes overlays
       if (e.key === 'Escape') {
         this.closeCommandPalette();
@@ -873,6 +1018,7 @@ export const mashUI = {
         desktopManager.hideItemContextMenu();
         desktopManager.closeWallpaperModal();
         desktopManager.closeCreateFileModal();
+        desktopManager.closeCustomizeIconModal();
         launcherTheme.closeAllFlyouts();
         document.getElementById('start-menu')?.classList.add('hidden');
         document.getElementById('notification-panel')?.classList.add('hidden');
@@ -886,7 +1032,7 @@ export const mashUI = {
       if (!target.closest('#mash-global-context-menu')) {
         this.hideContextMenu();
       }
-      if (!target.closest('#desktop-right-click-menu')) {
+      if (!target.closest('#desktop-right-click-menu, #desktop-right-click-submenu')) {
         desktopManager.hideContextMenu();
       }
       if (!target.closest('#mash-item-context-menu')) {

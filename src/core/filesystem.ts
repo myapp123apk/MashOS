@@ -3,8 +3,46 @@ import { ref, uploadString, getBytes, getDownloadURL, deleteObject, listAll, typ
 import { db, auth, storage } from './firebase.ts';
 import type { VDir, VFile, VNode } from './types.ts';
 import { userCloudSync } from './userCloudSync.ts';
-import { refreshIcons } from './utils.ts';
+import { versionHistory } from './versionHistory.ts';
+import { refreshIcons, formatBytes, measureContentBytes, MAX_USER_STORAGE_BYTES, MAX_USER_STORAGE_LABEL, STORAGE_WARNING_BYTES, STORAGE_WARNING_LABEL } from './utils.ts';
+import { notifications } from './notifications.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
+import { appChangeTracker, type AppChangeJournalEntry } from './appChangeTracker.ts';
+
+export interface StorageCategoryBreakdown {
+  key: 'documents' | 'media' | 'apps' | 'trash' | 'other';
+  label: string;
+  shortLabel: string;
+  bytes: number;
+  sizeFormatted: string;
+  count: number;
+  colorClass: string;
+  dotClass: string;
+  percent: number;
+}
+
+export interface StorageBreakdownReport {
+  categories: StorageCategoryBreakdown[];
+  documents: StorageCategoryBreakdown;
+  media: StorageCategoryBreakdown;
+  apps: StorageCategoryBreakdown;
+  trash: StorageCategoryBreakdown;
+  other: StorageCategoryBreakdown;
+  totalFiles: number;
+  totalFolders: number;
+  appsCount: number;
+  filesSizeBytes: number;
+  appsSizeBytes: number;
+  totalSizeBytes: number;
+  sizeFormatted: string;
+  maxBytes: number;
+  maxFormatted: string;
+  remainingBytes: number;
+  remainingFormatted: string;
+  percentUsed: number;
+  isWarning: boolean;
+  isFull: boolean;
+}
 
 export interface FileProperties {
   path: string;
@@ -39,6 +77,8 @@ export class VirtualFilesystem {
   private pendingStorageDeletes: Set<string> = new Set();
   private lastRefreshedAt: number = 0;
   private resetSuspended = false;
+  private lastCloudStatus: 'Cloud Synced' | 'Syncing...' | 'Offline' | 'Pending Sync' | 'Sync Error' = 'Cloud Synced';
+  private pendingFileEdits = 0;
 
   constructor() {
     this.lastLocalUpdatedAt = 0;
@@ -46,6 +86,9 @@ export class VirtualFilesystem {
     if (typeof window !== 'undefined') {
       window.addEventListener('mashos_user_changed', () => {
         this.switchUser();
+      });
+      window.addEventListener('mashos_sync_queue_changed', () => {
+        this.updateCloudStatus(this.lastCloudStatus);
       });
     }
   }
@@ -91,6 +134,7 @@ export class VirtualFilesystem {
     this.pendingStorageDeletes.clear();
     this.lastLocalUpdatedAt = 0;
     this.init();
+    this.refreshStorageAlertUI();
     (window as any).MashFilesUI?.refresh?.();
     (window as any).MashUI?.renderDesktopShortcuts?.();
   }
@@ -152,6 +196,7 @@ export class VirtualFilesystem {
     if (dir.trashed) clone.trashed = true;
     if (dir.trashedAt) clone.trashedAt = dir.trashedAt;
     if (dir.originalPath) clone.originalPath = dir.originalPath;
+    if (dir.appAssociation) clone.appAssociation = dir.appAssociation;
 
     for (const [key, node] of Object.entries(dir.children || {})) {
       if (!node) continue;
@@ -161,12 +206,13 @@ export class VirtualFilesystem {
       } else {
         const contentStr = typeof node.content === 'string' ? node.content : '';
         const offloadedSp = offloadedMap.get(childPath) || (node.isOffloaded ? node.storagePath : undefined);
+        const realBytes = this.getFileSize(node);
         const fileClone: VFile = {
           type: 'file',
           name: node.name || key,
           content: offloadedSp ? '' : contentStr,
           mime: node.mime || 'text/plain',
-          size: node.size || new Blob([contentStr]).size,
+          size: realBytes,
           created: node.created || now,
           modified: node.modified || now
         };
@@ -177,6 +223,7 @@ export class VirtualFilesystem {
         if (node.trashed) fileClone.trashed = true;
         if (node.trashedAt) fileClone.trashedAt = node.trashedAt;
         if (node.originalPath) fileClone.originalPath = node.originalPath;
+        if (node.appAssociation) fileClone.appAssociation = node.appAssociation;
         clone.children[key] = fileClone;
       }
     }
@@ -327,9 +374,19 @@ export class VirtualFilesystem {
     if (!this.structure) return;
     if (markDirty) {
       this.lastLocalUpdatedAt = Date.now();
+      this.pendingFileEdits = Math.min(999, this.pendingFileEdits + 1);
     }
     this.persistTreeInMemory(this.structure, markDirty ? this.lastLocalUpdatedAt : undefined);
-    this.updateCloudStatus(auth?.currentUser ? 'Cloud Synced' : 'Offline');
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const nextStatus = !auth?.currentUser || !isOnline
+      ? 'Offline'
+      : this.getPendingSyncCount() > 0
+        ? 'Pending Sync'
+        : 'Cloud Synced';
+    this.updateCloudStatus(nextStatus);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mashos_storage_changed'));
+    }
 
     if (immediateUI) {
       (window as any).MashUI?.renderDesktopShortcuts?.();
@@ -343,18 +400,52 @@ export class VirtualFilesystem {
     }
   }
 
+  public refreshStorageAlertUI() {
+    this.updateCloudStatus(this.lastCloudStatus);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mashos_storage_changed'));
+    }
+  }
+
+  public getPendingSyncCount(): number {
+    return this.pendingFileEdits + (userCloudSync.getPendingSyncCount?.() || 0);
+  }
+
   private updateCloudStatus(status: 'Cloud Synced' | 'Syncing...' | 'Offline' | 'Pending Sync' | 'Sync Error') {
+    this.lastCloudStatus = status;
+    const metrics = this.getTotalStorageMetrics();
+    const pendingCount = this.getPendingSyncCount();
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     const indicator = document.getElementById('cloud-status-indicator');
     if (indicator) {
       let icon = 'cloud-check';
       let colorClass = 'text-emerald-400';
+      let displayText: string = status;
+      let warningTitle = '';
 
       if (status === 'Syncing...') {
         icon = 'refresh-cw';
         colorClass = 'text-blue-400 animate-spin';
-      } else if (status === 'Offline' || status === 'Pending Sync') {
+      } else if (metrics.isFull) {
+        icon = 'alert-triangle';
+        colorClass = 'text-rose-400';
+        displayText = 'Storage Full';
+        warningTitle = ` • Storage Limit Reached (${metrics.sizeFormatted} / ${metrics.maxFormatted})`;
+      } else if (metrics.isWarning) {
+        icon = 'alert-triangle';
+        colorClass = 'text-amber-400';
+        displayText = `${metrics.sizeFormatted} / ${metrics.maxFormatted}`;
+        warningTitle = ` • Warning: Approaching ${metrics.maxFormatted} limit (${metrics.remainingFormatted} free)`;
+      } else if (isOffline || status === 'Offline') {
         icon = 'cloud-off';
         colorClass = 'text-amber-400';
+        displayText = pendingCount > 0 ? `Offline · ${pendingCount} queued` : 'Offline';
+        warningTitle = pendingCount > 0 ? ` • ${pendingCount} change(s) queued offline — will sync when reconnected` : '';
+      } else if (pendingCount > 0 || status === 'Pending Sync') {
+        icon = 'cloud-upload';
+        colorClass = 'text-sky-400';
+        displayText = pendingCount > 0 ? `${pendingCount} pending` : 'Pending Sync';
+        warningTitle = ` • ${pendingCount} edit(s) waiting to sync`;
       } else if (status === 'Sync Error') {
         icon = 'alert-circle';
         colorClass = 'text-red-400';
@@ -363,19 +454,39 @@ export class VirtualFilesystem {
       const refreshHint = this.lastRefreshedAt > 0
         ? ` • Auto-refreshed ${new Date(this.lastRefreshedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
         : '';
-      indicator.className = `flex items-center space-x-1 ${colorClass} text-[11px] hover:text-white transition cursor-pointer`;
-      indicator.title = `${status}${refreshHint} (Auto-refreshes every 1 min • Click to sync now)`;
-      indicator.innerHTML = `<i data-lucide="${icon}" class="w-3.5 h-3.5"></i><span class="hidden md:inline">${status}</span>`;
+      indicator.className = `flex items-center space-x-1 ${colorClass} text-[11px] hover:text-white transition cursor-pointer whitespace-nowrap`;
+      indicator.title = `${displayText}${warningTitle}${refreshHint} (Click to sync now)`;
+      indicator.innerHTML = `<i data-lucide="${icon}" class="w-3.5 h-3.5"></i><span class="hidden md:inline tabular-nums">${displayText}</span>`;
     }
 
     const startStatus = document.getElementById('start-cloud-status');
     const startIcon = document.getElementById('start-cloud-icon');
     if (startStatus) {
-      startStatus.innerText = status === 'Cloud Synced' ? 'Connected' : status;
-      startStatus.className = `text-[10px] ${status === 'Sync Error' ? 'text-red-400' : status === 'Syncing...' ? 'text-blue-400' : 'text-emerald-400'}`;
+      if (metrics.isFull) {
+        startStatus.innerText = 'Storage Full';
+        startStatus.className = 'text-[10px] text-rose-400 font-semibold';
+      } else if (metrics.isWarning) {
+        startStatus.innerText = 'Near 10 GB Limit';
+        startStatus.className = 'text-[10px] text-amber-400 font-semibold';
+      } else if (isOffline && pendingCount > 0) {
+        startStatus.innerText = `${pendingCount} queued offline`;
+        startStatus.className = 'text-[10px] text-amber-400 font-semibold';
+      } else if (pendingCount > 0) {
+        startStatus.innerText = `${pendingCount} pending sync`;
+        startStatus.className = 'text-[10px] text-sky-400 font-semibold';
+      } else {
+        startStatus.innerText = status === 'Cloud Synced' ? 'Connected' : status;
+        startStatus.className = `text-[10px] ${status === 'Sync Error' ? 'text-red-400' : status === 'Syncing...' ? 'text-blue-400' : 'text-emerald-400'}`;
+      }
     }
     if (startIcon) {
-      startIcon.className = `p-2 ${status === 'Sync Error' ? 'bg-red-500' : status === 'Syncing...' ? 'bg-blue-500' : 'bg-emerald-500'} text-white rounded-lg`;
+      if (metrics.isFull) {
+        startIcon.className = 'p-2 bg-rose-500 text-white rounded-lg';
+      } else if (metrics.isWarning || (isOffline && pendingCount > 0)) {
+        startIcon.className = 'p-2 bg-amber-500 text-white rounded-lg';
+      } else {
+        startIcon.className = `p-2 ${status === 'Sync Error' ? 'bg-red-500' : status === 'Syncing...' ? 'bg-blue-500' : pendingCount > 0 ? 'bg-sky-500' : 'bg-emerald-500'} text-white rounded-lg`;
+      }
     }
 
     refreshIcons(indicator);
@@ -596,6 +707,11 @@ export class VirtualFilesystem {
         if (!storage) {
           throw new Error(`Firebase Storage is unavailable to upload large file "${task.node.name}".`);
         }
+        const totalMetrics = this.getTotalStorageMetrics();
+        if (totalMetrics.totalSizeBytes > MAX_USER_STORAGE_BYTES) {
+          this.notifyStorageQuotaExceeded(0);
+          throw new Error(`Storage limit of ${MAX_USER_STORAGE_LABEL} exceeded.`);
+        }
         const storagePath = this.buildVfsStoragePath(authUid, task.path);
         const safeMime = task.node.mime && /^(text\/|image\/|audio\/|video\/|application\/(json|octet-stream|pdf|zip|x-zip-compressed|javascript|xml))/.test(task.node.mime)
           ? task.node.mime
@@ -627,6 +743,7 @@ export class VirtualFilesystem {
       this.lastCloudUpdatedAt = syncTime;
       this.lastLocalUpdatedAt = syncTime;
       this.lastRefreshedAt = syncTime;
+      this.pendingFileEdits = 0;
 
       this.updateCloudStatus('Cloud Synced');
       window.dispatchEvent(new CustomEvent('mashos_cloud_synced', { detail: { updatedAt: syncTime } }));
@@ -713,19 +830,34 @@ export class VirtualFilesystem {
     return candidate;
   }
 
+  private buildActualPath(targetPath: string, actualName: string): string {
+    const clean = targetPath.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+    const lastSlash = clean.lastIndexOf('/');
+    const parent = lastSlash > 0 ? clean.slice(0, lastSlash) : 'Home';
+    return `${parent}/${actualName}`;
+  }
+
   public createFolder(folderPath: string): string | false {
     const p = this.getParent(folderPath);
     if (!p) return false;
     const name = this.uniqueName(p.parent, p.name);
     const now = Date.now();
-    p.parent.children[name] = {
+    const activeApp = appChangeTracker.getActiveApp();
+    const dirNode: VDir = {
       type: 'dir',
       name,
       created: now,
       modified: now,
       children: {}
     };
+    if (activeApp) {
+      dirNode.appAssociation = activeApp;
+    }
+    p.parent.children[name] = dirNode;
     p.parent.modified = now;
+    if (activeApp) {
+      appChangeTracker.recordFileCreate(this.buildActualPath(folderPath, name), activeApp);
+    }
     this.saveLocal();
     this.syncToCloud();
     return name;
@@ -749,21 +881,35 @@ export class VirtualFilesystem {
 
     const p = this.getParent(targetPath);
     if (!p) return false;
+    const newBytes = measureContentBytes(actualContent);
+    if (!this.canStoreAdditionalBytes(newBytes)) {
+      this.notifyStorageQuotaExceeded(newBytes);
+      return false;
+    }
     const name = this.uniqueName(p.parent, p.name);
     const now = Date.now();
-    p.parent.children[name] = {
+    const activeApp = appChangeTracker.getActiveApp();
+    const fileNode: VFile = {
       type: 'file',
       name,
       content: actualContent,
       mime: actualMime,
-      size: new Blob([actualContent]).size,
+      size: newBytes,
       created: now,
       modified: now
     };
+    if (activeApp) {
+      fileNode.appAssociation = activeApp;
+    }
+    p.parent.children[name] = fileNode;
     p.parent.modified = now;
+    const actualPath = this.buildActualPath(targetPath, name);
+    if (activeApp) {
+      appChangeTracker.recordFileCreate(actualPath, activeApp);
+    }
     this.saveLocal();
     this.syncToCloud();
-    window.dispatchEvent(new CustomEvent('mashos_file_saved', { detail: { path: targetPath } }));
+    window.dispatchEvent(new CustomEvent('mashos_file_saved', { detail: { path: actualPath } }));
     return name;
   }
 
@@ -773,11 +919,24 @@ export class VirtualFilesystem {
     const existing = p.parent.children[p.name];
     const now = Date.now();
     if (existing && existing.type === 'file') {
+      const nextBytes = measureContentBytes(content);
+      const oldBytes = this.getFileSize(existing);
+      if (!this.canStoreAdditionalBytes(nextBytes, oldBytes)) {
+        this.notifyStorageQuotaExceeded(Math.max(0, nextBytes - oldBytes));
+        return false;
+      }
+      const activeApp = appChangeTracker.getActiveApp();
+      if (activeApp) {
+        appChangeTracker.recordBeforeFileWrite(path, existing, activeApp);
+      }
+      if (typeof existing.content === 'string' && existing.content !== content) {
+        versionHistory.captureSnapshot(path, existing.name, existing.content, 'Auto-save');
+      }
       existing.content = content;
       existing.isOffloaded = false;
       delete existing.storagePath;
       existing.modified = now;
-      existing.size = new Blob([content]).size;
+      existing.size = nextBytes;
       p.parent.modified = now;
       this.saveLocal();
       this.syncToCloud();
@@ -790,24 +949,37 @@ export class VirtualFilesystem {
   public saveFile(folderPath: string, filename: string, content: string, mime: string = 'text/plain'): string {
     const node = this.getNode(folderPath);
     if (!node || node.type !== 'dir') {
-      return this.createFile(`Home/Documents/${filename}`, content, mime) || filename;
+      return this.createFile(`Home/Documents/${filename}`, content, mime) || '';
     }
     const targetPath = `${folderPath.replace(/\/$/, '')}/${filename}`;
     const existing = this.getNode(targetPath);
     const now = Date.now();
 
     if (existing && existing.type === 'file') {
+      const nextBytes = measureContentBytes(content);
+      const oldBytes = this.getFileSize(existing);
+      if (!this.canStoreAdditionalBytes(nextBytes, oldBytes)) {
+        this.notifyStorageQuotaExceeded(Math.max(0, nextBytes - oldBytes));
+        return '';
+      }
+      const activeApp = appChangeTracker.getActiveApp();
+      if (activeApp) {
+        appChangeTracker.recordBeforeFileWrite(targetPath, existing, activeApp);
+      }
+      if (typeof existing.content === 'string' && existing.content !== content) {
+        versionHistory.captureSnapshot(targetPath, filename, existing.content, 'Auto-save');
+      }
       existing.content = content;
       existing.isOffloaded = false;
       delete existing.storagePath;
-      existing.size = new Blob([content]).size;
+      existing.size = nextBytes;
       existing.modified = now;
       this.saveLocal();
       this.syncToCloud();
       window.dispatchEvent(new CustomEvent('mashos_file_saved', { detail: { path: targetPath } }));
       return filename;
     } else {
-      return this.createFile(targetPath, content, mime) || filename;
+      return this.createFile(targetPath, content, mime) || '';
     }
   }
 
@@ -841,11 +1013,20 @@ export class VirtualFilesystem {
     if (p.parent.children[newName]) return false;
 
     const item = p.parent.children[p.name];
+    const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Home';
+    const newPath = `${parentPath}/${newName}`;
+    const activeApp = appChangeTracker.getActiveApp();
+    if (activeApp) {
+      appChangeTracker.recordRenameOrMove(path, newPath, item, activeApp);
+    }
+
     delete p.parent.children[p.name];
     item.name = newName;
     item.modified = Date.now();
     p.parent.children[newName] = item;
     p.parent.modified = Date.now();
+
+    (window as any).FileTagsService?.renamePath?.(path, newPath);
 
     this.saveLocal();
     this.syncToCloud();
@@ -859,6 +1040,10 @@ export class VirtualFilesystem {
     const p = this.getParent(normalizedPath);
     if (!p || !p.parent.children[p.name]) return false;
     const item = p.parent.children[p.name];
+    const activeApp = appChangeTracker.getActiveApp();
+    if (activeApp) {
+      appChangeTracker.recordBeforeDelete(normalizedPath, item, activeApp);
+    }
 
     const isInsideTrash = normalizedPath.startsWith('Home/Trash/');
     if (toTrash && !isInsideTrash) {
@@ -954,6 +1139,106 @@ export class VirtualFilesystem {
     return false;
   }
 
+  public getTrashAutoEmptyDays(): 0 | 7 | 30 {
+    const raw = userCloudSync.getAppState<{ trashAutoEmptyDays?: number }>('storage_prefs', {});
+    const v = Number(raw?.trashAutoEmptyDays || 0);
+    if (v === 7 || v === 30) return v;
+    return 0;
+  }
+
+  public setTrashAutoEmptyDays(days: 0 | 7 | 30) {
+    userCloudSync.setAppState('storage_prefs', { trashAutoEmptyDays: days }, true);
+    if (days > 0) {
+      void this.runTrashAutoEmpty();
+    }
+  }
+
+  public async runTrashAutoEmpty(): Promise<number> {
+    const days = this.getTrashAutoEmptyDays();
+    if (!days) return 0;
+    const trash = this.getNode('Home/Trash');
+    if (!trash || trash.type !== 'dir') return 0;
+    const cutoff = Date.now() - days * 86_400_000;
+    let removed = 0;
+
+    for (const [name, child] of Object.entries(trash.children || {})) {
+      const ts = Number((child as any).trashedAt || child.modified || child.created || 0);
+      if (ts > 0 && ts < cutoff) {
+        const paths = this.collectStoragePaths(child);
+        for (const sp of paths) this.pendingStorageDeletes.add(sp);
+        delete trash.children[name];
+        (window as any).FileTagsService?.removePath?.(`Home/Trash/${name}`);
+        removed++;
+      }
+    }
+
+    if (removed > 0) {
+      trash.modified = Date.now();
+      this.saveLocal(true);
+      await this.syncToCloud(true);
+      notifications.add(
+        'Trash Auto-Emptied',
+        `Removed ${removed} expired item${removed === 1 ? '' : 's'} older than ${days} days.`,
+        'info',
+        { appId: 'files' }
+      );
+    }
+    return removed;
+  }
+
+  public collectAllEntries(): Array<{ name: string; fullPath: string; node: VNode; isTrash: boolean }> {
+    const out: Array<{ name: string; fullPath: string; node: VNode; isTrash: boolean }> = [];
+    const walk = (dir: VDir, curPath: string) => {
+      for (const [childName, child] of Object.entries(dir.children || {})) {
+        const fullPath = `${curPath}/${childName}`;
+        const isTrash = fullPath === 'Home/Trash' || fullPath.startsWith('Home/Trash/');
+        if (fullPath !== 'Home/Trash') {
+          out.push({ name: childName, fullPath, node: child, isTrash });
+        }
+        if (child.type === 'dir') {
+          walk(child, fullPath);
+        }
+      }
+    };
+    if (this.structure) walk(this.structure, this.structure.name || 'Home');
+    return out;
+  }
+
+  public getLargestFiles(limit = 12): Array<{
+    path: string;
+    name: string;
+    size: number;
+    sizeFormatted: string;
+    mime: string;
+    modified: number;
+    isTrash: boolean;
+  }> {
+    const files: Array<{
+      path: string;
+      name: string;
+      size: number;
+      sizeFormatted: string;
+      mime: string;
+      modified: number;
+      isTrash: boolean;
+    }> = [];
+    for (const entry of this.collectAllEntries()) {
+      if (entry.node.type !== 'file') continue;
+      const size = this.getFileSize(entry.node);
+      files.push({
+        path: entry.fullPath,
+        name: entry.name,
+        size,
+        sizeFormatted: formatBytes(size),
+        mime: entry.node.mime || 'text/plain',
+        modified: entry.node.modified || 0,
+        isTrash: entry.isTrash
+      });
+    }
+    files.sort((a, b) => b.size - a.size);
+    return files.slice(0, limit);
+  }
+
   public copy(path: string): void {
     const node = this.getNode(path);
     if (node) {
@@ -972,6 +1257,14 @@ export class VirtualFilesystem {
     if (!this.clipboard) return false;
     const target = this.getNode(targetFolderPath);
     if (!target || target.type !== 'dir') return false;
+
+    if (this.clipboard.mode === 'copy') {
+      const copyBytes = this.calcNodeBytes(this.clipboard.node);
+      if (!this.canStoreAdditionalBytes(copyBytes)) {
+        this.notifyStorageQuotaExceeded(copyBytes);
+        return false;
+      }
+    }
 
     const newName = this.uniqueName(target, this.clipboard.name);
     target.children[newName] = {
@@ -1003,14 +1296,28 @@ export class VirtualFilesystem {
     const p = this.getParent(path);
     if (!node || !p) return false;
 
+    const dupBytes = this.calcNodeBytes(node);
+    if (!this.canStoreAdditionalBytes(dupBytes)) {
+      this.notifyStorageQuotaExceeded(dupBytes);
+      return false;
+    }
+
     const copyName = this.uniqueName(p.parent, node.name);
-    p.parent.children[copyName] = {
+    const activeApp = appChangeTracker.getActiveApp();
+    const dupNode: VNode = {
       ...structuredClone(node),
       name: copyName,
       created: Date.now(),
       modified: Date.now()
     };
+    if (activeApp) {
+      dupNode.appAssociation = activeApp;
+    }
+    p.parent.children[copyName] = dupNode;
     p.parent.modified = Date.now();
+    if (activeApp) {
+      appChangeTracker.recordFileCreate(this.buildActualPath(path, copyName), activeApp);
+    }
     this.saveLocal();
     this.syncToCloud();
     return true;
@@ -1039,6 +1346,12 @@ export class VirtualFilesystem {
     if (!p || !p.parent.children[p.name] || !node || !dest || dest.type !== 'dir') return false;
 
     const name = this.uniqueName(dest, node.name);
+    const newPath = `${normalizedTarget}/${name}`;
+    const activeApp = appChangeTracker.getActiveApp();
+    if (activeApp) {
+      appChangeTracker.recordRenameOrMove(normalizedSource, newPath, node, activeApp);
+    }
+
     const movedNode: any = {
       ...structuredClone(node),
       name,
@@ -1067,9 +1380,15 @@ export class VirtualFilesystem {
     const dir = this.getNode(folderPath);
     if (!dir || dir.type !== 'dir') return 0;
     let count = 0;
+    let runningBytes = this.getTotalStorageMetrics().totalSizeBytes;
+    let skippedForQuota = 0;
 
     for (const f of Array.from(files)) {
       try {
+        if (runningBytes + f.size > MAX_USER_STORAGE_BYTES) {
+          skippedForQuota++;
+          continue;
+        }
         const isImage = f.type.startsWith('image/');
         const isBinary = isImage || f.type.startsWith('audio/') || f.type.startsWith('video/') || f.type === 'application/pdf';
 
@@ -1085,6 +1404,12 @@ export class VirtualFilesystem {
           content = await f.text();
         }
 
+        const realBytes = f.size > 0 ? f.size : measureContentBytes(content);
+        if (runningBytes + realBytes > MAX_USER_STORAGE_BYTES) {
+          skippedForQuota++;
+          continue;
+        }
+
         const name = this.uniqueName(dir, f.name);
         const now = Date.now();
         dir.children[name] = {
@@ -1092,19 +1417,32 @@ export class VirtualFilesystem {
           name,
           content,
           mime: f.type || 'text/plain',
-          size: f.size,
+          size: realBytes,
           created: now,
           modified: now
         };
+        runningBytes += realBytes;
         count++;
       } catch (err) {
         console.warn("File import error:", err);
       }
     }
 
-    dir.modified = Date.now();
-    this.saveLocal();
-    this.syncToCloud();
+    if (skippedForQuota > 0) {
+      const remaining = Math.max(0, MAX_USER_STORAGE_BYTES - runningBytes);
+      notifications.add(
+        'Storage Limit Reached',
+        `${skippedForQuota} file(s) skipped — exceeding the ${MAX_USER_STORAGE_LABEL} per-user limit (${formatBytes(remaining)} free). Delete files or empty Trash to free space.`,
+        'error',
+        { appId: 'files' }
+      );
+    }
+
+    if (count > 0) {
+      dir.modified = Date.now();
+      this.saveLocal();
+      this.syncToCloud();
+    }
     return count;
   }
 
@@ -1149,26 +1487,20 @@ export class VirtualFilesystem {
     let itemCount: number | undefined;
 
     if (node.type === 'file') {
-      size = node.size || new Blob([node.content || '']).size;
+      size = this.getFileSize(node);
     } else {
       itemCount = Object.keys(node.children).length;
       // Calculate recursive size
       const calcDirSize = (d: VDir) => {
         let s = 0;
         for (const child of Object.values(d.children)) {
-          if (child.type === 'file') s += child.size || new Blob([child.content || '']).size;
+          if (child.type === 'file') s += this.getFileSize(child);
           else s += calcDirSize(child);
         }
         return s;
       };
       size = calcDirSize(node);
     }
-
-    const formatBytes = (bytes: number) => {
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-    };
 
     return {
       path,
@@ -1183,10 +1515,221 @@ export class VirtualFilesystem {
     };
   }
 
-  public getTotalStorageMetrics(): { totalFiles: number; totalFolders: number; totalSizeBytes: number; sizeFormatted: string } {
+  public getFileSize(file: VFile): number {
+    if (typeof file.content === 'string' && file.content.length > 0) {
+      return measureContentBytes(file.content);
+    }
+    return typeof file.size === 'number' && file.size > 0 ? file.size : 0;
+  }
+
+  private getInstalledAppsStorageInfo(): { bytes: number; count: number } {
+    if (typeof window === 'undefined') return { bytes: 0, count: 0 };
+    const info = (window as any).MarketService?.getInstalledAppsStorage?.();
+    if (info && typeof info.bytes === 'number' && info.bytes >= 0) {
+      return { bytes: info.bytes, count: Number(info.count) || 0 };
+    }
+    return { bytes: 0, count: 0 };
+  }
+
+  private calcNodeBytes(node: VNode): number {
+    if (node.type === 'file') {
+      return this.getFileSize(node);
+    }
+    let total = 0;
+    for (const child of Object.values(node.children || {})) {
+      total += this.calcNodeBytes(child);
+    }
+    return total;
+  }
+
+  public canStoreAdditionalBytes(additionalBytes: number, replacingBytes: number = 0): boolean {
+    const metrics = this.getTotalStorageMetrics();
+    const projected = metrics.totalSizeBytes - Math.max(0, replacingBytes) + Math.max(0, additionalBytes);
+    return projected <= MAX_USER_STORAGE_BYTES;
+  }
+
+  public notifyStorageQuotaExceeded(attemptedBytes: number = 0) {
+    const metrics = this.getTotalStorageMetrics();
+    const extra = attemptedBytes > 0 ? ` (needed ${formatBytes(attemptedBytes)}, ${metrics.remainingFormatted} free)` : '';
+    notifications.add(
+      'Storage Limit Reached',
+      `Your account has reached the ${MAX_USER_STORAGE_LABEL} storage limit${extra}. Delete files or empty Trash to free space.`,
+      'error',
+      { appId: 'files' }
+    );
+  }
+
+  public getStorageBreakdown(): StorageBreakdownReport {
     let totalFiles = 0;
     let totalFolders = 0;
-    let totalSizeBytes = 0;
+    let docsBytes = 0, docsCount = 0;
+    let mediaBytes = 0, mediaCount = 0;
+    let trashBytes = 0, trashCount = 0;
+    let otherBytes = 0, otherCount = 0;
+
+    const docExts = new Set([
+      'txt', 'md', 'mdoc', 'msheet', 'mslide', 'mboard', 'pdf', 'doc', 'docx',
+      'csv', 'json', 'js', 'ts', 'tsx', 'jsx', 'html', 'htm', 'css', 'scss',
+      'py', 'xml', 'yaml', 'yml', 'sql', 'sh', 'log', 'rtf'
+    ]);
+    const mediaExts = new Set([
+      'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif', 'ico',
+      'mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac',
+      'mp4', 'webm', 'mov', 'mkv', 'avi'
+    ]);
+
+    const classifyFile = (file: VFile, inTrash: boolean) => {
+      const size = this.getFileSize(file);
+      totalFiles++;
+
+      if (inTrash) {
+        trashBytes += size;
+        trashCount++;
+        return;
+      }
+
+      const mime = (file.mime || '').toLowerCase();
+      const dotIdx = file.name.lastIndexOf('.');
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx + 1).toLowerCase() : '';
+
+      if (mime.startsWith('image/') || mime.startsWith('audio/') || mime.startsWith('video/') || mediaExts.has(ext)) {
+        mediaBytes += size;
+        mediaCount++;
+      } else if (mime.startsWith('text/') || mime === 'application/pdf' || mime === 'application/json' || docExts.has(ext)) {
+        docsBytes += size;
+        docsCount++;
+      } else {
+        otherBytes += size;
+        otherCount++;
+      }
+    };
+
+    const walk = (dir: VDir, currentPath: string) => {
+      for (const [childName, child] of Object.entries(dir.children || {})) {
+        const childPath = currentPath ? `${currentPath}/${childName}` : childName;
+        if (child.type === 'dir') {
+          totalFolders++;
+          walk(child, childPath);
+        } else {
+          const inTrash = childPath === 'Home/Trash' || childPath.startsWith('Home/Trash/');
+          classifyFile(child, inTrash);
+        }
+      }
+    };
+
+    if (this.structure) walk(this.structure, this.structure.name || 'Home');
+
+    const appsInfo = this.getInstalledAppsStorageInfo();
+    const filesSizeBytes = docsBytes + mediaBytes + trashBytes + otherBytes;
+    const appsSizeBytes = appsInfo.bytes;
+    const totalSizeBytes = filesSizeBytes + appsSizeBytes;
+    const remainingBytes = Math.max(0, MAX_USER_STORAGE_BYTES - totalSizeBytes);
+    const percentUsed = Math.min(100, (totalSizeBytes / MAX_USER_STORAGE_BYTES) * 100);
+    const toPct = (b: number) => (b > 0 ? Math.min(100, (b / MAX_USER_STORAGE_BYTES) * 100) : 0);
+
+    const documents: StorageCategoryBreakdown = {
+      key: 'documents',
+      label: 'Documents & Code',
+      shortLabel: 'Docs',
+      bytes: docsBytes,
+      sizeFormatted: formatBytes(docsBytes),
+      count: docsCount,
+      colorClass: 'bg-blue-500',
+      dotClass: 'bg-blue-500',
+      percent: toPct(docsBytes)
+    };
+    const media: StorageCategoryBreakdown = {
+      key: 'media',
+      label: 'Media',
+      shortLabel: 'Media',
+      bytes: mediaBytes,
+      sizeFormatted: formatBytes(mediaBytes),
+      count: mediaCount,
+      colorClass: 'bg-emerald-500',
+      dotClass: 'bg-emerald-500',
+      percent: toPct(mediaBytes)
+    };
+    const other: StorageCategoryBreakdown = {
+      key: 'other',
+      label: 'Projects & Other',
+      shortLabel: 'Other',
+      bytes: otherBytes,
+      sizeFormatted: formatBytes(otherBytes),
+      count: otherCount,
+      colorClass: 'bg-indigo-500',
+      dotClass: 'bg-indigo-500',
+      percent: toPct(otherBytes)
+    };
+    const apps: StorageCategoryBreakdown = {
+      key: 'apps',
+      label: 'Installed Apps',
+      shortLabel: 'Apps',
+      bytes: appsSizeBytes,
+      sizeFormatted: formatBytes(appsSizeBytes),
+      count: appsInfo.count,
+      colorClass: 'bg-violet-500',
+      dotClass: 'bg-violet-500',
+      percent: toPct(appsSizeBytes)
+    };
+    const trash: StorageCategoryBreakdown = {
+      key: 'trash',
+      label: 'Trash',
+      shortLabel: 'Trash',
+      bytes: trashBytes,
+      sizeFormatted: formatBytes(trashBytes),
+      count: trashCount,
+      colorClass: 'bg-amber-500',
+      dotClass: 'bg-amber-500',
+      percent: toPct(trashBytes)
+    };
+
+    return {
+      categories: [documents, media, other, apps, trash],
+      documents,
+      media,
+      apps,
+      trash,
+      other,
+      totalFiles,
+      totalFolders,
+      appsCount: appsInfo.count,
+      filesSizeBytes,
+      appsSizeBytes,
+      totalSizeBytes,
+      sizeFormatted: formatBytes(totalSizeBytes),
+      maxBytes: MAX_USER_STORAGE_BYTES,
+      maxFormatted: MAX_USER_STORAGE_LABEL,
+      remainingBytes,
+      remainingFormatted: formatBytes(remainingBytes),
+      percentUsed,
+      isWarning: totalSizeBytes >= STORAGE_WARNING_BYTES,
+      isFull: totalSizeBytes >= MAX_USER_STORAGE_BYTES
+    };
+  }
+
+  public getTotalStorageMetrics(): {
+    totalFiles: number;
+    totalFolders: number;
+    appsCount: number;
+    filesSizeBytes: number;
+    filesFormatted: string;
+    appsSizeBytes: number;
+    appsFormatted: string;
+    totalSizeBytes: number;
+    sizeFormatted: string;
+    maxBytes: number;
+    maxFormatted: string;
+    warningBytes: number;
+    warningFormatted: string;
+    remainingBytes: number;
+    remainingFormatted: string;
+    percentUsed: number;
+    isWarning: boolean;
+    isFull: boolean;
+  } {
+    let totalFiles = 0;
+    let totalFolders = 0;
+    let filesSizeBytes = 0;
 
     const countNodes = (d: VDir) => {
       for (const child of Object.values(d.children)) {
@@ -1195,25 +1738,214 @@ export class VirtualFilesystem {
           countNodes(child);
         } else {
           totalFiles++;
-          totalSizeBytes += child.size || new Blob([child.content || '']).size;
+          filesSizeBytes += this.getFileSize(child);
         }
       }
     };
 
     if (this.structure) countNodes(this.structure);
 
-    const formatBytes = (bytes: number) => {
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-    };
+    const appsInfo = this.getInstalledAppsStorageInfo();
+    const appsSizeBytes = appsInfo.bytes;
+    const totalSizeBytes = filesSizeBytes + appsSizeBytes;
+    const remainingBytes = Math.max(0, MAX_USER_STORAGE_BYTES - totalSizeBytes);
+    const percentUsed = Math.min(100, (totalSizeBytes / MAX_USER_STORAGE_BYTES) * 100);
 
     return {
       totalFiles,
       totalFolders,
+      appsCount: appsInfo.count,
+      filesSizeBytes,
+      filesFormatted: formatBytes(filesSizeBytes),
+      appsSizeBytes,
+      appsFormatted: formatBytes(appsSizeBytes),
       totalSizeBytes,
-      sizeFormatted: formatBytes(totalSizeBytes)
+      sizeFormatted: formatBytes(totalSizeBytes),
+      maxBytes: MAX_USER_STORAGE_BYTES,
+      maxFormatted: MAX_USER_STORAGE_LABEL,
+      warningBytes: STORAGE_WARNING_BYTES,
+      warningFormatted: STORAGE_WARNING_LABEL,
+      remainingBytes,
+      remainingFormatted: formatBytes(remainingBytes),
+      percentUsed,
+      isWarning: totalSizeBytes >= STORAGE_WARNING_BYTES,
+      isFull: totalSizeBytes >= MAX_USER_STORAGE_BYTES
     };
+  }
+
+  private ensureDirPathExists(dirPath: string): VDir | null {
+    if (!this.structure) return null;
+    const clean = dirPath.replace(/^Home\/?/, '').replace(/^\/+|\/+$/g, '');
+    if (!clean) return this.structure;
+    const parts = clean.split('/').filter(Boolean);
+    let curr: VDir = this.structure;
+    const now = Date.now();
+    for (const part of parts) {
+      const next = curr.children[part];
+      if (!next) {
+        const created: VDir = {
+          type: 'dir',
+          name: part,
+          created: now,
+          modified: now,
+          children: {}
+        };
+        curr.children[part] = created;
+        curr = created;
+      } else if (next.type === 'dir') {
+        curr = next;
+      } else {
+        return null;
+      }
+    }
+    return curr;
+  }
+
+  private removeExactPathSilently(path: string, touchedPaths: Set<string>): boolean {
+    const norm = path.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+    const protectedSet = new Set([
+      'Home',
+      'Home/Desktop',
+      'Home/Documents',
+      'Home/Downloads',
+      'Home/Pictures',
+      'Home/Music',
+      'Home/Videos',
+      'Home/Projects',
+      'Home/Shared',
+      'Home/Trash'
+    ]);
+    if (!norm || protectedSet.has(norm)) return false;
+
+    const p = this.getParent(norm);
+    if (!p || !p.parent.children[p.name]) return false;
+    const target = p.parent.children[p.name];
+    const sps = this.collectStoragePaths(target);
+    for (const sp of sps) this.pendingStorageDeletes.add(sp);
+    delete p.parent.children[p.name];
+    p.parent.modified = Date.now();
+    this.selectedPaths.delete(norm);
+    touchedPaths.add(norm);
+    (window as any).FileTagsService?.removePath?.(norm);
+    return true;
+  }
+
+  public async revertAppFileChanges(appId: string, entry: AppChangeJournalEntry): Promise<string[]> {
+    if (!this.structure || !appId) return [];
+    const protectedSet = new Set([
+      'Home',
+      'Home/Desktop',
+      'Home/Documents',
+      'Home/Downloads',
+      'Home/Pictures',
+      'Home/Music',
+      'Home/Videos',
+      'Home/Projects',
+      'Home/Shared',
+      'Home/Trash'
+    ]);
+    const touchedPaths = new Set<string>();
+    let changed = false;
+
+    // 1. Delete every node anywhere in Home (including Trash) stamped with appAssociation === appId
+    const purgeAttributedNodes = (dir: VDir, curPath: string) => {
+      for (const [childKey, child] of Object.entries(dir.children || {})) {
+        if (!child) continue;
+        const fullPath = `${curPath}/${childKey}`;
+        if (!protectedSet.has(fullPath) && child.appAssociation === appId) {
+          const sps = this.collectStoragePaths(child);
+          for (const sp of sps) this.pendingStorageDeletes.add(sp);
+          delete dir.children[childKey];
+          dir.modified = Date.now();
+          this.selectedPaths.delete(fullPath);
+          touchedPaths.add(fullPath);
+          (window as any).FileTagsService?.removePath?.(fullPath);
+          changed = true;
+          continue;
+        }
+        if (child.type === 'dir') {
+          purgeAttributedNodes(child, fullPath);
+        }
+      }
+    };
+    purgeAttributedNodes(this.structure, this.structure.name || 'Home');
+
+    // 2. Delete paths explicitly tracked in createdPaths or tempMovedPaths
+    const pathsToRemove = [...(entry.createdPaths || []), ...(entry.tempMovedPaths || [])];
+    // Sort deeper paths first
+    pathsToRemove.sort((a, b) => b.length - a.length);
+    for (const p of pathsToRemove) {
+      if (this.removeExactPathSilently(p, touchedPaths)) {
+        changed = true;
+      }
+    }
+
+    // 3. Restore pre-existing files modified by this app
+    for (const [origPath, snap] of Object.entries(entry.modifiedFiles || {})) {
+      const norm = origPath.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+      if (!norm) continue;
+      const lastSlash = norm.lastIndexOf('/');
+      const parentPath = lastSlash > 0 ? norm.slice(0, lastSlash) : 'Home';
+      const fileName = lastSlash > 0 ? norm.slice(lastSlash + 1) : norm;
+      const parentDir = this.ensureDirPathExists(parentPath);
+      if (!parentDir) continue;
+      const existing = parentDir.children[fileName];
+      const nextFile: VFile = {
+        type: 'file',
+        name: fileName,
+        content: snap.prevContent ?? '',
+        mime: snap.prevMime || 'text/plain',
+        size: typeof snap.prevSize === 'number' ? snap.prevSize : measureContentBytes(snap.prevContent || ''),
+        created: snap.prevCreated || (existing?.created ?? Date.now()),
+        modified: snap.prevModified || Date.now()
+      };
+      if (snap.prevAppAssociation) {
+        nextFile.appAssociation = snap.prevAppAssociation;
+      }
+      parentDir.children[fileName] = nextFile;
+      parentDir.modified = Date.now();
+      touchedPaths.add(norm);
+      changed = true;
+    }
+
+    // 4. Restore pre-existing files/folders deleted or moved out by this app
+    for (const [origPath, delSnap] of Object.entries(entry.deletedNodes || {})) {
+      const norm = origPath.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
+      if (!norm || !delSnap?.node) continue;
+
+      // Clean matching trashed clone created by that app delete if still in Home/Trash
+      const trashDir = this.getNode('Home/Trash');
+      if (trashDir && trashDir.type === 'dir') {
+        for (const [tKey, tNode] of Object.entries(trashDir.children || {})) {
+          if ((tNode as any)?.originalPath === norm) {
+            delete trashDir.children[tKey];
+            trashDir.modified = Date.now();
+          }
+        }
+      }
+
+      const lastSlash = norm.lastIndexOf('/');
+      const parentPath = lastSlash > 0 ? norm.slice(0, lastSlash) : 'Home';
+      const nodeName = lastSlash > 0 ? norm.slice(lastSlash + 1) : norm;
+      const parentDir = this.ensureDirPathExists(parentPath);
+      if (!parentDir) continue;
+      const restored = structuredClone(delSnap.node) as any;
+      restored.name = nodeName;
+      delete restored.trashed;
+      delete restored.trashedAt;
+      delete restored.originalPath;
+      parentDir.children[nodeName] = restored;
+      parentDir.modified = Date.now();
+      touchedPaths.add(norm);
+      changed = true;
+    }
+
+    if (changed) {
+      this.saveLocal(true, true);
+      await this.syncToCloud(true);
+    }
+
+    return Array.from(touchedPaths);
   }
 }
 

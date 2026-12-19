@@ -14,6 +14,181 @@ import { syncStickyNotesCloudNow } from './stickyNotesApp.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
 import { getVmSandboxOs, isVmSandboxMode } from '../core/vmSandbox.ts';
+import { osConfirm } from '../core/osDialog.ts';
+import { marketService } from '../core/marketService.ts';
+
+let activeCleanupTab: 'files' | 'apps' = 'files';
+
+function buildCleanupPanelHTML(): string {
+  const autoDays = filesystem.getTrashAutoEmptyDays();
+  const largestFiles = filesystem.getLargestFiles(10);
+  const installedApps = marketService
+    .getInstalledIds()
+    .map((id) => marketService.getEntry(id))
+    .filter((e): e is NonNullable<typeof e> => Boolean(e))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+
+  const daysOptions: Array<{ value: 0 | 7 | 30; label: string }> = [
+    { value: 0, label: 'Off' },
+    { value: 7, label: '7 Days' },
+    { value: 30, label: '30 Days' }
+  ];
+
+  const rowsHtml = activeCleanupTab === 'files'
+    ? (largestFiles.length === 0
+      ? `<div class="py-5 text-center text-[11px] text-gray-400">No files saved yet.</div>`
+      : largestFiles.map((f) => `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-2 bg-white border border-gray-200/80 rounded-lg text-xs">
+            <div class="min-w-0 flex-1">
+              <div class="font-medium text-gray-800 truncate flex items-center gap-1.5">
+                <span class="truncate">${escapeHTML(f.name)}</span>
+                ${f.isTrash ? `<span class="text-[10px] text-rose-600 font-semibold shrink-0">Trash</span>` : ''}
+              </div>
+              <div class="text-[10px] text-gray-400 truncate">${escapeHTML(f.path)}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] font-semibold text-gray-700 tabular-nums">${escapeHTML(f.sizeFormatted)}</span>
+              <button type="button" data-path="${escapeHTML(f.path)}"
+                onclick="window.MashSettingsAppCtrl.deleteLargestFile(this.dataset.path, ${f.isTrash ? 'true' : 'false'})"
+                class="px-2 py-1 text-[10px] font-semibold rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition cursor-pointer whitespace-nowrap">
+                ${f.isTrash ? 'Purge' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        `).join(''))
+    : (installedApps.length === 0
+      ? `<div class="py-5 text-center text-[11px] text-gray-400">No Market apps installed.</div>`
+      : installedApps.map((app) => `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-2 bg-white border border-gray-200/80 rounded-lg text-xs">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <div class="w-7 h-7 ${escapeHTML(app.iconBg)} rounded-lg flex items-center justify-center text-white shrink-0">
+                <i data-lucide="${escapeHTML(app.icon)}" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="font-medium text-gray-800 truncate">${escapeHTML(app.name)}</div>
+                <div class="text-[10px] text-gray-400">${escapeHTML(app.category)}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="text-[11px] font-semibold text-gray-700 tabular-nums">${escapeHTML(app.sizeLabel)}</span>
+              <button type="button" onclick="window.MashSettingsAppCtrl.uninstallMarketAppFromSettings('${escapeHTML(app.id)}')"
+                class="px-2 py-1 text-[10px] font-semibold rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition cursor-pointer whitespace-nowrap">
+                Uninstall
+              </button>
+            </div>
+          </div>
+        `).join(''));
+
+  return `
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-200">
+      <div>
+        <div class="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-600"></i>
+          <span>Storage Cleanup &amp; Auto-Empty</span>
+        </div>
+        <div class="text-[11px] text-gray-500">Quickly remove large files or apps and automatically purge old Trash items.</div>
+      </div>
+      <div class="flex items-center gap-1.5 text-[11px]">
+        <span class="text-gray-600 font-medium whitespace-nowrap">Trash auto-empty:</span>
+        <div class="inline-flex rounded-lg border border-gray-200 bg-white overflow-hidden">
+          ${daysOptions.map((opt) => `
+            <button type="button" onclick="window.MashSettingsAppCtrl.setTrashAutoEmpty(${opt.value})"
+              class="px-2 py-1 text-[10px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                autoDays === opt.value
+                  ? 'bg-blue-600 text-white'
+                  : 'text-gray-600 hover:bg-gray-100'
+              }">
+              ${opt.label}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+
+    <div class="flex items-center justify-between gap-2">
+      <div class="inline-flex rounded-lg border border-gray-200 bg-white overflow-hidden">
+        <button type="button" onclick="window.MashSettingsAppCtrl.setCleanupTab('files')"
+          class="px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${activeCleanupTab === 'files' ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}">
+          Largest Files (${largestFiles.length})
+        </button>
+        <button type="button" onclick="window.MashSettingsAppCtrl.setCleanupTab('apps')"
+          class="px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${activeCleanupTab === 'apps' ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}">
+          Installed Apps (${installedApps.length})
+        </button>
+      </div>
+      <button type="button" onclick="window.MashSettingsAppCtrl.emptyTrashFromSettings()"
+        class="px-2.5 py-1 bg-white hover:bg-rose-50 border border-gray-200 hover:border-rose-300 text-gray-700 hover:text-rose-700 rounded-lg text-[11px] font-semibold transition cursor-pointer">
+        Empty Trash Now
+      </button>
+    </div>
+
+    <div class="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+      ${rowsHtml}
+    </div>
+  `;
+}
+
+function buildStorageWidgetHTML(): string {
+  const b = filesystem.getStorageBreakdown();
+  const minDisplayPct = b.totalSizeBytes > 0 && b.percentUsed < 1.5 ? 1.5 : b.percentUsed;
+  const nonZeroCats = b.categories.filter(c => c.bytes > 0);
+  const segmentsHtml = nonZeroCats.map(c => {
+    const share = b.totalSizeBytes > 0 ? (c.bytes / b.totalSizeBytes) * minDisplayPct : 0;
+    return `<div class="h-full ${c.colorClass} transition-all" style="width:${share.toFixed(2)}%" title="${escapeHTML(c.label)}: ${escapeHTML(c.sizeFormatted)} (${c.count} files)"></div>`;
+  }).join('');
+
+  const alertHtml = (b.isWarning || b.isFull)
+    ? `
+      <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border text-xs ${b.isFull ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-900'}">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 ${b.isFull ? 'text-rose-600' : 'text-amber-600'}"></i>
+          <span><strong>${b.isFull ? 'Storage limit reached' : 'Approaching 10 GB limit'}</strong> — ${escapeHTML(b.sizeFormatted)} used (${escapeHTML(b.remainingFormatted)} free).</span>
+        </div>
+        ${b.trash.bytes > 0 ? `
+          <button type="button" onclick="window.MashSettingsAppCtrl.emptyTrashFromSettings()"
+            class="px-2.5 py-1 bg-white border rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition ${b.isFull ? 'border-rose-300 text-rose-800 hover:bg-rose-100' : 'border-amber-300 text-amber-800 hover:bg-amber-100'}">
+            Empty Trash (${escapeHTML(b.trash.sizeFormatted)})
+          </button>
+        ` : ''}
+      </div>
+    `
+    : '';
+
+  return `
+    ${alertHtml}
+    <div class="flex items-center justify-between text-xs gap-2">
+      <div class="font-semibold text-gray-800">Account Storage Quota</div>
+      <div class="tabular-nums font-semibold ${b.isFull ? 'text-rose-600' : b.isWarning ? 'text-amber-700' : 'text-gray-700'}">
+        ${escapeHTML(b.sizeFormatted)} of ${escapeHTML(b.maxFormatted)} used
+      </div>
+    </div>
+    <div class="relative w-full h-3 bg-gray-200 rounded-full overflow-hidden flex" title="${b.percentUsed.toFixed(1)}% of ${escapeHTML(b.maxFormatted)} used">
+      ${segmentsHtml}
+      <span class="absolute top-0 bottom-0 w-px bg-gray-500/50" style="left:90%" title="9 GB warning threshold"></span>
+    </div>
+    <div class="flex items-center justify-between text-[11px] text-gray-500 tabular-nums">
+      <span>${b.percentUsed.toFixed(1)}% used · 9 GB warning threshold</span>
+      <span>${escapeHTML(b.remainingFormatted)} free of ${escapeHTML(b.maxFormatted)}</span>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
+      ${b.categories.map(c => {
+        const unit = c.key === 'apps'
+          ? (c.count === 1 ? 'app' : 'apps')
+          : (c.count === 1 ? 'file' : 'files');
+        return `
+        <div class="p-2 bg-white border border-gray-200/80 rounded-lg">
+          <div class="flex items-center gap-1.5 text-[11px] text-gray-600">
+            <span class="w-2 h-2 rounded-full shrink-0 ${c.dotClass}"></span>
+            <span class="truncate font-medium">${escapeHTML(c.label)}</span>
+          </div>
+          <div class="mt-1 text-xs font-bold text-gray-900 tabular-nums">${escapeHTML(c.sizeFormatted)}</div>
+          <div class="text-[10px] text-gray-400 tabular-nums">${c.count} ${unit}</div>
+        </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
 
 export const settingsApp: AppDefinition = {
   id: 'settings',
@@ -60,8 +235,8 @@ export const settingsApp: AppDefinition = {
         <!-- Settings Sidebar -->
         <div class="w-56 bg-gray-50 border-r border-gray-200 p-3 space-y-1 select-none overflow-y-auto">
           <div class="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 py-1">Preferences</div>
-          <button onclick="window.MashSettingsAppCtrl.switchTab('account')" id="set-tab-account"
-            class="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 bg-blue-100/80 text-blue-900 transition cursor-pointer">
+          <button onclick="window.MashSettingsAppCtrl.switchTab('account')" id="set-tab-account" data-set-active="true"
+            class="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 transition cursor-pointer">
             <i data-lucide="user" class="w-4 h-4"></i>
             <span>Account</span>
           </button>
@@ -326,39 +501,75 @@ export const settingsApp: AppDefinition = {
                     <span class="text-[10px] font-semibold ${settings.theme === 'light' ? 'text-slate-800' : 'text-white/90'}">Glass Window Preview</span>
                     <span class="text-[10px] font-mono tabular-nums ${settings.theme === 'light' ? 'text-slate-500' : 'text-white/60'}" id="tb-preview-meta">${Math.round(settings.blurIntensity)}px · ${Math.round(settings.glassOpacity * 100)}%</span>
                   </div>
-                  <div class="p-3 flex items-center justify-between gap-3">
-                    <div class="text-[11px] ${settings.theme === 'light' ? 'text-slate-700' : 'text-slate-200'}">
-                      Live window surface &amp; accent tint
+                  <div class="p-3 space-y-2.5">
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="text-[11px] ${settings.theme === 'light' ? 'text-slate-700' : 'text-slate-200'}">
+                        Live window surface &amp; accent tint
+                      </div>
+                      <button id="tb-preview-cta" type="button"
+                        class="px-2.5 py-1 rounded-lg text-[10px] font-semibold text-white shrink-0 shadow-xs"
+                        style="background-color: ${escapeHTML(settings.accentColor)};">
+                        Active Accent
+                      </button>
                     </div>
-                    <button id="tb-preview-cta" type="button"
-                      class="px-2.5 py-1 rounded-lg text-[10px] font-semibold text-white shrink-0 shadow-xs"
-                      style="background-color: ${escapeHTML(settings.accentColor)};">
-                      Active Accent
-                    </button>
+                    <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                      <div id="tb-preview-bar" class="h-full w-2/3 rounded-full transition-colors" style="background-color: ${escapeHTML(settings.accentColor)};"></div>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Accent Color Picker -->
-              <div class="space-y-2 pt-1">
-                <div class="flex items-center justify-between text-xs">
-                  <span class="font-semibold text-gray-700">Accent Color</span>
-                  <span id="tb-accent-hex-label" class="font-mono text-[11px] font-bold text-gray-700 uppercase tabular-nums">${escapeHTML(settings.accentColor)}</span>
+              <!-- Interactive Theme Accent Color Picker -->
+              <div class="space-y-3 pt-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <div>
+                    <span class="font-semibold text-gray-700">Theme Accent Color</span>
+                    <p class="text-[11px] text-gray-400">Applies across window focus rings, Start filters, Spotlight selection, and active controls</p>
+                  </div>
+                  <span id="tb-accent-hex-label" class="font-mono text-[11px] font-bold text-gray-700 uppercase tabular-nums shrink-0">${escapeHTML(settings.accentColor)}</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                  ${['#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#10b981', '#0ea5e9', '#f59e0b', '#ef4444'].map(hex => `
-                    <button type="button" onclick="window.MashSettingsAppCtrl.setAccentColor('${hex}')"
-                      title="Accent ${hex}"
-                      class="w-7 h-7 rounded-lg border-2 transition cursor-pointer active:scale-95 ${settings.accentColor.toLowerCase() === hex ? 'border-gray-900 scale-105' : 'border-white shadow-xs hover:scale-105'}"
-                      style="background-color: ${hex};"></button>
+                  ${[
+                    { hex: '#3b82f6', label: 'Cobalt Blue' },
+                    { hex: '#6366f1', label: 'Indigo' },
+                    { hex: '#8b5cf6', label: 'Violet' },
+                    { hex: '#ec4899', label: 'Rose Pink' },
+                    { hex: '#ef4444', label: 'Crimson' },
+                    { hex: '#f97316', label: 'Sunset Orange' },
+                    { hex: '#f59e0b', label: 'Amber Gold' },
+                    { hex: '#10b981', label: 'Emerald' },
+                    { hex: '#14b8a6', label: 'Teal' },
+                    { hex: '#0ea5e9', label: 'Sky Cyan' },
+                    { hex: '#84cc16', label: 'Lime Green' },
+                    { hex: '#64748b', label: 'Graphite Slate' }
+                  ].map(swatch => `
+                    <button type="button" data-accent-swatch="${swatch.hex}" onclick="window.MashSettingsAppCtrl.setAccentColor('${swatch.hex}')"
+                      title="${swatch.label} (${swatch.hex})"
+                      class="w-7 h-7 rounded-lg border-2 transition cursor-pointer active:scale-95 flex items-center justify-center ${settings.accentColor.toLowerCase() === swatch.hex ? 'border-gray-900 scale-110 ring-2 ring-offset-1 ring-gray-400' : 'border-white shadow-xs hover:scale-105'}"
+                      style="background-color: ${swatch.hex};">
+                      ${settings.accentColor.toLowerCase() === swatch.hex ? '<span class="w-1.5 h-1.5 rounded-full bg-white shadow"></span>' : ''}
+                    </button>
                   `).join('')}
-                  <label class="flex items-center space-x-1.5 ml-auto px-2.5 py-1 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer text-[11px] font-medium text-gray-700">
+                </div>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <label class="flex items-center space-x-2 px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 hover:bg-gray-100 cursor-pointer text-[11px] font-semibold text-gray-700">
                     <input type="color" id="tb-accent-color-input" value="${escapeHTML(settings.accentColor)}"
                       oninput="window.MashSettingsAppCtrl.previewAccentColor(this.value)"
                       onchange="window.MashSettingsAppCtrl.setAccentColor(this.value)"
                       class="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0" />
-                    <span>Custom</span>
+                    <span>Color Wheel</span>
                   </label>
+                  <div class="flex items-center space-x-1.5">
+                    <input type="text" id="tb-accent-hex-input" value="${escapeHTML(settings.accentColor.toUpperCase())}" maxlength="7" placeholder="#3B82F6"
+                      oninput="window.MashSettingsAppCtrl.onHexAccentInput(this.value)"
+                      onkeydown="if(event.key==='Enter'){ event.preventDefault(); window.MashSettingsAppCtrl.commitHexAccentInput(); }"
+                      class="w-24 px-2.5 py-1.5 rounded-xl border border-gray-200 bg-gray-50 font-mono text-xs font-semibold text-gray-800 uppercase outline-none focus:border-gray-400" />
+                    <button type="button" onclick="window.MashSettingsAppCtrl.commitHexAccentInput()"
+                      class="px-3 py-1.5 rounded-xl text-[11px] font-semibold text-white transition cursor-pointer shadow-xs"
+                      style="background-color: ${escapeHTML(settings.accentColor)};" id="tb-accent-apply-btn">
+                      Apply
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -656,16 +867,22 @@ export const settingsApp: AppDefinition = {
               <div class="grid grid-cols-3 gap-3">
                 <div class="p-3 bg-gray-50 border rounded-xl text-center">
                   <div class="text-[10px] text-gray-500 font-semibold uppercase">Total Files</div>
-                  <div class="text-xl font-bold text-blue-600">${metrics.totalFiles}</div>
+                  <div id="set-storage-total-files" class="text-xl font-bold text-blue-600 tabular-nums">${metrics.totalFiles}</div>
                 </div>
                 <div class="p-3 bg-gray-50 border rounded-xl text-center">
                   <div class="text-[10px] text-gray-500 font-semibold uppercase">Folders</div>
-                  <div class="text-xl font-bold text-emerald-600">${metrics.totalFolders}</div>
+                  <div id="set-storage-total-folders" class="text-xl font-bold text-emerald-600 tabular-nums">${metrics.totalFolders}</div>
                 </div>
                 <div class="p-3 bg-gray-50 border rounded-xl text-center">
                   <div class="text-[10px] text-gray-500 font-semibold uppercase">Used Space</div>
-                  <div class="text-xl font-bold text-purple-600">${metrics.sizeFormatted}</div>
+                  <div id="set-storage-used-space" class="text-xl font-bold text-purple-600 tabular-nums">${metrics.sizeFormatted}</div>
                 </div>
+              </div>
+              <div id="set-storage-widget" class="p-3.5 bg-gray-50 border rounded-xl space-y-2.5">
+                ${buildStorageWidgetHTML()}
+              </div>
+              <div id="set-storage-cleanup" class="p-3.5 bg-gray-50 border rounded-xl space-y-3">
+                ${buildCleanupPanelHTML()}
               </div>
               <div class="flex space-x-2 pt-1">
                 <button onclick="window.MashSettingsAppCtrl.syncFilesToCloud()"
@@ -944,7 +1161,7 @@ export const settingsApp: AppDefinition = {
                 </div>
                 <input id="set-bg-sync-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleBackgroundSync(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
               </label>
-              <label class="flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
+              <label id="set-atlas-voice-row" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
                 <div>
                   <div class="font-semibold text-gray-900">Atlas AI Voice System (All OS Launchers)</div>
                   <div class="text-[10px] text-gray-500">Enable or disable the Atlas AI Voice waves bar &amp; live voice assistant across MashOS, Windows 11, and macOS</div>
@@ -1098,6 +1315,7 @@ export const settingsApp: AppDefinition = {
 
       switchTab(tab: string) {
         document.querySelectorAll('#mash-settings-main [id^="set-tab-"]').forEach(btn => {
+          btn.removeAttribute('data-set-active');
           btn.className = "w-full text-left px-3 py-2 rounded-xl text-xs text-gray-700 hover:bg-gray-100 transition cursor-pointer flex items-center space-x-2.5";
         });
         document.querySelectorAll('#mash-settings-main [id^="set-pane-"]').forEach(pane => {
@@ -1106,12 +1324,99 @@ export const settingsApp: AppDefinition = {
 
         const activeBtn = document.getElementById(`set-tab-${tab}`);
         const activePane = document.getElementById(`set-pane-${tab}`);
-        if (activeBtn) activeBtn.className = "w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 bg-blue-100/80 text-blue-900 transition cursor-pointer";
+        if (activeBtn) {
+          activeBtn.setAttribute('data-set-active', 'true');
+          activeBtn.className = "w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center space-x-2.5 transition cursor-pointer";
+        }
         if (activePane) activePane.classList.remove('hidden');
         if (tab === 'notifications') {
           void this.refreshNotificationsPane();
+        } else if (tab === 'cloud') {
+          this.refreshStorageQuotaUI();
         }
         refreshIcons(document.getElementById('mash-settings-main'));
+      },
+
+      refreshStorageQuotaUI() {
+        const m = filesystem.getTotalStorageMetrics();
+        const filesEl = document.getElementById('set-storage-total-files');
+        const foldersEl = document.getElementById('set-storage-total-folders');
+        const usedEl = document.getElementById('set-storage-used-space');
+        const widgetEl = document.getElementById('set-storage-widget');
+        const cleanupEl = document.getElementById('set-storage-cleanup');
+        if (filesEl) filesEl.textContent = String(m.totalFiles);
+        if (foldersEl) foldersEl.textContent = String(m.totalFolders);
+        if (usedEl) usedEl.textContent = m.sizeFormatted;
+        if (widgetEl) {
+          widgetEl.innerHTML = buildStorageWidgetHTML();
+          refreshIcons(widgetEl);
+        }
+        if (cleanupEl) {
+          cleanupEl.innerHTML = buildCleanupPanelHTML();
+          refreshIcons(cleanupEl);
+        }
+      },
+
+      setTrashAutoEmpty(days: 0 | 7 | 30) {
+        filesystem.setTrashAutoEmptyDays(days);
+        this.refreshStorageQuotaUI();
+        notifications.add(
+          'Trash Auto-Empty Updated',
+          days === 0 ? 'Automatic Trash cleanup is turned off.' : `Items in Trash older than ${days} days will be emptied automatically.`,
+          'info',
+          { appId: 'settings' }
+        );
+      },
+
+      setCleanupTab(tab: 'files' | 'apps') {
+        activeCleanupTab = tab;
+        const cleanupEl = document.getElementById('set-storage-cleanup');
+        if (cleanupEl) {
+          cleanupEl.innerHTML = buildCleanupPanelHTML();
+          refreshIcons(cleanupEl);
+        }
+      },
+
+      async deleteLargestFile(path: string, isTrash: boolean) {
+        const confirmed = await osConfirm({
+          title: isTrash ? 'Delete Permanently?' : 'Move File to Trash?',
+          message: isTrash
+            ? `Permanently delete "${path}" to free space immediately?`
+            : `Move "${path}" to Trash? You can empty Trash afterward to reclaim its space immediately.`,
+          confirmText: isTrash ? 'Delete Permanently' : 'Move to Trash',
+          danger: true
+        });
+        if (!confirmed) return;
+        await filesystem.deleteItemAndSync(path, !isTrash);
+        this.refreshStorageQuotaUI();
+        (window as any).MashFilesUI?.refresh?.();
+      },
+
+      async uninstallMarketAppFromSettings(appId: string) {
+        const entry = marketService.getEntry(appId);
+        if (!entry) return;
+        const confirmed = await osConfirm({
+          title: `Uninstall ${entry.name}?`,
+          message: `Remove ${entry.name}, free ${entry.sizeLabel} from your account quota, and revert all changes and files created by this app?`,
+          confirmText: 'Uninstall',
+          danger: true
+        });
+        if (!confirmed) return;
+        await marketService.uninstall(appId);
+        this.refreshStorageQuotaUI();
+      },
+
+      async emptyTrashFromSettings() {
+        const confirmed = await osConfirm({
+          title: 'Empty Trash?',
+          message: 'Permanently delete all items in Trash to free up storage space?',
+          confirmText: 'Empty Trash',
+          danger: true
+        });
+        if (!confirmed) return;
+        await filesystem.emptyTrash();
+        this.refreshStorageQuotaUI();
+        notifications.add('Trash Emptied', 'Freed space is now available in your 10 GB account quota.', 'success', { appId: 'settings' });
       },
 
       async refreshNotificationsPane() {
@@ -1183,6 +1488,8 @@ export const settingsApp: AppDefinition = {
         if (restoreEl) restoreEl.checked = backgroundRuntime.isRestoreWorkspaceEnabled();
         const syncEl = document.getElementById('set-bg-sync-toggle') as HTMLInputElement | null;
         if (syncEl) syncEl.checked = backgroundRuntime.isBackgroundSyncEnabled();
+        const voiceRow = document.getElementById('set-atlas-voice-row');
+        if (voiceRow) voiceRow.classList.toggle('hidden', !(window as any).MarketSvc?.isInstalled?.('atlas'));
         const voiceEl = document.getElementById('set-atlas-voice-toggle') as HTMLInputElement | null;
         if (voiceEl) voiceEl.checked = (window as any).AtlasVoice?.isSystemEnabled?.() !== false;
         const syncLastEl = document.getElementById('set-bg-sync-last');
@@ -1646,9 +1953,13 @@ export const settingsApp: AppDefinition = {
       updateThemeBuilderPreviewDom() {
         const previewWin = document.getElementById('tb-preview-window');
         const previewCta = document.getElementById('tb-preview-cta');
+        const previewBar = document.getElementById('tb-preview-bar');
         const previewAmbient = document.getElementById('tb-preview-ambient');
         const previewMeta = document.getElementById('tb-preview-meta');
         const accentLabel = document.getElementById('tb-accent-hex-label');
+        const colorInput = document.getElementById('tb-accent-color-input') as HTMLInputElement | null;
+        const hexInput = document.getElementById('tb-accent-hex-input') as HTMLInputElement | null;
+        const applyBtn = document.getElementById('tb-accent-apply-btn');
         const blurLabel = document.getElementById('tb-blur-value-label');
         const opacityLabel = document.getElementById('tb-opacity-value-label');
         const blurPx = Math.round(settings.blurIntensity);
@@ -1662,6 +1973,18 @@ export const settingsApp: AppDefinition = {
         }
         if (previewCta) {
           previewCta.style.backgroundColor = settings.accentColor;
+        }
+        if (previewBar) {
+          previewBar.style.backgroundColor = settings.accentColor;
+        }
+        if (applyBtn) {
+          applyBtn.style.backgroundColor = settings.accentColor;
+        }
+        if (colorInput && colorInput.value.toLowerCase() !== settings.accentColor.toLowerCase()) {
+          colorInput.value = settings.accentColor;
+        }
+        if (hexInput && document.activeElement !== hexInput) {
+          hexInput.value = settings.accentColor.toUpperCase();
         }
         if (previewAmbient) {
           previewAmbient.style.background = `radial-gradient(circle at 22% 30%, ${settings.accentColor}, transparent 55%), radial-gradient(circle at 82% 72%, #38bdf8, transparent 50%)`;
@@ -1685,13 +2008,39 @@ export const settingsApp: AppDefinition = {
         this.updateThemeBuilderPreviewDom();
       },
 
+      onHexAccentInput(raw: string) {
+        const cleaned = raw.trim().startsWith('#') ? raw.trim() : `#${raw.trim()}`;
+        if (/^#[0-9a-fA-F]{6}$/.test(cleaned)) {
+          this.previewAccentColor(cleaned);
+        }
+      },
+
+      commitHexAccentInput() {
+        const hexInput = document.getElementById('tb-accent-hex-input') as HTMLInputElement | null;
+        if (!hexInput) return;
+        let val = hexInput.value.trim();
+        if (!val.startsWith('#')) val = `#${val}`;
+        if (/^#[0-9a-fA-F]{3}$/.test(val)) {
+          val = `#${val[1]}${val[1]}${val[2]}${val[2]}${val[3]}${val[3]}`;
+        }
+        if (/^#[0-9a-fA-F]{6}$/.test(val)) {
+          this.setAccentColor(val.toLowerCase());
+        } else {
+          hexInput.value = settings.accentColor.toUpperCase();
+        }
+      },
+
       setAccentColor(hex: string) {
         settings.applyAccentColor(hex, true);
         const winBody = document.getElementById('win-body-settings');
         if (winBody) {
+          const paneContainer = document.getElementById('settings-pane-container');
+          const scrollTop = paneContainer?.scrollTop || 0;
           winBody.innerHTML = settingsApp.render();
           refreshIcons(winBody);
           this.switchTab('appearance');
+          const nextPane = document.getElementById('settings-pane-container');
+          if (nextPane) nextPane.scrollTop = scrollTop;
         }
       },
 
@@ -1844,5 +2193,23 @@ export const settingsApp: AppDefinition = {
     };
     (window as any).__mashSettingsFocusVerifyHandler = focusHandler;
     window.addEventListener('focus', focusHandler);
+
+    const existingStorageHandler = (window as any).__mashSettingsStorageHandler;
+    if (existingStorageHandler) {
+      window.removeEventListener('mashos_storage_changed', existingStorageHandler);
+      window.removeEventListener('mashos_cloud_synced', existingStorageHandler);
+      window.removeEventListener('mashos_bg_cloud_refreshed', existingStorageHandler);
+      window.removeEventListener('mashos_user_changed', existingStorageHandler);
+    }
+    const storageHandler = () => {
+      if (document.getElementById('set-storage-widget')) {
+        (window as any).MashSettingsAppCtrl?.refreshStorageQuotaUI?.();
+      }
+    };
+    (window as any).__mashSettingsStorageHandler = storageHandler;
+    window.addEventListener('mashos_storage_changed', storageHandler);
+    window.addEventListener('mashos_cloud_synced', storageHandler);
+    window.addEventListener('mashos_bg_cloud_refreshed', storageHandler);
+    window.addEventListener('mashos_user_changed', storageHandler);
   }
 };
