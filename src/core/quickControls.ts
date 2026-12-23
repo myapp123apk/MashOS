@@ -1,7 +1,6 @@
 // MashOS Taskbar System Tray Quick Controls Enhancement
 // Adds per-app volume mixer, brightness control, Voice Memo mini-player, and active background tasks
 import { soundSystem } from './soundSystem.ts';
-import { voiceMemoService } from './voiceMemoService.ts';
 import { escapeHTML, refreshIcons } from './utils.ts';
 
 class QuickControlsManager {
@@ -15,7 +14,6 @@ class QuickControlsManager {
     this.mounted = true;
     this.injectEnhancedSections();
 
-    voiceMemoService.subscribe(() => this.refreshDynamicSections());
     soundSystem.subscribe(() => this.refreshDynamicSections());
     window.addEventListener('mashos_wm_changed', () => this.refreshDynamicSections());
     setInterval(() => {
@@ -37,7 +35,7 @@ class QuickControlsManager {
     if (label) label.innerText = `${clamped}%`;
   }
 
-  public setChannelVolume(channel: 'sfx' | 'media' | 'voice', val: number) {
+  public setChannelVolume(channel: 'sfx' | 'media', val: number) {
     const v = Math.max(0, Math.min(1, Number(val)));
     if (channel === 'sfx') {
       this.sfxVolume = v;
@@ -48,10 +46,6 @@ class QuickControlsManager {
       this.mediaVolume = v;
       soundSystem.setVolume(v);
       const lbl = document.getElementById('qc-media-lbl');
-      if (lbl) lbl.innerText = `${Math.round(v * 100)}%`;
-    } else if (channel === 'voice') {
-      voiceMemoService.setVolume(v);
-      const lbl = document.getElementById('qc-voice-lbl');
       if (lbl) lbl.innerText = `${Math.round(v * 100)}%`;
     }
   }

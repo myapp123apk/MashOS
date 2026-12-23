@@ -1,4 +1,5 @@
 import { filesystem } from '../core/filesystem.ts';
+import { compileMashScript } from '../core/mashScriptEngine.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, isSafeHttpUrl, isSafeImageUrl } from '../core/utils.ts';
 
@@ -195,22 +196,35 @@ export const textViewerApp: AppDefinition = {
     const isHtml = file.name.endsWith('.html');
     const isMd = file.name.endsWith('.md');
     const isJson = file.name.endsWith('.json');
+    const isMsh = file.name.toLowerCase().endsWith('.msh');
 
-    let formattedContent = file.content;
+    let formattedContent = file.content || '';
     if (isJson) {
       try {
         formattedContent = JSON.stringify(JSON.parse(file.content), null, 2);
       } catch { /* keep as is */ }
     }
 
+    const mshCompiled = isMsh ? compileMashScript(String(file.content || '')) : null;
+
     return `
       <div class="flex flex-col h-full bg-gray-900 text-gray-100 font-mono-mash text-xs">
-        <div class="h-9 px-3 bg-gray-800 border-b border-gray-700 flex items-center justify-between">
-          <div class="flex items-center space-x-2 truncate">
-            <i data-lucide="${isMd ? 'file-text' : 'file-code'}" class="w-4 h-4 text-blue-400"></i>
+        <div class="h-9 px-3 bg-gray-800 border-b border-gray-700 flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-2 truncate min-w-0">
+            <i data-lucide="${isMd ? 'file-text' : 'file-code'}" class="w-4 h-4 text-blue-400 shrink-0"></i>
             <span class="font-semibold text-white truncate">${escapeHTML(file.name)}</span>
           </div>
-          <div class="flex items-center space-x-2">
+          <div class="flex items-center space-x-1.5 shrink-0">
+            ${isMsh ? `
+              <div class="flex items-center gap-0.5 p-0.5 rounded bg-gray-900 border border-gray-700">
+                <button id="msh-tv-btn-source" type="button" onclick="window.TextViewerCtrl.setMshView('source')" class="px-2 py-0.5 rounded bg-emerald-600/30 text-emerald-300 text-[10px] font-medium cursor-pointer whitespace-nowrap">Source</button>
+                <button id="msh-tv-btn-compiled" type="button" onclick="window.TextViewerCtrl.setMshView('compiled')" class="px-2 py-0.5 rounded text-gray-400 hover:text-white text-[10px] cursor-pointer whitespace-nowrap">Compiled Code</button>
+                <button id="msh-tv-btn-ast" type="button" onclick="window.TextViewerCtrl.setMshView('ast')" class="px-2 py-0.5 rounded text-gray-400 hover:text-white text-[10px] cursor-pointer whitespace-nowrap">AST JSON</button>
+              </div>
+              <button type="button" onclick="window.TextViewerCtrl.runMsh()" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-semibold transition cursor-pointer whitespace-nowrap">
+                Run App
+              </button>
+            ` : ''}
             ${isHtml ? `
               <button onclick="window.TextViewerCtrl.togglePreview()" class="px-2.5 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-[11px] cursor-pointer">
                 Toggle Safe Preview
@@ -221,15 +235,45 @@ export const textViewerApp: AppDefinition = {
                 Toggle Markdown Preview
               </button>
             ` : ''}
-            <button onclick="window.MashCore.apps.open('notes')" class="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-[11px] transition cursor-pointer">
-              Edit in Notes
-            </button>
+            ${isMsh ? `
+              <button type="button" onclick="window.TextViewerCtrl.editInStudio()" class="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-[11px] transition cursor-pointer whitespace-nowrap">
+                Edit in Studio
+              </button>
+            ` : `
+              <button onclick="window.MashCore.apps.open('notes')" class="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-[11px] transition cursor-pointer">
+                Edit in Notes
+              </button>
+            `}
           </div>
         </div>
+
+        ${isMsh && mshCompiled ? `
+          <div class="px-3 py-1.5 bg-gray-950/70 border-b border-gray-800 text-[10px] text-gray-400 font-mono tabular-nums flex items-center justify-between gap-2">
+            <span>MashScript · ${mshCompiled.summary.commands} commands · ${mshCompiled.summary.elements} elements · ${mshCompiled.summary.variables.length} vars · ${mshCompiled.summary.events} events</span>
+            <span>${mshCompiled.summary.errors} errors · ${mshCompiled.summary.warnings} warnings</span>
+          </div>
+        ` : ''}
 
         <div class="flex-1 flex overflow-hidden relative">
           <!-- Source Code View -->
           <pre id="text-viewer-source" class="flex-1 p-4 overflow-auto whitespace-pre-wrap leading-relaxed select-text text-emerald-300 font-mono-mash">${escapeHTML(formattedContent)}</pre>
+          ${isMsh && mshCompiled ? `
+            <!-- Compiled MashScript Output View -->
+            <div id="text-viewer-msh-compiled" class="hidden flex-1 overflow-auto p-4 select-text bg-[#070b12] space-y-3">
+              ${mshCompiled.parse.diagnostics.length > 0 ? `
+                <div class="space-y-1 pb-2 border-b border-white/10">
+                  ${mshCompiled.parse.diagnostics.map((d) => `
+                    <div class="px-2.5 py-1.5 rounded border text-[11px] ${
+                      d.level === 'error' ? 'bg-rose-950/30 border-rose-500/30 text-rose-200' : 'bg-amber-950/25 border-amber-500/30 text-amber-200'
+                    }">Line ${d.line}: ${escapeHTML(d.message)}${d.hint ? ` (${escapeHTML(d.hint)})` : ''}</div>
+                  `).join('')}
+                </div>
+              ` : ''}
+              <pre class="whitespace-pre-wrap leading-relaxed text-sky-200 font-mono-mash">${escapeHTML(mshCompiled.pseudoCode)}</pre>
+            </div>
+            <!-- Compiled AST JSON View -->
+            <pre id="text-viewer-msh-ast" class="hidden flex-1 p-4 overflow-auto whitespace-pre leading-relaxed select-text text-amber-200 bg-[#070b12] font-mono-mash">${escapeHTML(mshCompiled.astJson)}</pre>
+          ` : ''}
           <!-- Markdown Rendered Preview (hidden by default) -->
           <div id="text-viewer-md" class="hidden flex-1 p-6 overflow-auto bg-white text-gray-800 font-sans leading-relaxed text-sm select-text"></div>
           <!-- HTML Safe Preview Iframe (hidden by default) -->
@@ -243,6 +287,43 @@ export const textViewerApp: AppDefinition = {
     (window as any).TextViewerCtrl = {
       isPreview: false,
       isMdPreview: false,
+      mshView: 'source' as 'source' | 'compiled' | 'ast',
+      setMshView(mode: 'source' | 'compiled' | 'ast') {
+        this.mshView = mode;
+        const srcEl = document.getElementById('text-viewer-source');
+        const compEl = document.getElementById('text-viewer-msh-compiled');
+        const astEl = document.getElementById('text-viewer-msh-ast');
+        srcEl?.classList.toggle('hidden', mode !== 'source');
+        compEl?.classList.toggle('hidden', mode !== 'compiled');
+        astEl?.classList.toggle('hidden', mode !== 'ast');
+
+        const setBtn = (id: string, active: boolean) => {
+          const btn = document.getElementById(id);
+          if (!btn) return;
+          btn.className = active
+            ? 'px-2 py-0.5 rounded bg-emerald-600/30 text-emerald-300 text-[10px] font-medium cursor-pointer whitespace-nowrap'
+            : 'px-2 py-0.5 rounded text-gray-400 hover:text-white text-[10px] cursor-pointer whitespace-nowrap';
+        };
+        setBtn('msh-tv-btn-source', mode === 'source');
+        setBtn('msh-tv-btn-compiled', mode === 'compiled');
+        setBtn('msh-tv-btn-ast', mode === 'ast');
+      },
+      runMsh() {
+        if (!file) return;
+        (window as any).MashScriptRuntime?.launch?.(String(file.content || ''), {
+          filePath: file.path,
+          fileName: file.name
+        });
+      },
+      editInStudio() {
+        if (!file?.path) {
+          (window as any).MashCore?.apps?.open('codeeditor');
+          return;
+        }
+        (window as any).MashCodePending = { path: file.path, test: false };
+        (window as any).MashCore?.apps?.open('codeeditor');
+        setTimeout(() => (window as any).MashCodeCtrl?.openFile?.(file.path), 80);
+      },
       togglePreview() {
         this.isPreview = !this.isPreview;
         const srcEl = document.getElementById('text-viewer-source');

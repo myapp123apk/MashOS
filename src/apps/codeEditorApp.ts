@@ -4,6 +4,14 @@ import { appChangeTracker } from '../core/appChangeTracker.ts';
 import { notifications } from '../core/notifications.ts';
 import { osPrompt } from '../core/osDialog.ts';
 import { runPythonScript, runPythonTests, terminateAllPythonWorkers, warmupPythonRuntime } from '../core/pythonRunner.ts';
+import {
+  MASHSCRIPT_TEMPLATES,
+  compileMashScript,
+  mountMashScriptInto,
+  parseMashScript,
+  type MashScriptSession
+} from '../core/mashScriptEngine.ts';
+import { launchMashScriptWindow } from './mashScriptApp.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
 
@@ -46,23 +54,29 @@ export const codeEditorApp: AppDefinition = {
               <span>New</span>
             </button>
             <button onclick="window.MashCodeCtrl.newPythonFile()" title="New Python (.py) File"
-              class="px-2 py-1 bg-sky-900/50 hover:bg-sky-800/70 text-sky-300 border border-sky-500/30 rounded flex items-center space-x-1 transition cursor-pointer font-semibold">
+              class="px-2 py-1 bg-sky-900/50 hover:bg-sky-800/70 text-sky-300 border border-sky-500/30 rounded flex items-center space-x-1 transition cursor-pointer font-semibold whitespace-nowrap shrink-0">
               <i data-lucide="file-code" class="w-3.5 h-3.5"></i>
               <span>+ .py</span>
             </button>
+            <button onclick="window.MashCodeCtrl.newMashScriptFile()" title="New MashScript (.msh) App"
+              class="px-2 py-1 bg-emerald-900/50 hover:bg-emerald-800/70 text-emerald-300 border border-emerald-500/30 rounded flex items-center space-x-1 transition cursor-pointer font-semibold whitespace-nowrap shrink-0">
+              <i data-lucide="terminal-square" class="w-3.5 h-3.5"></i>
+              <span>+ .msh</span>
+            </button>
             <button onclick="window.MashCodeCtrl.openFileDialog()" title="Open from Filesystem"
-              class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded flex items-center space-x-1 transition cursor-pointer">
+              class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded flex items-center space-x-1 transition cursor-pointer whitespace-nowrap shrink-0">
               <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
               <span>Open</span>
             </button>
             <button onclick="window.MashCodeCtrl.saveActiveTab()" title="Save (Ctrl+S)"
-              class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white font-medium rounded flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              class="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white font-medium rounded flex items-center space-x-1 transition cursor-pointer shadow-xs whitespace-nowrap shrink-0">
               <i data-lucide="save" class="w-3.5 h-3.5"></i>
               <span>Save</span>
             </button>
 
             <select id="code-lang-select" onchange="window.MashCodeCtrl.setActiveLanguage(this.value)" title="Active Language"
               class="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-[11px] font-mono outline-none cursor-pointer">
+              <option value="mashscript">MashScript (.msh)</option>
               <option value="python">Python</option>
               <option value="javascript">JavaScript</option>
               <option value="typescript">TypeScript</option>
@@ -151,19 +165,19 @@ export const codeEditorApp: AppDefinition = {
                 <!-- Drawer View Tabs -->
                 <div class="flex items-center space-x-1 ml-2 bg-slate-950/60 p-0.5 rounded border border-slate-800">
                   <button id="code-tab-btn-suite" onclick="window.MashCodeCtrl.switchDrawerTab('suite')"
-                    class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer">
-                    🧪 Test Suite
+                    class="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer whitespace-nowrap shrink-0">
+                    Test Suite
                   </button>
                   <button id="code-tab-btn-logs" onclick="window.MashCodeCtrl.switchDrawerTab('logs')"
-                    class="px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-white cursor-pointer">
-                    📋 Output Logs
+                    class="px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-white cursor-pointer whitespace-nowrap shrink-0">
+                    Output Logs
                   </button>
                 </div>
               </div>
               <div class="flex items-center space-x-2">
-                <button onclick="window.MashCodeCtrl.runTest()" class="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer flex items-center space-x-1">
+                <button onclick="window.MashCodeCtrl.runTest()" class="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer flex items-center space-x-1 whitespace-nowrap shrink-0">
                   <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-                  <span>Re-test</span>
+                  <span>Re-run</span>
                 </button>
                 <button onclick="window.MashCodeCtrl.clearTestLogs()" class="text-slate-400 hover:text-white cursor-pointer">
                   Clear
@@ -174,13 +188,13 @@ export const codeEditorApp: AppDefinition = {
               </div>
             </div>
 
-            <!-- Drawer Content: Split Logs, Suite View & Live Sandbox -->
+            <!-- Drawer Content: Split Logs, Suite View, MashScript Guide & Live Sandbox -->
             <div class="flex-1 flex overflow-hidden relative">
               <!-- Structured Test Suite Results Panel -->
               <div class="flex-1 overflow-y-auto p-3 space-y-2 select-text bg-[#090d16]" id="code-test-suite-view">
                 <div class="text-slate-500 italic text-[11px] py-6 text-center space-y-2">
-                  <div>Click <strong class="text-emerald-400 font-mono">Run & Test</strong> (or press F5) to execute Python code & unit tests.</div>
-                  <div class="text-[10px] text-slate-500">Supports <span class="text-sky-400 font-mono">def test_*():</span>, <span class="text-amber-400 font-mono">unittest.TestCase</span>, and <span class="text-emerald-400 font-mono">assert</span> statements.</div>
+                  <div>Click <strong class="text-emerald-400 font-mono">Run &amp; Test</strong> (or press F5) to run MashScript (.msh) apps, Python scripts, or JS/HTML code.</div>
+                  <div class="text-[10px] text-slate-500">Try <span class="text-emerald-400 font-mono">+ .msh</span> for a beginner-friendly Hello World app in one language.</div>
                 </div>
               </div>
 
@@ -229,10 +243,12 @@ export const codeEditorApp: AppDefinition = {
       tabs: [] as EditorTab[],
       activeTabId: '',
       showPreview: false,
+      mashPreviewMode: 'preview' as 'preview' | 'compiled' | 'ast',
       showTestDrawer: false,
       testLogs: [] as TestLog[],
       _activeSandboxCleanup: null as (() => void) | null,
       _activeWorkerTimer: null as ReturnType<typeof setTimeout> | null,
+      _activeMashPreviewSession: null as MashScriptSession | null,
 
       async init() {
         if ((window as any).MashCodePending) {
@@ -372,6 +388,7 @@ export const codeEditorApp: AppDefinition = {
         tab.language = lang;
         if (!tab.path) {
           const extMap: Record<string, string> = {
+            mashscript: 'msh',
             python: 'py',
             javascript: 'js',
             typescript: 'ts',
@@ -550,6 +567,29 @@ export const codeEditorApp: AppDefinition = {
         );
       },
 
+      newMashScriptFile() {
+        const tpl = MASHSCRIPT_TEMPLATES.hello;
+        this.addTab(`app_${this.tabs.length + 1}.msh`, '', tpl.code, 'mashscript');
+        if (!this.showPreview) {
+          this.togglePreview();
+        } else {
+          this.renderPreview();
+        }
+      },
+
+      setMashPreviewMode(mode: 'preview' | 'compiled' | 'ast') {
+        this.mashPreviewMode = mode;
+        if (!this.showPreview) {
+          this.togglePreview();
+        } else {
+          this.renderPreview();
+        }
+      },
+
+      openMashScriptLearn() {
+        (window as any).MashCore?.apps?.open('mashscriptlearn');
+      },
+
       openFileDialog() {
         const modal = document.getElementById('code-open-modal');
         const list = document.getElementById('code-modal-file-list');
@@ -632,21 +672,20 @@ export const codeEditorApp: AppDefinition = {
         const suiteBtn = document.getElementById('code-tab-btn-suite');
         const logsBtn = document.getElementById('code-tab-btn-logs');
 
-        if (tab === 'suite') {
-          suiteView?.classList.remove('hidden');
-          logsView?.classList.add('hidden');
-          suiteBtn?.classList.add('bg-emerald-600/30', 'text-emerald-300', 'border-emerald-500/30', 'font-semibold');
-          suiteBtn?.classList.remove('text-slate-400');
-          logsBtn?.classList.remove('bg-emerald-600/30', 'text-emerald-300', 'border-emerald-500/30', 'font-semibold');
-          logsBtn?.classList.add('text-slate-400');
-        } else {
-          suiteView?.classList.add('hidden');
-          logsView?.classList.remove('hidden');
-          logsBtn?.classList.add('bg-emerald-600/30', 'text-emerald-300', 'border-emerald-500/30', 'font-semibold');
-          logsBtn?.classList.remove('text-slate-400');
-          suiteBtn?.classList.remove('bg-emerald-600/30', 'text-emerald-300', 'border-emerald-500/30', 'font-semibold');
-          suiteBtn?.classList.add('text-slate-400');
-        }
+        const setActive = (btn: HTMLElement | null, active: boolean) => {
+          if (!btn) return;
+          if (active) {
+            btn.className = 'px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer whitespace-nowrap shrink-0';
+          } else {
+            btn.className = 'px-2 py-0.5 rounded text-[10px] font-medium text-slate-400 hover:text-white cursor-pointer whitespace-nowrap shrink-0';
+          }
+        };
+
+        suiteView?.classList.toggle('hidden', tab !== 'suite');
+        logsView?.classList.toggle('hidden', tab !== 'logs');
+
+        setActive(suiteBtn, tab === 'suite');
+        setActive(logsBtn, tab === 'logs');
       },
 
       insertPythonTestSuite() {
@@ -759,6 +798,64 @@ if __name__ == '__main__':
         const lang = tab.language.toLowerCase();
 
         this.addLog('info', `Starting execution test for "${tab.name}" [${lang.toUpperCase()}]`);
+
+        // 0. MASHSCRIPT (.msh) INTERPRETER & LIVE WINDOW RUNNER
+        if (lang === 'mashscript' || tab.name.toLowerCase().endsWith('.msh')) {
+          if (htmlPane) htmlPane.classList.add('hidden');
+          this.switchDrawerTab('suite');
+          const parsed = parseMashScript(code);
+          const dur = Math.round(performance.now() - startTime);
+          if (timeEl) timeEl.innerText = `${dur}ms`;
+
+          const errors = parsed.diagnostics.filter((d) => d.level === 'error');
+          const warnings = parsed.diagnostics.filter((d) => d.level === 'warning');
+
+          if (statusEl) {
+            statusEl.className = `px-2 py-0.5 rounded-full text-[10px] font-bold text-white ${errors.length > 0 ? 'bg-rose-600' : warnings.length > 0 ? 'bg-amber-600' : 'bg-emerald-600'}`;
+            statusEl.innerText = errors.length > 0 ? `${errors.length} ERROR${errors.length === 1 ? '' : 'S'}` : 'LAUNCHED';
+          }
+
+          const suiteView = document.getElementById('code-test-suite-view');
+          if (suiteView) {
+            suiteView.innerHTML = `
+              <div class="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                errors.length > 0 ? 'bg-rose-950/30 border-rose-500/35' : 'bg-emerald-950/30 border-emerald-500/35'
+              }">
+                <div>
+                  <div class="text-xs font-semibold text-white">${escapeHTML(parsed.title)}</div>
+                  <div class="text-[11px] text-slate-300 font-mono tabular-nums">${parsed.commandCount} commands · ${parsed.width}×${parsed.height} · ${errors.length} errors · ${warnings.length} warnings</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="window.MashCodeCtrl.setMashPreviewMode('compiled')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-sky-300 cursor-pointer">View Compiled</button>
+                  <button type="button" onclick="window.MashCodeCtrl.openMashScriptLearn()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">Learn MashScript</button>
+                  <button type="button" onclick="window.MashCodeCtrl.launchActiveMashScript()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-semibold text-white cursor-pointer">Open Window</button>
+                </div>
+              </div>
+              ${parsed.diagnostics.length > 0 ? `
+                <div class="space-y-1.5">
+                  ${parsed.diagnostics.map((d) => `
+                    <div class="p-2.5 rounded-lg border text-[11px] ${
+                      d.level === 'error' ? 'bg-rose-950/20 border-rose-500/30 text-rose-200' : 'bg-amber-950/20 border-amber-500/30 text-amber-200'
+                    }">
+                      <div class="font-semibold">Line ${d.line}: ${escapeHTML(d.message)}</div>
+                      ${d.hint ? `<div class="text-[10px] opacity-80 mt-0.5">${escapeHTML(d.hint)}</div>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `<div class="text-[11px] text-emerald-300 px-1">All commands parsed cleanly. Your MashScript window is open.</div>`}
+            `;
+          }
+
+          parsed.diagnostics.forEach((d) => {
+            this.addLog(d.level === 'error' ? 'error' : 'warn', `Line ${d.line}: ${d.message}`);
+          });
+
+          if (errors.length === 0) {
+            this.launchActiveMashScript();
+            if (this.showPreview) this.renderPreview();
+          }
+          return;
+        }
 
         // 1. HTML / DOM TESTING
         if (lang === 'html' || tab.name.endsWith('.html')) {
@@ -1333,11 +1430,108 @@ if __name__ == '__main__':
         }
       },
 
+      launchActiveMashScript() {
+        const tab = this.getActiveTab();
+        if (!tab) return;
+        launchMashScriptWindow(tab.content, {
+          filePath: tab.path || undefined,
+          fileName: tab.name,
+          onLog: (entry) => this.addLog(entry.level, entry.text)
+        });
+      },
+
       renderPreview() {
         const tab = this.getActiveTab();
         const pane = document.getElementById('code-preview-pane');
         if (!pane || !tab) return;
 
+        if (this._activeMashPreviewSession) {
+          this._activeMashPreviewSession.dispose();
+          this._activeMashPreviewSession = null;
+        }
+
+        if (tab.language === 'mashscript' || tab.name.toLowerCase().endsWith('.msh')) {
+          pane.className = 'w-1/2 bg-slate-950 border-l border-slate-800 overflow-hidden flex flex-col';
+          pane.innerHTML = '';
+
+          const bar = document.createElement('div');
+          bar.className = 'h-9 shrink-0 px-3 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-300';
+
+          const modeGroup = document.createElement('div');
+          modeGroup.className = 'flex items-center gap-1 p-0.5 rounded bg-slate-900 border border-slate-800';
+          const modes: Array<{ key: 'preview' | 'compiled' | 'ast'; label: string }> = [
+            { key: 'preview', label: 'Live Preview' },
+            { key: 'compiled', label: 'Compiled Code' },
+            { key: 'ast', label: 'AST JSON' }
+          ];
+          modes.forEach((m) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = m.label;
+            const active = this.mashPreviewMode === m.key;
+            b.className = active
+              ? 'px-2 py-0.5 rounded bg-emerald-600/25 text-emerald-300 border border-emerald-500/30 text-[10px] font-medium cursor-pointer whitespace-nowrap'
+              : 'px-2 py-0.5 rounded text-slate-400 hover:text-white border border-transparent text-[10px] cursor-pointer whitespace-nowrap';
+            b.addEventListener('click', () => this.setMashPreviewMode(m.key));
+            modeGroup.appendChild(b);
+          });
+
+          const popBtn = document.createElement('button');
+          popBtn.type = 'button';
+          popBtn.className = 'px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0';
+          popBtn.textContent = 'Pop Out Window';
+          popBtn.addEventListener('click', () => this.launchActiveMashScript());
+
+          bar.appendChild(modeGroup);
+          bar.appendChild(popBtn);
+          pane.appendChild(bar);
+
+          if (this.mashPreviewMode === 'compiled' || this.mashPreviewMode === 'ast') {
+            const compiled = compileMashScript(tab.content);
+            const meta = document.createElement('div');
+            meta.className = 'px-3 py-1.5 border-b border-slate-800/80 bg-slate-900/50 text-[10px] font-mono tabular-nums text-slate-400 flex items-center justify-between gap-2 shrink-0';
+            meta.textContent = `${compiled.summary.commands} cmds · ${compiled.summary.elements} elements · ${compiled.summary.variables.length} vars · ${compiled.summary.events} events · ${compiled.summary.errors} errors`;
+            pane.appendChild(meta);
+
+            const scroll = document.createElement('div');
+            scroll.className = 'flex-1 overflow-auto p-3 select-text space-y-2';
+
+            if (compiled.parse.diagnostics.length > 0 && this.mashPreviewMode === 'compiled') {
+              const diagWrap = document.createElement('div');
+              diagWrap.className = 'space-y-1 pb-2 border-b border-slate-800';
+              compiled.parse.diagnostics.forEach((d) => {
+                const dEl = document.createElement('div');
+                dEl.className = `px-2.5 py-1.5 rounded border text-[10px] ${
+                  d.level === 'error'
+                    ? 'bg-rose-950/30 border-rose-500/30 text-rose-200'
+                    : 'bg-amber-950/25 border-amber-500/30 text-amber-200'
+                }`;
+                dEl.textContent = `Line ${d.line}: ${d.message}${d.hint ? ` (${d.hint})` : ''}`;
+                diagWrap.appendChild(dEl);
+              });
+              scroll.appendChild(diagWrap);
+            }
+
+            const pre = document.createElement('pre');
+            pre.className = `text-[11px] font-mono leading-relaxed whitespace-pre-wrap ${
+              this.mashPreviewMode === 'ast' ? 'text-amber-200' : 'text-sky-200'
+            }`;
+            pre.textContent = this.mashPreviewMode === 'ast' ? compiled.astJson : compiled.pseudoCode;
+            scroll.appendChild(pre);
+            pane.appendChild(scroll);
+            return;
+          }
+
+          const canvas = document.createElement('div');
+          canvas.className = 'flex-1 overflow-hidden';
+          pane.appendChild(canvas);
+
+          const { session } = mountMashScriptInto(canvas, tab.content);
+          this._activeMashPreviewSession = session;
+          return;
+        }
+
+        pane.className = 'w-1/2 bg-slate-950 p-4 border-l border-slate-800 overflow-y-auto select-text prose prose-invert max-w-none text-xs';
         if (tab.language === 'markdown' || tab.name.endsWith('.md') || tab.name.endsWith('.txt')) {
           pane.innerHTML = parseMarkdownToHTML(tab.content);
         } else if (tab.language === 'html' || tab.name.endsWith('.html')) {
@@ -1354,6 +1548,10 @@ if __name__ == '__main__':
   onClose() {
     terminateAllPythonWorkers();
     const ctrl = (window as any).MashCodeCtrl;
+    if (ctrl?._activeMashPreviewSession) {
+      ctrl._activeMashPreviewSession.dispose();
+      ctrl._activeMashPreviewSession = null;
+    }
     if (ctrl?._activeWorkerTimer) {
       clearTimeout(ctrl._activeWorkerTimer);
       ctrl._activeWorkerTimer = null;
@@ -1388,6 +1586,8 @@ function detectLanguage(filename: string): string {
       return 'shell';
     case 'sql':
       return 'sql';
+    case 'msh':
+      return 'mashscript';
     case 'md':
       return 'markdown';
     default:

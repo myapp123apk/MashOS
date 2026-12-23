@@ -147,7 +147,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'widgets', 'iconPositions', 'sortMode',
           'customLabels', 'customIcons', 'pinnedDesktopApps',
-          'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
+          'hiddenDesktopShortcuts', 'hiddenStartApps',
+          'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
+          'updatedAt'
         ])
         && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
         && (!('widgets' in data) || (data.widgets is list && data.widgets.size() <= 60))
@@ -156,9 +158,61 @@ service cloud.firestore {
         && (!('customLabels' in data) || (data.customLabels is map && data.customLabels.keys().size() <= 200))
         && (!('customIcons' in data) || (data.customIcons is map && data.customIcons.keys().size() <= 200))
         && (!('pinnedDesktopApps' in data) || (data.pinnedDesktopApps is list && data.pinnedDesktopApps.size() <= 120 && (data.pinnedDesktopApps.size() == 0 || data.pinnedDesktopApps[0] is string)))
-        && (!('hiddenDesktopShortcuts' in data) || (data.hiddenDesktopShortcuts is list && data.hiddenDesktopShortcuts.size() <= 120))
-        && (!('hiddenStartApps' in data) || (data.hiddenStartApps is list && data.hiddenStartApps.size() <= 120))
+        && (!('hiddenDesktopShortcuts' in data) || (data.hiddenDesktopShortcuts is list && data.hiddenDesktopShortcuts.size() <= 120 && (data.hiddenDesktopShortcuts.size() == 0 || data.hiddenDesktopShortcuts[0] is string)))
+        && (!('hiddenStartApps' in data) || (data.hiddenStartApps is list && data.hiddenStartApps.size() <= 120 && (data.hiddenStartApps.size() == 0 || data.hiddenStartApps[0] is string)))
+        && (!('widgetLayoutUpdatedAt' in data) || (data.widgetLayoutUpdatedAt is number && data.widgetLayoutUpdatedAt >= 0))
+        && (!('deletedWidgetIds' in data) || (data.deletedWidgetIds is list && data.deletedWidgetIds.size() <= 100 && (data.deletedWidgetIds.size() == 0 || data.deletedWidgetIds[0] is string)))
+        && (!('dismissedDefaultWidgets' in data) || (
+          data.dismissedDefaultWidgets is map
+          && data.dismissedDefaultWidgets.keys().hasOnly(['system_status', 'atlas_quick_chat'])
+          && (!('system_status' in data.dismissedDefaultWidgets) || data.dismissedDefaultWidgets.system_status is bool)
+          && (!('atlas_quick_chat' in data.dismissedDefaultWidgets) || data.dismissedDefaultWidgets.atlas_quick_chat is bool)
+        ))
         && data.updatedAt is number;
+    }
+
+    function isValidWidgetAppStateData(appId, data) {
+      return appId == 'widget_defaults'
+        ? (
+          data is map
+          && data.keys().hasOnly([
+            'systemStatusSeeded', 'systemStatusDismissed',
+            'atlasQuickChatSeeded', 'atlasQuickChatDismissed',
+            'deletedIds', 'layoutUpdatedAt'
+          ])
+          && (!('systemStatusSeeded' in data) || data.systemStatusSeeded is bool)
+          && (!('systemStatusDismissed' in data) || data.systemStatusDismissed is bool)
+          && (!('atlasQuickChatSeeded' in data) || data.atlasQuickChatSeeded is bool)
+          && (!('atlasQuickChatDismissed' in data) || data.atlasQuickChatDismissed is bool)
+          && (!('deletedIds' in data) || (data.deletedIds is list && data.deletedIds.size() <= 100 && (data.deletedIds.size() == 0 || data.deletedIds[0] is string)))
+          && (!('layoutUpdatedAt' in data) || (data.layoutUpdatedAt is number && data.layoutUpdatedAt >= 0))
+        )
+        : appId == 'widget_store'
+          ? (
+            data is map
+            && data.keys().hasOnly(['installed'])
+            && (!('installed' in data) || (data.installed is list && data.installed.size() <= 60 && (data.installed.size() == 0 || data.installed[0] is string)))
+          )
+          : appId == 'widget_engine'
+            ? (
+              data is map
+              && data.keys().hasOnly([
+                'defaultTheme', 'defaultOpacity', 'autoRefreshSec',
+                'startupRestore', 'performanceMode', 'lockAll',
+                'activeMonitorId', 'monitors', 'monitorLayouts', 'permissions'
+              ])
+              && (!('defaultTheme' in data) || (data.defaultTheme is string && data.defaultTheme in ['dark', 'light', 'amoled', 'glass', 'nord']))
+              && (!('defaultOpacity' in data) || (data.defaultOpacity is number && data.defaultOpacity >= 0.3 && data.defaultOpacity <= 1.0))
+              && (!('autoRefreshSec' in data) || (data.autoRefreshSec is number && data.autoRefreshSec >= 0 && data.autoRefreshSec <= 3600))
+              && (!('startupRestore' in data) || data.startupRestore is bool)
+              && (!('performanceMode' in data) || data.performanceMode is bool)
+              && (!('lockAll' in data) || data.lockAll is bool)
+              && (!('activeMonitorId' in data) || (data.activeMonitorId is string && data.activeMonitorId.size() >= 1 && data.activeMonitorId.size() <= 64))
+              && (!('monitors' in data) || (data.monitors is list && data.monitors.size() <= 12))
+              && (!('monitorLayouts' in data) || (data.monitorLayouts is map && data.monitorLayouts.keys().size() <= 12))
+              && (!('permissions' in data) || (data.permissions is map && data.permissions.keys().size() <= 10))
+            )
+            : (data is map);
     }
 
     function isValidAppStateDoc(data, appId) {
@@ -168,7 +222,7 @@ service cloud.firestore {
         && isValidId(appId)
         && data.appId is string && data.appId == appId && data.appId.size() <= 64
         && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
-        && data.data is map
+        && isValidWidgetAppStateData(appId, data.data)
         && data.updatedAt is number;
     }
 
@@ -281,6 +335,7 @@ service cloud.firestore {
         && data.keys().hasAll(['id', 'authorUid', 'realName', 'appName', 'emoji', 'description', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'authorUid', 'realName', 'appName', 'emoji', 'description',
+          'submissionKind', 'fileName', 'mashScript',
           'status', 'createdAt', 'updatedAt', 'reviewedAt', 'reviewedBy'
         ])
         && isValidId(data.id)
@@ -289,6 +344,10 @@ service cloud.firestore {
         && data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 120
         && data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 32
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && (!('submissionKind' in data) || (data.submissionKind is string && data.submissionKind in ['idea', 'mashscript']))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 120 && data.fileName.matches('^[^/]+\\.[mM][sS][hH]$')))
+        && (!('mashScript' in data) || (data.mashScript is string && data.mashScript.size() >= 10 && data.mashScript.size() <= 32000))
+        && (!('submissionKind' in data) || data.submissionKind != 'mashscript' || (('fileName' in data) && ('mashScript' in data)))
         && data.status is string && data.status == 'pending'
         && data.createdAt is number
         && data.updatedAt is number;
@@ -299,9 +358,13 @@ service cloud.firestore {
         && data.keys().hasAll(['id', 'authorUid', 'realName', 'appName', 'emoji', 'description', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'authorUid', 'realName', 'appName', 'emoji', 'description',
+          'submissionKind', 'fileName', 'mashScript',
           'status', 'createdAt', 'updatedAt', 'reviewedAt', 'reviewedBy'
         ])
         && isValidId(data.id)
+        && (!('submissionKind' in data) || (data.submissionKind is string && data.submissionKind in ['idea', 'mashscript']))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 120 && data.fileName.matches('^[^/]+\\.[mM][sS][hH]$')))
+        && (!('mashScript' in data) || (data.mashScript is string && data.mashScript.size() >= 10 && data.mashScript.size() <= 32000))
         && data.status is string && data.status in ['pending', 'accepted', 'rejected']
         && data.updatedAt is number
         && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is number)
@@ -313,6 +376,7 @@ service cloud.firestore {
         && data.keys().hasAll(['id', 'submissionId', 'contributorName', 'appName', 'emoji', 'description', 'isPublic', 'acceptedAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'submissionId', 'contributorName', 'appName', 'emoji', 'description',
+          'submissionKind', 'fileName', 'mashScript',
           'isPublic', 'acceptedAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -321,6 +385,10 @@ service cloud.firestore {
         && data.appName is string && data.appName.size() >= 2 && data.appName.size() <= 120
         && data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 32
         && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && (!('submissionKind' in data) || (data.submissionKind is string && data.submissionKind in ['idea', 'mashscript']))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 120 && data.fileName.matches('^[^/]+\\.[mM][sS][hH]$')))
+        && (!('mashScript' in data) || (data.mashScript is string && data.mashScript.size() >= 10 && data.mashScript.size() <= 32000))
+        && (!('submissionKind' in data) || data.submissionKind != 'mashscript' || (('fileName' in data) && ('mashScript' in data)))
         && data.isPublic is bool && data.isPublic == true
         && data.acceptedAt is number
         && data.updatedAt is number;
@@ -701,11 +769,27 @@ service cloud.firestore {
           && isValidDesktopStateDoc(incoming());
         allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
           && isValidDesktopStateDoc(incoming())
-          && incoming().ownerUid == existing().ownerUid
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
-            'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps', 'updatedAt'
-          ]);
+          && (
+            (
+              'ownerUid' in existing()
+              && incoming().ownerUid == existing().ownerUid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
+                'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
+                'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
+                'updatedAt'
+              ])
+            ) || (
+              !('ownerUid' in existing())
+              && incoming().ownerUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'ownerUid', 'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
+                'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
+                'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
+                'updatedAt'
+              ])
+            )
+          );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
       }
 
@@ -716,9 +800,19 @@ service cloud.firestore {
           && isValidAppStateDoc(incoming(), appId);
         allow update: if isOwner(userId) && isValidId(userId) && isValidId(appId)
           && isValidAppStateDoc(incoming(), appId)
-          && incoming().ownerUid == existing().ownerUid
-          && incoming().appId == existing().appId
-          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
+          && (
+            (
+              'ownerUid' in existing()
+              && 'appId' in existing()
+              && incoming().ownerUid == existing().ownerUid
+              && incoming().appId == existing().appId
+              && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt'])
+            ) || (
+              (!('ownerUid' in existing()) || existing().ownerUid == request.auth.uid)
+              && (!('appId' in existing()) || existing().appId == appId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'appId', 'data', 'updatedAt'])
+            )
+          );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(appId);
       }
 

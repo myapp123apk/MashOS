@@ -35,10 +35,11 @@ import { automateApp } from '../apps/automateApp.ts';
 import { wirelessApp } from '../apps/wirelessApp.ts';
 import { developApp } from '../apps/developApp.ts';
 import { getVirtualOsDisplayName } from '../apps/virtualOsApp.ts';
-import { voiceMemosApp } from '../apps/voiceMemosApp.ts';
 import { journalApp } from '../apps/journalApp.ts';
 import { vaultApp } from '../apps/vaultApp.ts';
 import { cameraApp } from '../apps/cameraApp.ts';
+import { mashScriptApp, launchMashScriptWindow } from '../apps/mashScriptApp.ts';
+import { mashScriptLearnApp } from '../apps/mashScriptLearnApp.ts';
 import { marketApp } from '../apps/marketApp.ts';
 import { marketService } from './marketService.ts';
 import { launcherTheme } from './launcherThemeManager.ts';
@@ -382,10 +383,12 @@ export class MashCoreEngine {
     this.apps.register(automateApp);
     this.apps.register(wirelessApp);
     this.apps.register(developApp);
-    this.apps.register(voiceMemosApp);
     this.apps.register(vaultApp);
     this.apps.register(journalApp);
     this.apps.register(cameraApp);
+    this.apps.register(mashScriptApp);
+    this.apps.register(mashScriptLearnApp);
+    (window as any).MashScriptRuntime = { launch: launchMashScriptWindow };
 
     // Viewers
     this.apps.register(imageViewerApp);
@@ -563,8 +566,8 @@ export const mashUI = {
     );
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
-    const prodIds = ['docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera'];
-    const utilIds = ['market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera'];
+    const prodIds = ['docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
+    const utilIds = ['market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
 
     if (this.startMenuCategory === 'games') {
       launchableApps = launchableApps.filter(a => gameIds.includes(a.id));

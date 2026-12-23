@@ -73,7 +73,9 @@ export const DEFAULT_APP_BG_MAP: Record<string, string> = {
   archivemanager: 'bg-amber-700/90',
   about: 'bg-blue-600/90',
   widgets_store: 'bg-violet-600/90',
-  camera: 'bg-emerald-600/90'
+  camera: 'bg-emerald-600/90',
+  mashscript: 'bg-teal-600/90',
+  mashscriptlearn: 'bg-emerald-600/90'
 };
 
 const ICON_GALLERY_CHOICES = [

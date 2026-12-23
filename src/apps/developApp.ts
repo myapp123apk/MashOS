@@ -11,10 +11,14 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { auth, db } from '../core/firebase.ts';
+import { filesystem } from '../core/filesystem.ts';
+import { MASHSCRIPT_TEMPLATES, parseMashScript } from '../core/mashScriptEngine.ts';
+import { launchMashScriptWindow } from './mashScriptApp.ts';
 import type { AcceptedIdea, DevelopSubmission } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
 
 const DEVELOP_ADMIN_EMAIL = 'dmdash@admin.mos';
+const MAX_MASHSCRIPT_CHARS = 32000;
 const SUGGESTED_EMOJIS = ['🚀', '💡', '🎨', '⚡', '🎵', '📁', '🛡️', '📊', '🧠', '🎮', '🧭', '🔧'];
 
 type DevelopTab = 'submit' | 'mine' | 'accepted' | 'admin';
@@ -87,6 +91,26 @@ export const developApp = {
     let draftAppName = '';
     let draftEmoji = '🚀';
     let draftDescription = '';
+    let draftKind: 'idea' | 'mashscript' = 'idea';
+    let draftFileName = '';
+    let draftMashScript = '';
+
+    const listMshFilesInVfs = (): Array<{ path: string; name: string }> => {
+      const files: Array<{ path: string; name: string }> = [];
+      const scan = (node: any, cur: string) => {
+        if (!node || node.type !== 'dir' || !node.children) return;
+        for (const [name, child] of Object.entries(node.children)) {
+          const full = `${cur}/${name}`;
+          if ((child as any).type === 'file' && name.toLowerCase().endsWith('.msh')) {
+            files.push({ path: full, name });
+          } else if ((child as any).type === 'dir') {
+            scan(child, full);
+          }
+        }
+      };
+      scan(filesystem.getNode('Home'), 'Home');
+      return files;
+    };
 
     const currentUser = () => auth?.currentUser || null;
     const isAdminUser = () => currentUser()?.email?.toLowerCase() === DEVELOP_ADMIN_EMAIL;
@@ -178,6 +202,9 @@ export const developApp = {
       const appName = draftAppName.trim();
       const emoji = draftEmoji.trim() || '🚀';
       const description = draftDescription.trim();
+      const isMsh = draftKind === 'mashscript';
+      const cleanFileName = draftFileName.trim();
+      const cleanScript = draftMashScript.trim();
 
       if (realName.length < 2 || realName.length > 120) {
         feedback = { tone: 'error', text: 'Please enter your real name (2–120 characters) for contributor credit.' };
@@ -199,6 +226,25 @@ export const developApp = {
         renderPane();
         return;
       }
+      if (isMsh) {
+        if (!cleanFileName || !cleanFileName.toLowerCase().endsWith('.msh') || cleanFileName.length > 120) {
+          feedback = { tone: 'error', text: 'Please provide a valid .msh file name (e.g. my_app.msh).' };
+          renderPane();
+          return;
+        }
+        if (cleanScript.length < 10 || cleanScript.length > MAX_MASHSCRIPT_CHARS) {
+          feedback = { tone: 'error', text: `MashScript source must be between 10 and ${MAX_MASHSCRIPT_CHARS.toLocaleString()} characters.` };
+          renderPane();
+          return;
+        }
+        const parsed = parseMashScript(cleanScript);
+        const firstErr = parsed.diagnostics.find((d) => d.level === 'error');
+        if (firstErr) {
+          feedback = { tone: 'error', text: `Fix MashScript error before submitting — Line ${firstErr.line}: ${firstErr.message}` };
+          renderPane();
+          return;
+        }
+      }
 
       const now = Date.now();
       const id = `sub_${now}_${Math.random().toString(36).slice(2, 8)}`;
@@ -209,6 +255,8 @@ export const developApp = {
         appName,
         emoji,
         description,
+        submissionKind: draftKind,
+        ...(isMsh ? { fileName: cleanFileName, mashScript: cleanScript } : {}),
         status: 'pending',
         createdAt: now,
         updatedAt: now
@@ -220,6 +268,9 @@ export const developApp = {
         draftAppName = '';
         draftEmoji = '🚀';
         draftDescription = '';
+        draftFileName = '';
+        draftMashScript = '';
+        draftKind = 'idea';
         feedback = { tone: 'success', text: `Submitted "${appName}" privately for review.` };
         setTab('mine');
       } catch (err: any) {
@@ -253,6 +304,10 @@ export const developApp = {
             appName: sub.appName,
             emoji: sub.emoji,
             description: sub.description,
+            submissionKind: sub.submissionKind === 'mashscript' ? 'mashscript' : 'idea',
+            ...(sub.submissionKind === 'mashscript' && sub.fileName && sub.mashScript
+              ? { fileName: sub.fileName, mashScript: sub.mashScript }
+              : {}),
             isPublic: true,
             acceptedAt: now,
             updatedAt: now
@@ -356,12 +411,28 @@ export const developApp = {
       }
 
       if (activeTab === 'submit') {
+        const mshFiles = listMshFilesInVfs();
+        const mshParsed = draftKind === 'mashscript' && draftMashScript.trim() ? parseMashScript(draftMashScript) : null;
+        const mshErrors = mshParsed ? mshParsed.diagnostics.filter((d) => d.level === 'error').length : 0;
+
         main.innerHTML = `
           ${bannerHtml}
           <div class="max-w-2xl space-y-4">
-            <div>
-              <h1 class="text-lg font-semibold text-white">Suggest a MashOS Application</h1>
-              <p class="text-xs text-slate-400">Your idea is completely private. Accepted applications publicly credit you using your real name.</p>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h1 class="text-lg font-semibold text-white">Submit to MashOS</h1>
+                <p class="text-xs text-slate-400">Share an app idea or attach a runnable MashScript (.msh) application.</p>
+              </div>
+              <div class="flex items-center gap-1 p-1 bg-slate-900 border border-white/10 rounded-lg shrink-0">
+                <button type="button" data-draft-kind="idea"
+                  class="px-3 py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${draftKind === 'idea' ? 'bg-amber-400 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'}">
+                  App Idea
+                </button>
+                <button type="button" data-draft-kind="mashscript"
+                  class="px-3 py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap ${draftKind === 'mashscript' ? 'bg-emerald-500 text-slate-950 font-semibold' : 'text-slate-300 hover:text-white'}">
+                  MashScript (.msh)
+                </button>
+              </div>
             </div>
 
             <div class="p-5 rounded-2xl border border-white/10 bg-slate-900/60 space-y-4">
@@ -389,13 +460,37 @@ export const developApp = {
 
               <div>
                 <label class="block text-xs font-medium text-slate-300 mb-1">4. Detailed Application Description *</label>
-                <textarea id="dev-description" rows="6" maxlength="4000" placeholder="Describe the app's core features, target workflow, interface layout, and why MashOS users would value it..." class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:border-amber-400 outline-none resize-y leading-relaxed">${escapeHTML(draftDescription)}</textarea>
+                <textarea id="dev-description" rows="${draftKind === 'mashscript' ? 3 : 6}" maxlength="4000" placeholder="Describe what your app does and why MashOS users would enjoy it..." class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white focus:border-amber-400 outline-none resize-y leading-relaxed">${escapeHTML(draftDescription)}</textarea>
               </div>
 
+              ${draftKind === 'mashscript' ? `
+                <div class="pt-2 border-t border-white/10 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="text-xs font-medium text-emerald-300">5. Attach MashScript (.msh) App *</label>
+                    <div class="flex items-center gap-2">
+                      ${mshFiles.length > 0 ? `
+                        <select id="dev-msh-picker" class="bg-slate-950 border border-white/15 rounded-lg px-2 py-1 text-[11px] text-slate-200 outline-none cursor-pointer">
+                          <option value="">Pick from Files...</option>
+                          ${mshFiles.map((f) => `<option value="${escapeHTML(f.path)}">${escapeHTML(f.name)} (${escapeHTML(f.path)})</option>`).join('')}
+                        </select>
+                      ` : ''}
+                      <button type="button" id="dev-msh-sample-btn" class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-slate-200 cursor-pointer whitespace-nowrap">Load Sample</button>
+                      <button type="button" id="dev-msh-test-btn" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-semibold text-white cursor-pointer whitespace-nowrap">Test Run</button>
+                    </div>
+                  </div>
+                  <input id="dev-msh-filename" type="text" maxlength="120" value="${escapeHTML(draftFileName)}" placeholder="e.g. hello_world.msh" class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs font-mono text-white focus:border-emerald-400 outline-none" />
+                  <textarea id="dev-msh-code" rows="8" maxlength="${MAX_MASHSCRIPT_CHARS}" spellcheck="false" placeholder='create window "My App"&#10;set window size 460 320&#10;add text "Hello MashOS!"&#10;add button "Save"' class="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2.5 text-[11px] font-mono text-emerald-200 focus:border-emerald-400 outline-none resize-y leading-relaxed">${escapeHTML(draftMashScript)}</textarea>
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
+                    <span id="dev-msh-status">${mshParsed ? `${mshParsed.commandCount} commands · ${mshErrors} errors` : 'No code attached yet'}</span>
+                    <span>${draftMashScript.length.toLocaleString()} / ${MAX_MASHSCRIPT_CHARS.toLocaleString()} chars</span>
+                  </div>
+                </div>
+              ` : ''}
+
               <div class="flex items-center justify-between pt-1">
-                <span class="text-[11px] text-slate-400">Private submission · Only you &amp; admin can view pending/rejected ideas</span>
-                <button type="button" id="dev-submit-btn" class="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold cursor-pointer">
-                  Submit Suggestion
+                <span class="text-[11px] text-slate-400">Private submission · Only you &amp; admin can view pending/rejected items</span>
+                <button type="button" id="dev-submit-btn" class="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold cursor-pointer whitespace-nowrap">
+                  ${draftKind === 'mashscript' ? 'Submit MashScript App' : 'Submit Suggestion'}
                 </button>
               </div>
             </div>
@@ -429,10 +524,11 @@ export const developApp = {
                         <div class="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-xl shrink-0">${escapeHTML(s.emoji)}</div>
                         <div class="min-w-0">
                           <div class="font-semibold text-sm text-white truncate">${escapeHTML(s.appName)}</div>
-                          <div class="text-[11px] text-slate-400 tabular-nums">Submitted by ${escapeHTML(s.realName)} · ${new Date(s.createdAt).toLocaleDateString()}</div>
+                          <div class="text-[11px] text-slate-400 tabular-nums">Submitted by ${escapeHTML(s.realName)} · ${new Date(s.createdAt).toLocaleDateString()}${s.submissionKind === 'mashscript' && s.fileName ? ` · ${escapeHTML(s.fileName)}` : ''}</div>
                         </div>
                       </div>
                       <div class="flex items-center gap-2 shrink-0">
+                        ${s.submissionKind === 'mashscript' && s.mashScript ? `<button type="button" data-run-mine-idx="${mySubmissions.indexOf(s)}" class="dev-run-mine-btn px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer">Run</button>` : ''}
                         <span class="text-xs font-semibold ${statusColor}">${statusText}</span>
                         ${s.status === 'pending' ? `<button type="button" data-withdraw-id="${escapeHTML(s.id)}" class="dev-withdraw-btn px-2.5 py-1 rounded-lg bg-white/5 hover:bg-rose-500/15 border border-white/10 text-[11px] text-slate-300 hover:text-rose-300 cursor-pointer">Withdraw</button>` : ''}
                       </div>
@@ -449,8 +545,8 @@ export const developApp = {
           ${bannerHtml}
           <div class="flex items-center justify-between mb-4">
             <div>
-              <h1 class="text-lg font-semibold text-white">Accepted Application Ideas</h1>
-              <p class="text-xs text-slate-400">Community-suggested MashOS concepts approved by administration with contributor credit.</p>
+              <h1 class="text-lg font-semibold text-white">Accepted Apps &amp; Ideas</h1>
+              <p class="text-xs text-slate-400">Community-submitted MashScript apps and ideas approved with contributor credit.</p>
             </div>
             <button type="button" id="dev-refresh-btn" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 cursor-pointer">Refresh</button>
           </div>
@@ -461,14 +557,21 @@ export const developApp = {
             </div>
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-              ${acceptedIdeas.map((idea) => `
+              ${acceptedIdeas.map((idea, idx) => `
                 <article class="p-4 rounded-2xl border border-emerald-500/20 bg-slate-900/60 space-y-2.5">
-                  <div class="flex items-center gap-3">
-                    <div class="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-2xl shrink-0">${escapeHTML(idea.emoji)}</div>
-                    <div class="min-w-0">
-                      <h3 class="font-semibold text-sm text-white truncate">${escapeHTML(idea.appName)}</h3>
-                      <div class="text-[11px] text-emerald-300">Credited to ${escapeHTML(idea.contributorName)}</div>
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <div class="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-2xl shrink-0">${escapeHTML(idea.emoji)}</div>
+                      <div class="min-w-0">
+                        <h3 class="font-semibold text-sm text-white truncate">${escapeHTML(idea.appName)}</h3>
+                        <div class="text-[11px] text-emerald-300">Credited to ${escapeHTML(idea.contributorName)}${idea.submissionKind === 'mashscript' && idea.fileName ? ` · ${escapeHTML(idea.fileName)}` : ''}</div>
+                      </div>
                     </div>
+                    ${idea.submissionKind === 'mashscript' && idea.mashScript ? `
+                      <button type="button" data-run-accepted-idx="${idx}" class="dev-run-accepted-btn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">
+                        Run App
+                      </button>
+                    ` : ''}
                   </div>
                   <p class="text-xs text-slate-300 leading-relaxed whitespace-pre-wrap">${escapeHTML(idea.description)}</p>
                   <div class="text-[11px] text-slate-500 tabular-nums">Accepted ${new Date(idea.acceptedAt).toLocaleDateString()}</div>
@@ -511,11 +614,12 @@ export const developApp = {
                         <div class="w-11 h-11 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl shrink-0">${escapeHTML(s.emoji)}</div>
                         <div class="min-w-0">
                           <div class="font-semibold text-sm text-white truncate">${escapeHTML(s.appName)}</div>
-                          <div class="text-xs text-amber-300">Creator Real Name: ${escapeHTML(s.realName)}</div>
+                          <div class="text-xs text-amber-300">Creator Real Name: ${escapeHTML(s.realName)}${s.submissionKind === 'mashscript' && s.fileName ? ` · MashScript: ${escapeHTML(s.fileName)}` : ''}</div>
                           <div class="text-[11px] text-slate-400 tabular-nums">Submitted: ${new Date(s.createdAt).toLocaleString()}</div>
                         </div>
                       </div>
                       <div class="flex items-center gap-2 shrink-0">
+                        ${s.submissionKind === 'mashscript' && s.mashScript ? `<button type="button" data-admin-run-pending="${idx}" class="dev-run-pending-btn px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer">Run Preview</button>` : ''}
                         <button type="button" data-admin-accept="${idx}" class="dev-accept-btn px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer">Accept</button>
                         <button type="button" data-admin-reject="${idx}" class="dev-reject-btn px-3.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer">Reject</button>
                         <button type="button" data-admin-del-pending="${idx}" class="dev-del-pending-btn px-3 py-1.5 rounded-lg bg-white/5 hover:bg-rose-500/15 border border-white/10 text-slate-300 hover:text-rose-300 text-xs cursor-pointer">Delete</button>
@@ -587,6 +691,55 @@ export const developApp = {
         });
       });
 
+      winEl.querySelectorAll('[data-draft-kind]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          draftKind = (btn as HTMLElement).dataset.draftKind === 'mashscript' ? 'mashscript' : 'idea';
+          renderPane();
+        });
+      });
+
+      winEl.querySelector('#dev-msh-filename')?.addEventListener('input', (e) => {
+        draftFileName = (e.target as HTMLInputElement).value;
+      });
+      winEl.querySelector('#dev-msh-code')?.addEventListener('input', (e) => {
+        draftMashScript = (e.target as HTMLTextAreaElement).value;
+        const st = winEl.querySelector('#dev-msh-status');
+        if (st) {
+          if (!draftMashScript.trim()) st.textContent = 'No code attached yet';
+          else {
+            const p = parseMashScript(draftMashScript);
+            const errs = p.diagnostics.filter((d) => d.level === 'error').length;
+            st.textContent = `${p.commandCount} commands · ${errs} errors`;
+          }
+        }
+      });
+      winEl.querySelector('#dev-msh-picker')?.addEventListener('change', async (e) => {
+        const path = (e.target as HTMLSelectElement).value;
+        if (!path) return;
+        const content = await filesystem.ensureFileContent(path);
+        draftFileName = path.split('/').pop() || 'app.msh';
+        draftMashScript = (content || '').slice(0, MAX_MASHSCRIPT_CHARS);
+        renderPane();
+      });
+      winEl.querySelector('#dev-msh-sample-btn')?.addEventListener('click', () => {
+        const tpl = MASHSCRIPT_TEMPLATES.hello;
+        draftFileName = tpl.name;
+        draftMashScript = tpl.code;
+        if (!draftAppName.trim()) draftAppName = tpl.title;
+        renderPane();
+      });
+      winEl.querySelector('#dev-msh-test-btn')?.addEventListener('click', () => {
+        if (!draftMashScript.trim()) {
+          feedback = { tone: 'error', text: 'Attach or write some MashScript code before running a test.' };
+          renderPane();
+          return;
+        }
+        launchMashScriptWindow(draftMashScript, {
+          title: draftAppName.trim() || draftFileName.trim() || 'MashScript Preview',
+          fileName: draftFileName.trim() || 'preview.msh'
+        });
+      });
+
       winEl.querySelector('#dev-submit-btn')?.addEventListener('click', () => {
         void handleSubmitIdea();
       });
@@ -596,6 +749,36 @@ export const developApp = {
       });
 
       winEl.querySelector('#dev-go-submit')?.addEventListener('click', () => setTab('submit'));
+
+      winEl.querySelectorAll('.dev-run-mine-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number((btn as HTMLElement).dataset.runMineIdx);
+          const s = mySubmissions[idx];
+          if (s?.mashScript) {
+            launchMashScriptWindow(s.mashScript, { title: s.appName, fileName: s.fileName, author: s.realName });
+          }
+        });
+      });
+
+      winEl.querySelectorAll('.dev-run-accepted-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number((btn as HTMLElement).dataset.runAcceptedIdx);
+          const idea = acceptedIdeas[idx];
+          if (idea?.mashScript) {
+            launchMashScriptWindow(idea.mashScript, { title: idea.appName, fileName: idea.fileName, author: idea.contributorName });
+          }
+        });
+      });
+
+      winEl.querySelectorAll('.dev-run-pending-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number((btn as HTMLElement).dataset.adminRunPending);
+          const s = adminPending[idx];
+          if (s?.mashScript) {
+            launchMashScriptWindow(s.mashScript, { title: s.appName, fileName: s.fileName, author: s.realName });
+          }
+        });
+      });
 
       winEl.querySelectorAll('.dev-withdraw-btn').forEach((btn) => {
         btn.addEventListener('click', () => {

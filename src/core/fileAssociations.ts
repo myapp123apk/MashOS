@@ -65,6 +65,13 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
     icon: 'file-code',
     label: 'Python Source & Test Suite'
   },
+  msh: {
+    extension: 'msh',
+    defaultAppId: 'mashscript',
+    compatibleAppIds: ['mashscript', 'codeeditor', 'textviewer', 'notes'],
+    icon: 'terminal-square',
+    label: 'MashScript App'
+  },
   zip: {
     extension: 'zip',
     defaultAppId: 'archivemanager',
@@ -230,6 +237,14 @@ export async function openFileInApp(path: string, customAppId?: string) {
     mime: node.mime || 'text/plain',
     size: node.size
   };
+
+  if (appId === 'mashscript' && node.name.toLowerCase().endsWith('.msh')) {
+    const rt = (window as any).MashScriptRuntime;
+    if (rt?.launch) {
+      rt.launch(content || '', { filePath: path, fileName: node.name });
+      return;
+    }
+  }
 
   (window as any).MashCore?.apps?.open(appId);
   if (appId === 'codeeditor') {

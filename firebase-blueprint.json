@@ -99,7 +99,7 @@
     },
     "DesktopStateDoc": {
       "title": "DesktopStateDoc",
-      "description": "Synchronized MashOS desktop widgets, icon positions, sort mode, custom labels, custom icons, pinned shortcuts, and hidden shortcut/app lists",
+      "description": "Synchronized MashOS desktop widgets, icon positions, sort mode, custom labels, custom icons, pinned shortcuts, hidden shortcut/app lists, and atomic widget layout metadata",
       "type": "object",
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128 },
@@ -111,13 +111,54 @@
         "pinnedDesktopApps": { "type": "array" },
         "hiddenDesktopShortcuts": { "type": "array" },
         "hiddenStartApps": { "type": "array" },
+        "widgetLayoutUpdatedAt": { "type": "number" },
+        "deletedWidgetIds": { "type": "array" },
+        "dismissedDefaultWidgets": { "type": "object" },
         "updatedAt": { "type": "number" }
       },
       "required": ["ownerUid", "updatedAt"]
     },
+    "WidgetDefaultsData": {
+      "title": "WidgetDefaultsData",
+      "description": "Payload stored inside app_state/widget_defaults tracking default widget seeding, dismissal, deletion tombstones, and layout timestamp",
+      "type": "object",
+      "properties": {
+        "systemStatusSeeded": { "type": "boolean" },
+        "systemStatusDismissed": { "type": "boolean" },
+        "atlasQuickChatSeeded": { "type": "boolean" },
+        "atlasQuickChatDismissed": { "type": "boolean" },
+        "deletedIds": { "type": "array" },
+        "layoutUpdatedAt": { "type": "number" }
+      }
+    },
+    "WidgetStoreData": {
+      "title": "WidgetStoreData",
+      "description": "Payload stored inside app_state/widget_store tracking installed store widget types",
+      "type": "object",
+      "properties": {
+        "installed": { "type": "array" }
+      }
+    },
+    "WidgetEngineData": {
+      "title": "WidgetEngineData",
+      "description": "Payload stored inside app_state/widget_engine containing monitor profiles, layouts, theme, opacity, refresh interval, and permissions",
+      "type": "object",
+      "properties": {
+        "defaultTheme": { "type": "string", "enum": ["dark", "light", "amoled", "glass", "nord"] },
+        "defaultOpacity": { "type": "number" },
+        "autoRefreshSec": { "type": "number" },
+        "startupRestore": { "type": "boolean" },
+        "performanceMode": { "type": "boolean" },
+        "lockAll": { "type": "boolean" },
+        "activeMonitorId": { "type": "string", "maxLength": 64 },
+        "monitors": { "type": "array" },
+        "monitorLayouts": { "type": "object" },
+        "permissions": { "type": "object" }
+      }
+    },
     "AppStateDoc": {
       "title": "AppStateDoc",
-      "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, wireless/weather/automate caches)",
+      "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, widget_defaults, widget_store, widget_engine, wireless/weather/automate caches)",
       "type": "object",
       "properties": {
         "appId": { "type": "string", "maxLength": 64 },
@@ -353,7 +394,7 @@
     },
     "DevelopSubmission": {
       "title": "DevelopSubmission",
-      "description": "Private user-submitted application idea visible only to author and dmdash@admin.mos",
+      "description": "Private user-submitted application idea or MashScript (.msh) app visible only to author and dmdash@admin.mos",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -362,6 +403,9 @@
         "appName": { "type": "string", "maxLength": 120 },
         "emoji": { "type": "string", "maxLength": 32 },
         "description": { "type": "string", "maxLength": 4000 },
+        "submissionKind": { "type": "string", "enum": ["idea", "mashscript"] },
+        "fileName": { "type": "string", "maxLength": 120, "pattern": "^[^/]+\\.[mM][sS][hH]$" },
+        "mashScript": { "type": "string", "minLength": 10, "maxLength": 32000 },
         "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
         "createdAt": { "type": "number" },
         "updatedAt": { "type": "number" },
@@ -372,7 +416,7 @@
     },
     "AcceptedIdea": {
       "title": "AcceptedIdea",
-      "description": "Publicly credited accepted application idea published exclusively by dmdash@admin.mos",
+      "description": "Publicly credited accepted application idea or MashScript (.msh) app published exclusively by dmdash@admin.mos",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -381,6 +425,9 @@
         "appName": { "type": "string", "maxLength": 120 },
         "emoji": { "type": "string", "maxLength": 32 },
         "description": { "type": "string", "maxLength": 4000 },
+        "submissionKind": { "type": "string", "enum": ["idea", "mashscript"] },
+        "fileName": { "type": "string", "maxLength": 120, "pattern": "^[^/]+\\.[mM][sS][hH]$" },
+        "mashScript": { "type": "string", "minLength": 10, "maxLength": 32000 },
         "isPublic": { "type": "boolean" },
         "acceptedAt": { "type": "number" },
         "updatedAt": { "type": "number" }

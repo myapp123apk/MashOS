@@ -53,6 +53,10 @@ export interface DesktopWidget {
   type: WidgetType;
   x: number;
   y: number;
+  gridCol?: number;
+  gridRow?: number;
+  savedLayerW?: number;
+  savedLayerH?: number;
   anchorX?: 'left' | 'right';
   rightOffset?: number;
   anchorY?: 'top' | 'bottom';

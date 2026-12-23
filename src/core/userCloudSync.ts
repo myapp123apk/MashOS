@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 
@@ -43,6 +43,12 @@ export interface CloudDesktopStatePayload {
   pinnedDesktopApps?: string[];
   hiddenDesktopShortcuts?: string[];
   hiddenStartApps?: string[];
+  widgetLayoutUpdatedAt?: number;
+  deletedWidgetIds?: string[];
+  dismissedDefaultWidgets?: {
+    system_status?: boolean;
+    atlas_quick_chat?: boolean;
+  };
   updatedAt?: number;
 }
 
@@ -76,6 +82,22 @@ const PREFS_DEFAULT: Required<Omit<CloudPreferencesPayload, 'uid' | 'ownerUid'>>
   updatedAt: 0
 };
 
+const DESKTOP_ALLOWED_KEYS = new Set([
+  'ownerUid',
+  'widgets',
+  'iconPositions',
+  'sortMode',
+  'customLabels',
+  'customIcons',
+  'pinnedDesktopApps',
+  'hiddenDesktopShortcuts',
+  'hiddenStartApps',
+  'widgetLayoutUpdatedAt',
+  'deletedWidgetIds',
+  'dismissedDefaultWidgets',
+  'updatedAt'
+]);
+
 const DESKTOP_DEFAULT: Required<Omit<CloudDesktopStatePayload, 'ownerUid'>> = {
   widgets: [],
   iconPositions: {},
@@ -85,6 +107,9 @@ const DESKTOP_DEFAULT: Required<Omit<CloudDesktopStatePayload, 'ownerUid'>> = {
   pinnedDesktopApps: [],
   hiddenDesktopShortcuts: [],
   hiddenStartApps: [],
+  widgetLayoutUpdatedAt: 0,
+  deletedWidgetIds: [],
+  dismissedDefaultWidgets: {},
   updatedAt: 0
 };
 
@@ -99,6 +124,8 @@ class UserCloudSyncService {
   private prefsDirty = false;
   private pendingPrefsPatch: Partial<CloudPreferencesPayload> = {};
   private hasLoadedPrefsFromCloud = false;
+  private hasLoadedDesktopFromCloud = false;
+  private loadedApps = new Set<string>();
   private desktopDirty = false;
   private dirtyApps = new Set<string>();
   private atlasChatDirty = false;
@@ -145,6 +172,15 @@ class UserCloudSyncService {
         if (this.desktopDirty) {
           void this.pushDesktopStateToCloud(uid);
         }
+        if (this.appTimers.size > 0) {
+          this.appTimers.forEach((t) => clearTimeout(t));
+          this.appTimers.clear();
+        }
+        if (this.dirtyApps.size > 0) {
+          Array.from(this.dirtyApps).forEach((appId) => {
+            void this.pushAppStateToCloud(uid, appId);
+          });
+        }
       };
       window.addEventListener('beforeunload', flushOnLeave);
       window.addEventListener('pagehide', flushOnLeave);
@@ -165,6 +201,8 @@ class UserCloudSyncService {
     this.prefsDirty = false;
     this.pendingPrefsPatch = {};
     this.hasLoadedPrefsFromCloud = false;
+    this.hasLoadedDesktopFromCloud = false;
+    this.loadedApps.clear();
     this.desktopDirty = false;
     this.dirtyApps.clear();
     this.atlasChatDirty = false;
@@ -216,7 +254,10 @@ class UserCloudSyncService {
       customIcons: customIconsCopy,
       pinnedDesktopApps: [...(this.desktopCache.pinnedDesktopApps || [])],
       hiddenDesktopShortcuts: [...(this.desktopCache.hiddenDesktopShortcuts || [])],
-      hiddenStartApps: [...(this.desktopCache.hiddenStartApps || [])]
+      hiddenStartApps: [...(this.desktopCache.hiddenStartApps || [])],
+      widgetLayoutUpdatedAt: Number(this.desktopCache.widgetLayoutUpdatedAt || 0),
+      deletedWidgetIds: [...(this.desktopCache.deletedWidgetIds || [])],
+      dismissedDefaultWidgets: { ...(this.desktopCache.dismissedDefaultWidgets || {}) }
     };
   }
 
@@ -405,48 +446,225 @@ class UserCloudSyncService {
     }, 350);
   }
 
-  private async pushDesktopStateToCloud(uid: string): Promise<boolean> {
-    if (this.syncSuspended || isVmSandboxMode() || !db || !uid) return false;
-    try {
-      const d = this.desktopCache;
-      const sanitizedCustomIcons: Record<string, CustomAppIconConfig> = {};
-      if (d.customIcons && typeof d.customIcons === 'object') {
-        let count = 0;
-        for (const [appId, cfg] of Object.entries(d.customIcons)) {
-          if (count >= 200) break;
-          if (!appId || !cfg || typeof cfg !== 'object') continue;
-          const entry: CustomAppIconConfig = {};
-          if (typeof cfg.icon === 'string' && cfg.icon.trim()) entry.icon = cfg.icon.trim().slice(0, 64);
-          if (typeof cfg.bg === 'string' && cfg.bg.trim()) entry.bg = cfg.bg.trim().slice(0, 180);
-          if (entry.icon || entry.bg) {
-            sanitizedCustomIcons[appId.slice(0, 64)] = entry;
-            count++;
-          }
+  public hasLoadedDesktop(): boolean {
+    return this.hasLoadedDesktopFromCloud;
+  }
+
+  public hasLoadedApp(appId: string): boolean {
+    const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    return this.loadedApps.has(cleanId);
+  }
+
+  private stripUndefinedDeep<T>(value: T): T {
+    if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+    if (typeof value === 'number') {
+      return (Number.isFinite(value) ? value : 0) as unknown as T;
+    }
+    if (typeof value !== 'object') return null as unknown as T;
+    if (Array.isArray(value)) {
+      return value
+        .filter((item) => item !== undefined)
+        .map((item) => this.stripUndefinedDeep(item)) as unknown as T;
+    }
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v === undefined) continue;
+      out[k] = this.stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+
+  private sanitizeStringList(list: unknown, maxLen: number, maxItemLen = 128): string[] {
+    if (!Array.isArray(list)) return [];
+    return Array.from(
+      new Set(
+        list
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim().slice(0, maxItemLen))
+      )
+    ).slice(0, maxLen);
+  }
+
+  private sanitizeDesktopPayload(uid: string): Required<CloudDesktopStatePayload> {
+    const d = this.desktopCache;
+    const sanitizedCustomIcons: Record<string, CustomAppIconConfig> = {};
+    if (d.customIcons && typeof d.customIcons === 'object') {
+      let count = 0;
+      for (const [appId, cfg] of Object.entries(d.customIcons)) {
+        if (count >= 200) break;
+        if (!appId || !cfg || typeof cfg !== 'object') continue;
+        const entry: CustomAppIconConfig = {};
+        if (typeof cfg.icon === 'string' && cfg.icon.trim()) entry.icon = cfg.icon.trim().slice(0, 64);
+        if (typeof cfg.bg === 'string' && cfg.bg.trim()) entry.bg = cfg.bg.trim().slice(0, 180);
+        if (entry.icon || entry.bg) {
+          sanitizedCustomIcons[appId.slice(0, 64)] = entry;
+          count++;
         }
       }
-      const sanitizedPinned = Array.isArray(d.pinnedDesktopApps)
-        ? Array.from(new Set(d.pinnedDesktopApps.filter((id) => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim().slice(0, 64)))).slice(0, 120)
-        : [];
-      await setDoc(
-        doc(db, 'users', uid, 'desktop_state', 'main'),
-        {
-          ownerUid: uid,
-          widgets: Array.isArray(d.widgets) ? d.widgets.slice(0, 60) : [],
-          iconPositions: d.iconPositions && typeof d.iconPositions === 'object' ? d.iconPositions : {},
-          sortMode: (['name', 'date', 'type', 'custom'].includes(String(d.sortMode)) ? d.sortMode : 'name'),
-          customLabels: d.customLabels && typeof d.customLabels === 'object' ? d.customLabels : {},
-          customIcons: sanitizedCustomIcons,
-          pinnedDesktopApps: sanitizedPinned,
-          hiddenDesktopShortcuts: Array.isArray(d.hiddenDesktopShortcuts) ? d.hiddenDesktopShortcuts.slice(0, 120) : [],
-          hiddenStartApps: Array.isArray(d.hiddenStartApps) ? d.hiddenStartApps.slice(0, 120) : [],
-          updatedAt: Date.now()
-        },
-        { merge: true }
-      );
+    }
+
+    const sanitizedIconPositions: Record<string, { x: number; y: number }> = {};
+    if (d.iconPositions && typeof d.iconPositions === 'object') {
+      let count = 0;
+      for (const [k, v] of Object.entries(d.iconPositions)) {
+        if (count >= 200) break;
+        if (!k || !v || typeof v !== 'object') continue;
+        const x = Number((v as any).x);
+        const y = Number((v as any).y);
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          sanitizedIconPositions[k.slice(0, 200)] = { x: Math.round(x), y: Math.round(y) };
+          count++;
+        }
+      }
+    }
+
+    const sanitizedCustomLabels: Record<string, string> = {};
+    if (d.customLabels && typeof d.customLabels === 'object') {
+      let count = 0;
+      for (const [k, v] of Object.entries(d.customLabels)) {
+        if (count >= 200) break;
+        if (!k || typeof v !== 'string') continue;
+        sanitizedCustomLabels[k.slice(0, 128)] = v.slice(0, 120);
+        count++;
+      }
+    }
+
+    const sanitizedWidgets = Array.isArray(d.widgets)
+      ? this.stripUndefinedDeep(d.widgets.filter((w) => w && typeof w === 'object').slice(0, 60))
+      : [];
+
+    const dismissed: { system_status?: boolean; atlas_quick_chat?: boolean } = {};
+    if (d.dismissedDefaultWidgets && typeof d.dismissedDefaultWidgets === 'object') {
+      if (typeof d.dismissedDefaultWidgets.system_status === 'boolean') {
+        dismissed.system_status = d.dismissedDefaultWidgets.system_status;
+      }
+      if (typeof d.dismissedDefaultWidgets.atlas_quick_chat === 'boolean') {
+        dismissed.atlas_quick_chat = d.dismissedDefaultWidgets.atlas_quick_chat;
+      }
+    }
+
+    const widgetTs = Number(d.widgetLayoutUpdatedAt || 0);
+
+    return {
+      ownerUid: uid,
+      widgets: sanitizedWidgets,
+      iconPositions: sanitizedIconPositions,
+      sortMode: (['name', 'date', 'type', 'custom'].includes(String(d.sortMode)) ? d.sortMode : 'custom') as 'name' | 'date' | 'type' | 'custom',
+      customLabels: sanitizedCustomLabels,
+      customIcons: sanitizedCustomIcons,
+      pinnedDesktopApps: this.sanitizeStringList(d.pinnedDesktopApps, 120, 64),
+      hiddenDesktopShortcuts: this.sanitizeStringList(d.hiddenDesktopShortcuts, 120, 64),
+      hiddenStartApps: this.sanitizeStringList(d.hiddenStartApps, 120, 64),
+      widgetLayoutUpdatedAt: Number.isFinite(widgetTs) && widgetTs >= 0 ? widgetTs : 0,
+      deletedWidgetIds: this.sanitizeStringList(d.deletedWidgetIds, 100, 128),
+      dismissedDefaultWidgets: dismissed,
+      updatedAt: Date.now()
+    };
+  }
+
+  private sanitizeWidgetAppState(appId: string, raw: any): any {
+    const clean = this.stripUndefinedDeep(raw ?? {});
+    if (!clean || typeof clean !== 'object' || Array.isArray(clean)) return {};
+    if (appId === 'widget_defaults') {
+      const out: Record<string, any> = {};
+      if (typeof clean.systemStatusSeeded === 'boolean') out.systemStatusSeeded = clean.systemStatusSeeded;
+      if (typeof clean.systemStatusDismissed === 'boolean') out.systemStatusDismissed = clean.systemStatusDismissed;
+      if (typeof clean.atlasQuickChatSeeded === 'boolean') out.atlasQuickChatSeeded = clean.atlasQuickChatSeeded;
+      if (typeof clean.atlasQuickChatDismissed === 'boolean') out.atlasQuickChatDismissed = clean.atlasQuickChatDismissed;
+      if (Array.isArray(clean.deletedIds)) out.deletedIds = this.sanitizeStringList(clean.deletedIds, 100, 128);
+      if (clean.layoutUpdatedAt !== undefined) {
+        const ts = Number(clean.layoutUpdatedAt);
+        out.layoutUpdatedAt = Number.isFinite(ts) && ts >= 0 ? ts : 0;
+      }
+      return out;
+    }
+    if (appId === 'widget_store') {
+      return {
+        installed: this.sanitizeStringList(clean.installed, 60, 64)
+      };
+    }
+    if (appId === 'widget_engine') {
+      const out: Record<string, any> = {};
+      const validThemes = ['dark', 'light', 'amoled', 'glass', 'nord'];
+      if (typeof clean.defaultTheme === 'string' && validThemes.includes(clean.defaultTheme)) {
+        out.defaultTheme = clean.defaultTheme;
+      }
+      if (typeof clean.defaultOpacity === 'number' && Number.isFinite(clean.defaultOpacity)) {
+        out.defaultOpacity = Math.max(0.3, Math.min(1, clean.defaultOpacity));
+      }
+      if (typeof clean.autoRefreshSec === 'number' && Number.isFinite(clean.autoRefreshSec)) {
+        out.autoRefreshSec = Math.max(0, Math.min(3600, Math.round(clean.autoRefreshSec)));
+      }
+      if (typeof clean.startupRestore === 'boolean') out.startupRestore = clean.startupRestore;
+      if (typeof clean.performanceMode === 'boolean') out.performanceMode = clean.performanceMode;
+      if (typeof clean.lockAll === 'boolean') out.lockAll = clean.lockAll;
+      if (typeof clean.activeMonitorId === 'string' && clean.activeMonitorId.trim().length > 0) {
+        out.activeMonitorId = clean.activeMonitorId.trim().slice(0, 64);
+      }
+      if (Array.isArray(clean.monitors)) {
+        out.monitors = clean.monitors.slice(0, 12);
+      }
+      if (clean.monitorLayouts && typeof clean.monitorLayouts === 'object' && !Array.isArray(clean.monitorLayouts)) {
+        const layouts: Record<string, any[]> = {};
+        let mCount = 0;
+        for (const [mId, list] of Object.entries(clean.monitorLayouts)) {
+          if (mCount >= 12) break;
+          if (!mId || !Array.isArray(list)) continue;
+          layouts[mId.slice(0, 64)] = list.filter((w) => w && typeof w === 'object').slice(0, 60);
+          mCount++;
+        }
+        out.monitorLayouts = layouts;
+      }
+      if (clean.permissions && typeof clean.permissions === 'object' && !Array.isArray(clean.permissions)) {
+        const perms: Record<string, boolean> = {};
+        let pCount = 0;
+        for (const [pk, pv] of Object.entries(clean.permissions)) {
+          if (pCount >= 10) break;
+          perms[pk.slice(0, 64)] = Boolean(pv);
+          pCount++;
+        }
+        out.permissions = perms;
+      }
+      return out;
+    }
+    return clean;
+  }
+
+  private isPermissionDeniedError(err: any): boolean {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '').toLowerCase();
+    return code.includes('permission-denied') || msg.includes('permission') || msg.includes('insufficient');
+  }
+
+  private async pushDesktopStateToCloud(uid: string): Promise<boolean> {
+    if (this.syncSuspended || isVmSandboxMode() || !db || !uid) return false;
+    const desktopPath = `users/${uid}/desktop_state/main`;
+    const ref = doc(db, 'users', uid, 'desktop_state', 'main');
+    const payload = this.sanitizeDesktopPayload(uid);
+    try {
+      await setDoc(ref, payload);
       this.desktopDirty = false;
       this.emitQueueChanged();
       return true;
-    } catch {
+    } catch (err: any) {
+      if (this.isPermissionDeniedError(err) && this.hasLoadedDesktopFromCloud) {
+        // Self-heal legacy desktop_state docs that contain removed/unknown fields rejected by hasOnly()
+        try {
+          await deleteDoc(ref);
+          await setDoc(ref, payload);
+          this.desktopDirty = false;
+          this.emitQueueChanged();
+          return true;
+        } catch (retryErr) {
+          try {
+            handleFirestoreError(retryErr, OperationType.WRITE, desktopPath);
+          } catch { /* logged for diagnostics */ }
+          return false;
+        }
+      }
+      try {
+        handleFirestoreError(err, OperationType.WRITE, desktopPath);
+      } catch { /* logged for diagnostics */ }
       return false;
     }
   }
@@ -482,20 +700,37 @@ class UserCloudSyncService {
     if (this.syncSuspended || isVmSandboxMode() || !db || !uid) return false;
     const entry = this.appStateCache.get(appId);
     if (!entry) return false;
+    const appPath = `users/${uid}/app_state/${appId}`;
+    const ref = doc(db, 'users', uid, 'app_state', appId);
+    const payload = {
+      appId,
+      ownerUid: uid,
+      data: this.sanitizeWidgetAppState(appId, entry.data),
+      updatedAt: Date.now()
+    };
     try {
-      await setDoc(
-        doc(db, 'users', uid, 'app_state', appId),
-        {
-          appId,
-          ownerUid: uid,
-          data: entry.data ?? {},
-          updatedAt: Date.now()
-        }
-      );
+      await setDoc(ref, payload);
       this.dirtyApps.delete(appId);
       this.emitQueueChanged();
       return true;
-    } catch {
+    } catch (err: any) {
+      if (this.isPermissionDeniedError(err) && this.loadedApps.has(appId)) {
+        try {
+          await deleteDoc(ref);
+          await setDoc(ref, payload);
+          this.dirtyApps.delete(appId);
+          this.emitQueueChanged();
+          return true;
+        } catch (retryErr) {
+          try {
+            handleFirestoreError(retryErr, OperationType.WRITE, appPath);
+          } catch { /* logged for diagnostics */ }
+          return false;
+        }
+      }
+      try {
+        handleFirestoreError(err, OperationType.WRITE, appPath);
+      } catch { /* logged for diagnostics */ }
       return false;
     }
   }
@@ -598,11 +833,21 @@ class UserCloudSyncService {
         'app_uninstall_journal'
       ];
 
+      const readWithLog = (path: string, ref: ReturnType<typeof doc>) =>
+        getDoc(ref).catch((err) => {
+          if (this.isPermissionDeniedError(err)) {
+            try {
+              handleFirestoreError(err, OperationType.GET, path);
+            } catch { /* logged for diagnostics */ }
+          }
+          return null;
+        });
+
       const [prefSnap, desktopSnap, atlasChatSnap, ...appSnaps] = await Promise.all([
-        getDoc(doc(firestore, 'users', uid, 'settings', 'preferences')).catch(() => null),
-        getDoc(doc(firestore, 'users', uid, 'desktop_state', 'main')).catch(() => null),
-        getDoc(doc(firestore, 'users', uid, 'app_atlas', 'chat')).catch(() => null),
-        ...appIds.map((id) => getDoc(doc(firestore, 'users', uid, 'app_state', id)).catch(() => null))
+        readWithLog(`users/${uid}/settings/preferences`, doc(firestore, 'users', uid, 'settings', 'preferences')),
+        readWithLog(`users/${uid}/desktop_state/main`, doc(firestore, 'users', uid, 'desktop_state', 'main')),
+        readWithLog(`users/${uid}/app_atlas/chat`, doc(firestore, 'users', uid, 'app_atlas', 'chat')),
+        ...appIds.map((id) => readWithLog(`users/${uid}/app_state/${id}`, doc(firestore, 'users', uid, 'app_state', id)))
       ]);
 
       if (this.getUid() !== uid) return false;
@@ -633,14 +878,44 @@ class UserCloudSyncService {
         }
       }
 
-      if (desktopSnap && desktopSnap.exists()) {
-        const remoteDesktop = desktopSnap.data() as CloudDesktopStatePayload;
-        const rTime = Number(remoteDesktop.updatedAt || 0);
-        if (!this.desktopDirty && rTime >= Number(this.desktopCache.updatedAt || 0)) {
-          this.desktopCache = { ...this.desktopCache, ...remoteDesktop };
-          this.desktopDirty = false;
+      // Populate ALL app_state entries (including widget_defaults, widget_engine, widget_store, market_installed)
+      // BEFORE dispatching CLOUD_DESKTOP_EVENT so widgetManager sees consistent state without racing!
+      const updatedAppEvents: Array<{ appId: string; data: any }> = [];
+      appIds.forEach((appId, idx) => {
+        const snap = appSnaps[idx];
+        if (snap) {
+          this.loadedApps.add(appId);
+          if (snap.exists()) {
+            const remote = snap.data();
+            const rTime = Number(remote?.updatedAt || 0);
+            const cur = this.appStateCache.get(appId);
+            if (!this.dirtyApps.has(appId) && (!cur || rTime >= cur.updatedAt)) {
+              const appData = remote?.data ?? {};
+              this.appStateCache.set(appId, { data: appData, updatedAt: rTime });
+              this.dirtyApps.delete(appId);
+              updatedAppEvents.push({ appId, data: appData });
+            }
+          }
         }
-        window.dispatchEvent(new CustomEvent(CLOUD_DESKTOP_EVENT, { detail: { desktop: this.desktopCache } }));
+      });
+
+      if (desktopSnap) {
+        this.hasLoadedDesktopFromCloud = true;
+        if (desktopSnap.exists()) {
+          const remoteRaw = desktopSnap.data() as Record<string, any>;
+          const cleanedRemote: CloudDesktopStatePayload = {};
+          for (const [k, v] of Object.entries(remoteRaw)) {
+            if (DESKTOP_ALLOWED_KEYS.has(k) && v !== undefined) {
+              (cleanedRemote as any)[k] = v;
+            }
+          }
+          const rTime = Number(cleanedRemote.updatedAt || 0);
+          if (!this.desktopDirty && rTime >= Number(this.desktopCache.updatedAt || 0)) {
+            this.desktopCache = { ...this.desktopCache, ...cleanedRemote };
+            this.desktopDirty = false;
+          }
+          window.dispatchEvent(new CustomEvent(CLOUD_DESKTOP_EVENT, { detail: { desktop: this.desktopCache } }));
+        }
       }
 
       if (atlasChatSnap && atlasChatSnap.exists()) {
@@ -654,18 +929,8 @@ class UserCloudSyncService {
         }
       }
 
-      appIds.forEach((appId, idx) => {
-        const snap = appSnaps[idx];
-        if (snap && snap.exists()) {
-          const remote = snap.data();
-          const rTime = Number(remote?.updatedAt || 0);
-          const cur = this.appStateCache.get(appId);
-          if (!this.dirtyApps.has(appId) && (!cur || rTime >= cur.updatedAt)) {
-            this.appStateCache.set(appId, { data: remote?.data ?? {}, updatedAt: rTime });
-            this.dirtyApps.delete(appId);
-            window.dispatchEvent(new CustomEvent(CLOUD_APP_STATE_EVENT, { detail: { appId, data: remote?.data ?? {} } }));
-          }
-        }
+      updatedAppEvents.forEach(({ appId, data }) => {
+        window.dispatchEvent(new CustomEvent(CLOUD_APP_STATE_EVENT, { detail: { appId, data } }));
       });
 
       return true;

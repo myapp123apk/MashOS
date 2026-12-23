@@ -83,6 +83,19 @@ const VALID_TYPES = new Set<string>(ALL_WIDGET_CATALOG.map((w) => w.type));
 const STORE_TYPE_SET = new Set<string>(STORE_WIDGET_CATALOG.map((w) => w.type));
 const ENGINE_CLOUD_APP_ID = 'widget_engine';
 const STORE_CLOUD_APP_ID = 'widget_store';
+const DEFAULTS_CLOUD_APP_ID = 'widget_defaults';
+const MAX_DELETED_TOMBSTONES = 100;
+
+interface LocalWidgetSnapshot {
+  layoutUpdatedAt: number;
+  widgets: DesktopWidget[];
+  deletedIds: string[];
+  dismissedDefaults: {
+    system_status?: boolean;
+    atlas_quick_chat?: boolean;
+  };
+  monitorLayouts?: Record<string, DesktopWidget[]>;
+}
 
 function cloneDefaultConfig(): WidgetEngineConfig {
   return {
@@ -109,6 +122,7 @@ export class DesktopWidgetManager {
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private listenersBound = false;
+  private workspaceObserver: ResizeObserver | null = null;
   private weatherUnsub: (() => void) | null = null;
   private cpuSampleRaf: number | null = null;
   private lastRafTs = 0;
@@ -120,6 +134,9 @@ export class DesktopWidgetManager {
   private resizeSettleTimer: ReturnType<typeof setTimeout> | null = null;
   private qrDebounceTimers: Map<string, ReturnType<typeof setTimeout>> = new Map();
   private atlasWidgetDismissed = false;
+  private systemWidgetDismissed = false;
+  private deletedWidgetIds: string[] = [];
+  private layoutUpdatedAt = 0;
   private startupClearApplied = false;
   private initialized = false;
   private cachedBattery: BatteryTelemetry | undefined;
@@ -128,8 +145,133 @@ export class DesktopWidgetManager {
     return this.initialized;
   }
 
+  private getLocalCacheKey(): string {
+    const uid = userCloudSync.getUid();
+    return `mashos_widgets_v2_${uid || 'guest'}`;
+  }
+
+  private readLocalSnapshot(): LocalWidgetSnapshot | null {
+    if (typeof localStorage === 'undefined' || isVmSandboxMode()) return null;
+    try {
+      const raw = localStorage.getItem(this.getLocalCacheKey());
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return {
+        layoutUpdatedAt: Number(parsed.layoutUpdatedAt || 0),
+        widgets: Array.isArray(parsed.widgets)
+          ? parsed.widgets.filter((w: any) => w && VALID_TYPES.has(w.type)).map((w: any) => ({ ...w }))
+          : [],
+        deletedIds: Array.isArray(parsed.deletedIds)
+          ? parsed.deletedIds.filter((id: any) => typeof id === 'string').slice(-MAX_DELETED_TOMBSTONES)
+          : [],
+        dismissedDefaults: {
+          system_status: Boolean(parsed.dismissedDefaults?.system_status),
+          atlas_quick_chat: Boolean(parsed.dismissedDefaults?.atlas_quick_chat)
+        },
+        monitorLayouts: parsed.monitorLayouts && typeof parsed.monitorLayouts === 'object' ? parsed.monitorLayouts : undefined
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeLocalSnapshot() {
+    if (typeof localStorage === 'undefined' || isVmSandboxMode()) return;
+    try {
+      const snap: LocalWidgetSnapshot = {
+        layoutUpdatedAt: this.layoutUpdatedAt,
+        widgets: this.widgets.map((w) => ({ ...w })),
+        deletedIds: this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES),
+        dismissedDefaults: {
+          system_status: this.systemWidgetDismissed,
+          atlas_quick_chat: this.atlasWidgetDismissed
+        },
+        monitorLayouts: this.engineConfig.monitorLayouts
+      };
+      localStorage.setItem(this.getLocalCacheKey(), JSON.stringify(snap));
+    } catch {
+      /* ignore quota errors */
+    }
+  }
+
+  private hydrateMetaFromStorage() {
+    const snap = this.readLocalSnapshot();
+    const desktopState = userCloudSync.getDesktopState();
+    const defaultsState = userCloudSync.getAppState<{
+      systemStatusSeeded?: boolean;
+      systemStatusDismissed?: boolean;
+      atlasQuickChatSeeded?: boolean;
+      atlasQuickChatDismissed?: boolean;
+      deletedIds?: string[];
+      layoutUpdatedAt?: number;
+    }>(DEFAULTS_CLOUD_APP_ID, {});
+
+    const mergedDeleted = new Set<string>([
+      ...(snap?.deletedIds || []),
+      ...(Array.isArray(desktopState?.deletedWidgetIds) ? desktopState.deletedWidgetIds : []),
+      ...(Array.isArray(defaultsState?.deletedIds) ? defaultsState.deletedIds : [])
+    ]);
+    this.deletedWidgetIds = Array.from(mergedDeleted).slice(-MAX_DELETED_TOMBSTONES);
+    this.systemWidgetDismissed = Boolean(
+      snap?.dismissedDefaults?.system_status ||
+        desktopState?.dismissedDefaultWidgets?.system_status ||
+        defaultsState?.systemStatusDismissed
+    );
+    this.atlasWidgetDismissed = Boolean(
+      snap?.dismissedDefaults?.atlas_quick_chat ||
+        desktopState?.dismissedDefaultWidgets?.atlas_quick_chat ||
+        defaultsState?.atlasQuickChatDismissed
+    );
+    this.layoutUpdatedAt = Math.max(
+      this.layoutUpdatedAt || 0,
+      Number(snap?.layoutUpdatedAt || 0),
+      Number(desktopState?.widgetLayoutUpdatedAt || 0),
+      Number(defaultsState?.layoutUpdatedAt || 0)
+    );
+    if (this.systemWidgetDismissed || defaultsState?.systemStatusSeeded) {
+      this.localSysWidgetSeededGuest = true;
+    }
+  }
+
+  private getAtomicDesktopWidgetPatch(widgetsList: DesktopWidget[]) {
+    return {
+      widgets: widgetsList,
+      widgetLayoutUpdatedAt: this.layoutUpdatedAt,
+      deletedWidgetIds: this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES),
+      dismissedDefaultWidgets: {
+        system_status: this.systemWidgetDismissed,
+        atlas_quick_chat: this.atlasWidgetDismissed
+      }
+    };
+  }
+
+  private persistDefaultsMeta(extra: Record<string, any> = {}) {
+    if (isVmSandboxMode()) return;
+    const prev = userCloudSync.getAppState<Record<string, any>>(DEFAULTS_CLOUD_APP_ID, {});
+    userCloudSync.setAppState(
+      DEFAULTS_CLOUD_APP_ID,
+      {
+        ...prev,
+        ...extra,
+        systemStatusDismissed: this.systemWidgetDismissed,
+        atlasQuickChatDismissed: this.atlasWidgetDismissed,
+        deletedIds: this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES),
+        layoutUpdatedAt: this.layoutUpdatedAt
+      },
+      true
+    );
+  }
+
+  private isWorkspaceReadyForLayout(): boolean {
+    const ws = document.getElementById('workspace');
+    if (!ws) return false;
+    return ws.clientWidth >= 360 && ws.clientHeight >= 260;
+  }
+
   public init() {
     this.ensureContainers();
+    this.hydrateMetaFromStorage();
     this.loadEngineConfig();
     this.loadInstalledStoreWidgets();
     this.loadWidgetsForActiveMonitor();
@@ -140,6 +282,7 @@ export class DesktopWidgetManager {
       this.widgets = [];
     }
 
+    this.syncWidgetsStoreLifecycle();
     this.ensureDefaultSystemStatusWidget();
     this.syncAtlasWidgetLifecycle(false);
     this.syncTopLayerBounds();
@@ -183,24 +326,45 @@ export class DesktopWidgetManager {
         setTimeout(scheduleReposition, 90);
       });
 
+      // Observe #workspace directly so widgets re-align cleanly once the desktop becomes visible
+      if (typeof ResizeObserver !== 'undefined') {
+        const wsEl = document.getElementById('workspace');
+        if (wsEl) {
+          this.workspaceObserver?.disconnect();
+          this.workspaceObserver = new ResizeObserver(() => {
+            if (this.isWorkspaceReadyForLayout()) {
+              scheduleReposition();
+            }
+          });
+          this.workspaceObserver.observe(wsEl);
+        }
+      }
+
       window.addEventListener('mashos_user_unlocked', () => {
         setTimeout(() => {
+          this.syncWidgetsStoreLifecycle();
           this.ensureDefaultSystemStatusWidget();
           this.syncAtlasWidgetLifecycle(false);
           this.syncTopLayerBounds();
           this.repositionAllWidgets();
-        }, 50);
+        }, 60);
       });
 
       window.addEventListener('mashos_user_changed', () => {
         this.localSysWidgetSeededGuest = false;
         this.startupClearApplied = false;
+        this.layoutUpdatedAt = 0;
+        this.deletedWidgetIds = [];
+        this.systemWidgetDismissed = false;
+        this.atlasWidgetDismissed = false;
+        this.hydrateMetaFromStorage();
         this.loadEngineConfig();
         this.loadInstalledStoreWidgets();
         this.loadWidgetsForActiveMonitor();
         if (!this.engineConfig.startupRestore) {
           this.widgets = [];
         }
+        this.syncWidgetsStoreLifecycle();
         this.ensureDefaultSystemStatusWidget();
         this.syncAtlasWidgetLifecycle(false);
         this.renderAll();
@@ -210,7 +374,9 @@ export class DesktopWidgetManager {
       });
 
       window.addEventListener(CLOUD_DESKTOP_EVENT, () => {
+        this.hydrateMetaFromStorage();
         this.loadWidgetsForActiveMonitor();
+        this.syncWidgetsStoreLifecycle();
         this.ensureDefaultSystemStatusWidget();
         this.syncAtlasWidgetLifecycle(false);
         this.renderAll();
@@ -219,22 +385,32 @@ export class DesktopWidgetManager {
 
       window.addEventListener(CLOUD_APP_STATE_EVENT, (ev: Event) => {
         const appId = (ev as CustomEvent)?.detail?.appId;
-        if (appId === 'widget_defaults') {
+        if (appId === DEFAULTS_CLOUD_APP_ID) {
+          this.hydrateMetaFromStorage();
+          this.loadWidgetsForActiveMonitor();
           this.ensureDefaultSystemStatusWidget();
+          this.renderAll();
         } else if (appId === ENGINE_CLOUD_APP_ID) {
+          this.hydrateMetaFromStorage();
           this.loadEngineConfig();
           this.loadWidgetsForActiveMonitor();
+          this.syncWidgetsStoreLifecycle();
           this.renderAll();
           this.setupAutoRefreshTimer();
           this.startCpuJitterSampler();
           this.emitChanged();
         } else if (appId === STORE_CLOUD_APP_ID) {
           this.loadInstalledStoreWidgets();
+          this.syncWidgetsStoreLifecycle();
           this.emitChanged();
+        } else if (appId === 'market_installed') {
+          this.syncWidgetsStoreLifecycle();
+          this.syncAtlasWidgetLifecycle(true);
         }
       });
 
       window.addEventListener(MARKET_CHANGED_EVENT, () => {
+        this.syncWidgetsStoreLifecycle();
         this.syncAtlasWidgetLifecycle(true);
       });
 
@@ -418,52 +594,197 @@ export class DesktopWidgetManager {
     );
   }
 
+  private isMarketStateAuthoritative(): boolean {
+    if (!marketService.isInitialized()) return false;
+    const uid = userCloudSync.getUid();
+    if (!uid || isVmSandboxMode()) return true;
+    return userCloudSync.hasLoadedApp('market_installed');
+  }
+
+  private filterValidWidgets(list: DesktopWidget[]): DesktopWidget[] {
+    const deletedSet = new Set(this.deletedWidgetIds);
+    const blockStore = this.isMarketStateAuthoritative() && !marketService.isInstalled('widgets_store');
+    return list
+      .filter((w) => {
+        if (!w || !VALID_TYPES.has(w.type)) return false;
+        if (deletedSet.has(w.id)) return false;
+        if (blockStore && STORE_TYPE_SET.has(w.type)) return false;
+        if (w.type === 'system_status' && this.systemWidgetDismissed) return false;
+        if (w.type === 'atlas_quick_chat' && this.atlasWidgetDismissed) return false;
+        return true;
+      })
+      .map((w) => ({ ...w }));
+  }
+
   private loadWidgetsForActiveMonitor() {
     const activeId = this.engineConfig.activeMonitorId;
+    const localSnap = this.readLocalSnapshot();
     const savedMonitorList = this.engineConfig.monitorLayouts[activeId];
+    const defaultsState = userCloudSync.getAppState<{ layoutUpdatedAt?: number }>(DEFAULTS_CLOUD_APP_ID, {});
+    const cloudWidgetTime = Number(defaultsState?.layoutUpdatedAt || 0);
+    const localTime = Number(localSnap?.layoutUpdatedAt || 0);
+
     if (activeId === 'display-1') {
-      const desktopWidgets = userCloudSync.getDesktopState().widgets;
-      if (Array.isArray(desktopWidgets) && desktopWidgets.length > 0) {
-        this.widgets = desktopWidgets.filter((w) => w && VALID_TYPES.has(w.type)).map((w) => ({ ...w }));
+      const desktopState = userCloudSync.getDesktopState();
+      const hasDesktopWidgets = Array.isArray(desktopState.widgets);
+      const isSignedIn = Boolean(userCloudSync.getUid()) && !isVmSandboxMode();
+      const cloudReady =
+        !isSignedIn ||
+        (userCloudSync.hasLoadedDesktop() && userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID));
+      const effectiveCloudWidgetTime = Math.max(
+        Number(desktopState.widgetLayoutUpdatedAt || 0),
+        cloudWidgetTime
+      );
+
+      // Before cloud finishes loading, display the local snapshot immediately so nothing jumps or disappears
+      if (!cloudReady && localSnap) {
+        this.widgets = this.filterValidWidgets(localSnap.widgets);
+        this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
+        this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, localTime);
+        return;
+      }
+
+      // Compare dedicated widget-only timestamps (never desktop_state.updatedAt, which changes when icons move!)
+      if (cloudReady && localSnap && localTime > effectiveCloudWidgetTime) {
+        this.widgets = this.filterValidWidgets(localSnap.widgets);
+        this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
+        this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, localTime);
+        if (isSignedIn) {
+          userCloudSync.updateDesktopState(
+            this.getAtomicDesktopWidgetPatch(this.widgets.map((w) => ({ ...w }))),
+            true
+          );
+          this.persistDefaultsMeta();
+        }
+        return;
+      }
+
+      if (hasDesktopWidgets) {
+        this.widgets = this.filterValidWidgets(desktopState.widgets as DesktopWidget[]);
+        this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
+        this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, effectiveCloudWidgetTime);
+        if (cloudReady) {
+          this.writeLocalSnapshot();
+        }
+        return;
+      }
+
+      if (localSnap && Array.isArray(localSnap.widgets)) {
+        this.widgets = this.filterValidWidgets(localSnap.widgets);
         this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
         return;
       }
     }
-    this.widgets = Array.isArray(savedMonitorList)
-      ? savedMonitorList.filter((w) => w && VALID_TYPES.has(w.type)).map((w) => ({ ...w }))
-      : [];
+
+    if (Array.isArray(savedMonitorList)) {
+      this.widgets = this.filterValidWidgets(savedMonitorList);
+    } else if (localSnap?.monitorLayouts && Array.isArray(localSnap.monitorLayouts[activeId])) {
+      this.widgets = this.filterValidWidgets(localSnap.monitorLayouts[activeId]);
+    } else {
+      this.widgets = [];
+    }
   }
 
   private saveWidgets() {
     const activeId = this.engineConfig.activeMonitorId;
     const cleanList = this.widgets.map((w) => ({ ...w }));
+    this.layoutUpdatedAt = Date.now();
     this.engineConfig.monitorLayouts[activeId] = cleanList;
+    this.writeLocalSnapshot();
     if (activeId === 'display-1') {
-      userCloudSync.updateDesktopState({ widgets: cleanList });
+      userCloudSync.updateDesktopState(this.getAtomicDesktopWidgetPatch(cleanList), true);
     }
     this.saveEngineConfig();
+    this.persistDefaultsMeta();
     this.emitChanged();
+  }
+
+  // Strip all Widgets Store app widgets whenever widgets_store is confirmed uninstalled
+  public syncWidgetsStoreLifecycle() {
+    if (!this.isMarketStateAuthoritative()) return;
+    if (marketService.isInstalled('widgets_store')) return;
+
+    let changed = false;
+    const removedIds = new Set<string>();
+    const remaining = this.widgets.filter((w) => {
+      if (STORE_TYPE_SET.has(w.type)) {
+        removedIds.add(w.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (remaining.length !== this.widgets.length) {
+      this.widgets = remaining;
+      changed = true;
+    }
+
+    removedIds.forEach((id) => {
+      document.getElementById(`widget-card-${id}`)?.remove();
+    });
+
+    // Also remove any lingering store cards in DOM by data-widget-type
+    if (this.container || this.topContainer) {
+      [this.container, this.topContainer].forEach((root) => {
+        root?.querySelectorAll<HTMLElement>('[id^="widget-card-"]').forEach((el) => {
+          const id = el.id.replace('widget-card-', '');
+          const wType = el.dataset.widgetType || '';
+          if (removedIds.has(id) || (wType && STORE_TYPE_SET.has(wType))) {
+            el.remove();
+          }
+        });
+      });
+    }
+
+    let layoutsDirty = false;
+    for (const mId of Object.keys(this.engineConfig.monitorLayouts)) {
+      const list = this.engineConfig.monitorLayouts[mId] || [];
+      const filtered = list.filter((w) => w && !STORE_TYPE_SET.has(w.type));
+      if (filtered.length !== list.length) {
+        this.engineConfig.monitorLayouts[mId] = filtered;
+        layoutsDirty = true;
+      }
+    }
+
+    const hadInstalledStore = this.installedStoreWidgets.size > 0;
+    if (hadInstalledStore) {
+      this.installedStoreWidgets.clear();
+      this.saveInstalledStoreWidgets();
+    }
+
+    if (changed || layoutsDirty || hadInstalledStore) {
+      this.layoutUpdatedAt = Date.now();
+      this.writeLocalSnapshot();
+      const display1Clean = (this.engineConfig.monitorLayouts['display-1'] || []).filter((w) => !STORE_TYPE_SET.has(w.type));
+      userCloudSync.updateDesktopState(this.getAtomicDesktopWidgetPatch(display1Clean), true);
+      this.saveEngineConfig();
+      this.persistDefaultsMeta();
+      this.emitChanged();
+    }
   }
 
   // --- Default System Status Widget + ATLAS Quick Chat Lifecycle ---
   private ensureDefaultSystemStatusWidget() {
     if (this.engineConfig.activeMonitorId !== 'display-1') return;
+    if (this.systemWidgetDismissed) return;
     if (this.widgets.some((w) => w.type === 'system_status')) return;
     if (!this.engineConfig.startupRestore && this.startupClearApplied) return;
+    if (!this.isWorkspaceReadyForLayout()) return;
 
     const uid = userCloudSync.getUid();
     if (!uid || isVmSandboxMode()) {
       if (this.localSysWidgetSeededGuest) return;
       this.localSysWidgetSeededGuest = true;
     } else {
-      const defaultsState = userCloudSync.getAppState<{ systemStatusSeeded?: boolean }>('widget_defaults', {});
-      if (defaultsState?.systemStatusSeeded) return;
+      if (!userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+      const defaultsState = userCloudSync.getAppState<{ systemStatusSeeded?: boolean; systemStatusDismissed?: boolean }>(DEFAULTS_CLOUD_APP_ID, {});
+      if (defaultsState?.systemStatusSeeded || defaultsState?.systemStatusDismissed) return;
       const isUnlocked = sessionStorage.getItem('mashos_session_unlocked') === 'true';
       if (!isUnlocked) return;
-      userCloudSync.setAppState('widget_defaults', { systemStatusSeeded: true }, true);
+      this.persistDefaultsMeta({ systemStatusSeeded: true });
     }
 
-    const { layerW } = this.getLayerDimensions();
+    const { layerW, layerH } = this.getLayerDimensions();
     const { w: cardW, h: cardH } = this.getDefaultWidgetSize('system_status', 'medium');
     const rightOffset = 18;
     const desiredX = Math.max(16, layerW - cardW - rightOffset);
@@ -475,13 +796,11 @@ export class DesktopWidgetManager {
       type: 'system_status',
       x: slot.x,
       y: slot.y,
-      anchorX: slot.x + cardW / 2 >= layerW * 0.55 ? 'right' : 'left',
-      rightOffset: slot.x + cardW / 2 >= layerW * 0.55 ? Math.max(8, layerW - cardW - slot.x) : undefined,
-      anchorY: 'top',
       size: 'medium',
       monitorId: 'display-1',
       data: {}
     };
+    this.captureAnchorsForPosition(widget, slot.x, slot.y, cardW, cardH, layerW, layerH);
     this.widgets.push(widget);
     if (!isVmSandboxMode()) {
       this.saveWidgets();
@@ -490,6 +809,7 @@ export class DesktopWidgetManager {
   }
 
   public syncAtlasWidgetLifecycle(isMarketEvent: boolean) {
+    if (!this.isMarketStateAuthoritative()) return;
     const atlasInstalled = marketService.isInstalled('atlas');
     const existing = this.widgets.filter((w) => w.type === 'atlas_quick_chat');
 
@@ -516,15 +836,17 @@ export class DesktopWidgetManager {
 
     // ATLAS AI is installed -> ensure ATLAS Quick Chat appears on desktop automatically if not dismissed
     if (existing.length === 0 && !this.atlasWidgetDismissed) {
+      if (!this.isWorkspaceReadyForLayout()) return;
       if (!isMarketEvent) {
-        const defaultsState = userCloudSync.getAppState<{ atlasQuickChatSeeded?: boolean }>('widget_defaults', {});
-        if (defaultsState?.atlasQuickChatSeeded) return;
+        if (userCloudSync.getUid() && !isVmSandboxMode() && !userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+        const defaultsState = userCloudSync.getAppState<{ atlasQuickChatSeeded?: boolean; atlasQuickChatDismissed?: boolean }>(DEFAULTS_CLOUD_APP_ID, {});
+        if (defaultsState?.atlasQuickChatSeeded || defaultsState?.atlasQuickChatDismissed) return;
         const isUnlocked = sessionStorage.getItem('mashos_session_unlocked') === 'true';
         if (!isUnlocked && userCloudSync.getUid() && !isVmSandboxMode()) return;
       }
-      userCloudSync.setAppState('widget_defaults', { atlasQuickChatSeeded: true }, true);
+      this.persistDefaultsMeta({ atlasQuickChatSeeded: true });
 
-      const { layerW } = this.getLayerDimensions();
+      const { layerW, layerH } = this.getLayerDimensions();
       const { w: cardW, h: cardH } = this.getDefaultWidgetSize('atlas_quick_chat', 'medium');
       const rightOffset = 18;
       const sysWidget = this.widgets.find((w) => w.type === 'system_status');
@@ -537,13 +859,11 @@ export class DesktopWidgetManager {
         type: 'atlas_quick_chat',
         x: slot.x,
         y: slot.y,
-        anchorX: slot.x + cardW / 2 >= layerW * 0.55 ? 'right' : 'left',
-        rightOffset: slot.x + cardW / 2 >= layerW * 0.55 ? Math.max(8, layerW - cardW - slot.x) : undefined,
-        anchorY: 'top',
         size: 'medium',
         monitorId: this.engineConfig.activeMonitorId,
         data: { messages: [] }
       };
+      this.captureAnchorsForPosition(widget, slot.x, slot.y, cardW, cardH, layerW, layerH);
       this.widgets.push(widget);
       this.saveWidgets();
       this.renderWidget(widget);
@@ -733,6 +1053,17 @@ export class DesktopWidgetManager {
     this.installedStoreWidgets.clear();
     this.saveInstalledStoreWidgets();
 
+    // Immediately remove any store widget DOM nodes
+    this.widgets
+      .filter((w) => STORE_TYPE_SET.has(w.type))
+      .forEach((w) => {
+        this.deletedWidgetIds.push(w.id);
+        document.getElementById(`widget-card-${w.id}`)?.remove();
+      });
+    if (this.deletedWidgetIds.length > MAX_DELETED_TOMBSTONES) {
+      this.deletedWidgetIds = this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES);
+    }
+
     this.widgets = this.widgets.filter((w) => !STORE_TYPE_SET.has(w.type));
     const nextConfig: WidgetEngineConfig = baselineConfig
       ? {
@@ -760,11 +1091,12 @@ export class DesktopWidgetManager {
     nextConfig.monitorLayouts[nextConfig.activeMonitorId] = systemWidgetsOnActive;
 
     this.engineConfig = nextConfig;
-    this.loadWidgetsForActiveMonitor();
-    userCloudSync.updateDesktopState({
-      widgets: (this.engineConfig.monitorLayouts['display-1'] || []).filter((w) => !STORE_TYPE_SET.has(w.type))
-    });
+    this.layoutUpdatedAt = Date.now();
+    this.writeLocalSnapshot();
+    const display1Clean = (this.engineConfig.monitorLayouts['display-1'] || []).filter((w) => !STORE_TYPE_SET.has(w.type));
+    userCloudSync.updateDesktopState(this.getAtomicDesktopWidgetPatch(display1Clean), true);
     this.saveEngineConfig();
+    this.persistDefaultsMeta();
     this.setupAutoRefreshTimer();
     this.startCpuJitterSampler();
     this.renderAll();
@@ -995,33 +1327,71 @@ export class DesktopWidgetManager {
     };
   }
 
-  // Compute grid-aligned coordinates honoring right/bottom edge anchors so going fullscreen
-  // preserves edge placement without pulling right-side widgets to the center and never overlaps apps.
+  // Pure, non-mutating position resolver: never alters saved widget coordinates or anchors
+  // during passive renders/resizes/hidden boot states.
   private resolveWidgetPosition(
     w: DesktopWidget,
     cardW: number,
     cardH: number,
     layerW: number,
     layerH: number,
-    siblingRectsOverride?: Array<{ x1: number; y1: number; x2: number; y2: number }>
+    siblingRectsOverride?: Array<{ x1: number; y1: number; x2: number; y2: number }>,
+    allowCollisionSnap: boolean = false
   ): { x: number; y: number } {
     const minX = 12;
     const minY = 12;
     const maxX = Math.max(minX, layerW - cardW - 8);
     const maxY = Math.max(minY, layerH - cardH - 8);
 
-    let x = Number.isFinite(w.x) ? w.x : minX;
-    let y = Number.isFinite(w.y) ? w.y : minY;
+    const savedX = Number.isFinite(w.x) ? w.x : minX;
+    const savedY = Number.isFinite(w.y) ? w.y : minY;
 
-    if (w.anchorX === 'right' && typeof w.rightOffset === 'number' && Number.isFinite(w.rightOffset)) {
-      x = layerW - cardW - w.rightOffset;
+    // If workspace isn't ready yet (hidden login/boot), return raw saved coordinates untouched
+    if (!this.isWorkspaceReadyForLayout()) {
+      return { x: Math.round(savedX), y: Math.round(savedY) };
     }
-    if (w.anchorY === 'bottom' && typeof w.bottomOffset === 'number' && Number.isFinite(w.bottomOffset)) {
-      y = layerH - cardH - w.bottomOffset;
+
+    const hasSavedViewport =
+      typeof w.savedLayerW === 'number' &&
+      w.savedLayerW > 0 &&
+      typeof w.savedLayerH === 'number' &&
+      w.savedLayerH > 0;
+
+    const sameViewport =
+      hasSavedViewport &&
+      Math.abs(layerW - (w.savedLayerW as number)) <= 24 &&
+      Math.abs(layerH - (w.savedLayerH as number)) <= 24;
+
+    let x = savedX;
+    let y = savedY;
+
+    if (!sameViewport) {
+      // Shift using viewport delta (independent of rendered card height so dynamic widgets never jump)
+      if (hasSavedViewport) {
+        if (w.anchorX === 'right') {
+          x = savedX + (layerW - (w.savedLayerW as number));
+        }
+        if (w.anchorY === 'bottom') {
+          y = savedY + (layerH - (w.savedLayerH as number));
+        }
+      } else {
+        if (w.anchorX === 'right' && typeof w.rightOffset === 'number' && Number.isFinite(w.rightOffset)) {
+          x = layerW - cardW - w.rightOffset;
+        }
+        if (w.anchorY === 'bottom' && typeof w.bottomOffset === 'number' && Number.isFinite(w.bottomOffset)) {
+          y = layerH - cardH - w.bottomOffset;
+        }
+      }
     }
 
     const clampedX = Math.round(Math.max(minX, Math.min(maxX, x)));
     const clampedY = Math.round(Math.max(minY, Math.min(maxY, y)));
+
+    // Keep exact saved spot when on the same viewport (or when passive render shouldn't drift widgets)
+    if (sameViewport || !allowCollisionSnap) {
+      return { x: clampedX, y: clampedY };
+    }
+
     const slot = this.findGridSlotForWidget(clampedX, clampedY, cardW, cardH, w.id, siblingRectsOverride);
     return { x: slot.x, y: slot.y };
   }
@@ -1035,6 +1405,7 @@ export class DesktopWidgetManager {
     layerW: number,
     layerH: number
   ) {
+    const grid = desktopManager.getWorkspaceGridInfo();
     const centerX = x + cardW / 2;
     const centerY = y + cardH / 2;
     if (centerX >= layerW * 0.55) {
@@ -1053,6 +1424,10 @@ export class DesktopWidgetManager {
     }
     w.x = Math.round(x);
     w.y = Math.round(y);
+    w.gridCol = Math.max(0, Math.round((x - grid.originX) / Math.max(1, grid.colStep)));
+    w.gridRow = Math.max(0, Math.round((y - grid.originY) / Math.max(1, grid.rowStep)));
+    w.savedLayerW = Math.round(layerW);
+    w.savedLayerH = Math.round(layerH);
   }
 
   private findFreeWidgetSlot(type: WidgetType, size: WidgetSize = 'medium'): { x: number; y: number } {
@@ -1124,6 +1499,11 @@ export class DesktopWidgetManager {
       return;
     }
     if (STORE_TYPE_SET.has(type)) {
+      if (marketService.isInitialized() && !marketService.isInstalled('widgets_store')) {
+        notifications.add('Widgets Store Required', 'Install Widgets from Market to add store widgets.', 'info');
+        marketService.openInMarket('widgets_store');
+        return;
+      }
       appChangeTracker.captureWidgetEngineBaselineIfNeeded(this.engineConfig, 'widgets_store');
       if (!this.isStoreWidgetInstalled(type)) {
         this.installedStoreWidgets.add(type);
@@ -1170,6 +1550,7 @@ export class DesktopWidgetManager {
     };
     this.captureAnchorsForPosition(widget, pos.x, pos.y, defW, defH, layerW, layerH);
     if (type === 'atlas_quick_chat') this.atlasWidgetDismissed = false;
+    if (type === 'system_status') this.systemWidgetDismissed = false;
 
     this.widgets.push(widget);
     this.saveWidgets();
@@ -1184,7 +1565,21 @@ export class DesktopWidgetManager {
     if (target?.type === 'atlas_quick_chat') {
       this.atlasWidgetDismissed = true;
     }
+    if (target?.type === 'system_status') {
+      this.systemWidgetDismissed = true;
+    }
+    if (!this.deletedWidgetIds.includes(id)) {
+      this.deletedWidgetIds.push(id);
+      if (this.deletedWidgetIds.length > MAX_DELETED_TOMBSTONES) {
+        this.deletedWidgetIds = this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES);
+      }
+    }
     this.widgets = this.widgets.filter((w) => w.id !== id);
+    for (const mId of Object.keys(this.engineConfig.monitorLayouts)) {
+      this.engineConfig.monitorLayouts[mId] = (this.engineConfig.monitorLayouts[mId] || []).filter(
+        (w) => w.id !== id
+      );
+    }
     this.saveWidgets();
     const el = document.getElementById(`widget-card-${id}`);
     if (el) {
@@ -1209,7 +1604,7 @@ export class DesktopWidgetManager {
     w.size = size;
     const { w: newW, h: newH } = this.getDefaultWidgetSize(w.type, size);
     const { layerW, layerH } = this.getLayerDimensions();
-    const pos = this.resolveWidgetPosition(w, newW, newH, layerW, layerH);
+    const pos = this.resolveWidgetPosition(w, newW, newH, layerW, layerH, undefined, true);
     this.captureAnchorsForPosition(w, pos.x, pos.y, newW, newH, layerW, layerH);
     this.saveWidgets();
     this.renderWidget(w);
@@ -1262,8 +1657,10 @@ export class DesktopWidgetManager {
     this.ensureContainers();
     if (this.container) this.container.innerHTML = '';
     if (this.topContainer) this.topContainer.innerHTML = '';
-    const placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    this.widgets.forEach((w) => this.renderWidget(w, placedRects));
+    const blockStore = this.isMarketStateAuthoritative() && !marketService.isInstalled('widgets_store');
+    this.widgets
+      .filter((w) => !blockStore || !STORE_TYPE_SET.has(w.type))
+      .forEach((w) => this.renderWidget(w));
   }
 
   private refreshTypeWidgets(type: WidgetType) {
@@ -1320,6 +1717,7 @@ export class DesktopWidgetManager {
     if (!targetParent) return;
 
     let card = document.getElementById(`widget-card-${w.id}`);
+    const isNewCard = !card;
     if (!card) {
       card = document.createElement('div');
       card.id = `widget-card-${w.id}`;
@@ -1328,13 +1726,13 @@ export class DesktopWidgetManager {
       card.remove();
       targetParent.appendChild(card);
     }
+    card.dataset.widgetType = w.type;
 
     const size: WidgetSize = w.size || 'medium';
     const { w: cardW, h: cardH } = this.getDefaultWidgetSize(w.type, size);
     const { layerW, layerH } = this.getLayerDimensions();
-    const pos = this.resolveWidgetPosition(w, cardW, cardH, layerW, layerH, placedSiblingRects);
-    w.x = pos.x;
-    w.y = pos.y;
+    // Never mutate saved w.x / w.y during passive render; compute visual position only
+    const pos = this.resolveWidgetPosition(w, cardW, cardH, layerW, layerH, placedSiblingRects, false);
     if (placedSiblingRects) {
       placedSiblingRects.push({ x1: pos.x, y1: pos.y, x2: pos.x + cardW, y2: pos.y + cardH });
     }
@@ -1346,7 +1744,7 @@ export class DesktopWidgetManager {
     const locked = Boolean(w.locked || this.engineConfig.lockAll);
     const opacity = typeof w.opacity === 'number' ? Math.max(0.3, Math.min(1, w.opacity)) : this.engineConfig.defaultOpacity;
 
-    card.className = `absolute pointer-events-auto rounded-3xl window-shadow select-none border ${padClass} ${themeCls} transition-shadow duration-200 animate-pop`;
+    card.className = `absolute pointer-events-auto rounded-3xl window-shadow select-none border ${padClass} ${themeCls} transition-shadow duration-200${isNewCard ? ' animate-pop' : ''}`;
     card.style.width = `${cardW}px`;
     card.style.left = `${pos.x}px`;
     card.style.top = `${pos.y}px`;
@@ -2927,7 +3325,8 @@ export class DesktopWidgetManager {
 
       card.style.left = `${target.x}px`;
       card.style.top = `${target.y}px`;
-      this.captureAnchorsForPosition(w, target.x, target.y, cardW, cardH, layerW, layerH);
+      const defSize = this.getDefaultWidgetSize(w.type, w.size || 'medium');
+      this.captureAnchorsForPosition(w, target.x, target.y, defSize.w, defSize.h, layerW, layerH);
       this.saveWidgets();
     };
 
@@ -2937,22 +3336,19 @@ export class DesktopWidgetManager {
     handle.addEventListener('pointercancel', onPointerUp);
   }
 
-  // Non-destructive resize/fullscreen reflow: preserves saved anchor offsets aligned to the grid without overlapping apps
+  // Non-destructive resize/fullscreen reflow: preserves saved anchor offsets without mutating saved coords
   public repositionAllWidgets() {
+    if (!this.isWorkspaceReadyForLayout()) return;
     const { layerW, layerH } = this.getLayerDimensions();
-    const placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
     this.widgets.forEach((w) => {
       const card = document.getElementById(`widget-card-${w.id}`);
       if (!card) return;
       const d = this.getDefaultWidgetSize(w.type, w.size || 'medium');
       const cardW = card.offsetWidth || d.w;
       const cardH = card.offsetHeight || d.h;
-      const pos = this.resolveWidgetPosition(w, cardW, cardH, layerW, layerH, placedRects);
-      w.x = pos.x;
-      w.y = pos.y;
+      const pos = this.resolveWidgetPosition(w, cardW, cardH, layerW, layerH, undefined, false);
       card.style.left = `${pos.x}px`;
       card.style.top = `${pos.y}px`;
-      placedRects.push({ x1: pos.x, y1: pos.y, x2: pos.x + cardW, y2: pos.y + cardH });
     });
   }
 

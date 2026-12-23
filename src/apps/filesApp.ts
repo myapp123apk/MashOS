@@ -866,7 +866,7 @@ export const filesApp: AppDefinition = {
     const isDir = node.type === 'dir';
     const isTrash = path.includes('/Trash');
     const assoc = !isDir ? getFileAssociation(node.name) : null;
-    const isCode = !isDir && /\.(js|ts|jsx|tsx|py|html|htm|css|json|sh|bash|sql|c|cpp|java|php|rb|rs|go|md|txt)$/i.test(node.name);
+    const isCode = !isDir && /\.(js|ts|jsx|tsx|py|msh|html|htm|css|json|sh|bash|sql|c|cpp|java|php|rb|rs|go|md|txt)$/i.test(node.name);
     const safePath = escapeHTML(path);
 
     let openWithHtml = '';

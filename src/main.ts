@@ -26,7 +26,6 @@ import { macroManager } from './core/macroManager.ts';
 import { workspaceLayouts } from './core/workspaceLayouts.ts';
 import { versionHistory } from './core/versionHistory.ts';
 import { collabManager } from './core/collabManager.ts';
-import { voiceMemoService } from './core/voiceMemoService.ts';
 import { quickControls } from './core/quickControls.ts';
 import { marketService } from './core/marketService.ts';
 import { isVmSandboxMode } from './core/vmSandbox.ts';
@@ -54,7 +53,6 @@ import { isVmSandboxMode } from './core/vmSandbox.ts';
 (window as any).WorkspaceLayouts = workspaceLayouts;
 (window as any).VersionHistory = versionHistory;
 (window as any).CollabMgr = collabManager;
-(window as any).VoiceMemoSvc = voiceMemoService;
 (window as any).QuickControls = quickControls;
 (window as any).MashSettings = {
   apply(size: 'small' | 'medium' | 'large') {
@@ -94,7 +92,6 @@ function bootMashOS() {
   workspaceLayouts.init();
   clipboardManager.init();
   macroManager.init();
-  voiceMemoService.init();
   quickControls.init();
   window.addEventListener('mashos_user_changed', () => {
     void collabManager.checkUrlShareParam();

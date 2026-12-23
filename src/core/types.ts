@@ -202,6 +202,9 @@ export interface DevelopSubmission {
   appName: string;
   emoji: string;
   description: string;
+  submissionKind?: 'idea' | 'mashscript';
+  fileName?: string;
+  mashScript?: string;
   status: 'pending' | 'accepted' | 'rejected';
   createdAt: number;
   updatedAt: number;
@@ -216,6 +219,9 @@ export interface AcceptedIdea {
   appName: string;
   emoji: string;
   description: string;
+  submissionKind?: 'idea' | 'mashscript';
+  fileName?: string;
+  mashScript?: string;
   isPublic: boolean;
   acceptedAt: number;
   updatedAt: number;
