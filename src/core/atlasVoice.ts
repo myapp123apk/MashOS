@@ -457,8 +457,15 @@ export class AtlasVoiceController {
       });
 
       const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
-      this.inputAudioCtx = new AudioCtxClass({ sampleRate: 16000 });
-      this.outputAudioCtx = new AudioCtxClass({ sampleRate: 24000 });
+      const createAudioContext = (sampleRate: number): AudioContext => {
+        try {
+          return new AudioCtxClass({ sampleRate });
+        } catch {
+          return new AudioCtxClass();
+        }
+      };
+      this.inputAudioCtx = createAudioContext(16000);
+      this.outputAudioCtx = createAudioContext(24000);
 
       if (this.inputAudioCtx.state === 'suspended') {
         await this.inputAudioCtx.resume().catch(() => {});
@@ -522,8 +529,14 @@ export class AtlasVoiceController {
       };
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = await getFirebaseIdToken(false);
-      const wsUrl = `${proto}//${window.location.host}/ws/atlas-live${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+      let token = await getFirebaseIdToken(false);
+      if (!token) {
+        token = await getFirebaseIdToken(true);
+      }
+      if (!token) {
+        throw new Error('Authentication required for Atlas Voice. Please sign in again.');
+      }
+      const wsUrl = `${proto}//${window.location.host}/ws/atlas-live?token=${encodeURIComponent(token)}`;
 
       this.ws = new WebSocket(wsUrl);
 
@@ -545,8 +558,9 @@ export class AtlasVoiceController {
 
       this.ws.onclose = (ev) => {
         if (this.state !== 'idle' && this.state !== 'error') {
-          if (ev.code && ev.code !== 1000 && this.lastErrorMsg) {
-            notifications.add('Atlas Voice', this.lastErrorMsg, 'error', { appId: 'atlas' });
+          if (ev.code && ev.code !== 1000) {
+            const msg = this.lastErrorMsg || ev.reason || `Voice connection closed unexpectedly (code ${ev.code}).`;
+            notifications.add('Atlas Voice', msg, 'error', { appId: 'atlas' });
           }
           this.endSession();
         }
@@ -2018,7 +2032,7 @@ export class AtlasVoiceController {
           const message = String(args.message || '').trim();
           const type = (args.type || 'info') as any;
           if (message) {
-            notifications.add(title, message, type);
+            notifications.add(title, message, type, { channel: type === 'error' || type === 'success' ? 'toast' : 'notification' });
           } else {
             (window as any).MashUI?.toggleNotifications();
           }
@@ -2311,6 +2325,7 @@ export class AtlasVoiceController {
         bytes[i] = binary.charCodeAt(i);
       }
       const numSamples = Math.floor(bytes.length / 2);
+      if (numSamples <= 0) return;
       const floatSamples = new Float32Array(numSamples);
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 

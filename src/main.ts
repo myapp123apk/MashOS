@@ -28,13 +28,16 @@ import { versionHistory } from './core/versionHistory.ts';
 import { collabManager } from './core/collabManager.ts';
 import { quickControls } from './core/quickControls.ts';
 import { marketService } from './core/marketService.ts';
+import { mailService } from './core/mail/mailService.ts';
 import { isVmSandboxMode } from './core/vmSandbox.ts';
+import { toast } from './core/toast.ts';
 
 // Attach to window for backwards compatibility with HTML inline handlers
 (window as any).MarketSvc = marketService;
 (window as any).AtlasVoice = atlasVoice;
 (window as any).MashCore = mashCore;
 (window as any).MashUI = mashUI;
+(window as any).MashToast = toast;
 (window as any).filesystem = filesystem;
 (window as any).soundSystem = soundSystem;
 (window as any).processManager = processManager;
@@ -93,6 +96,7 @@ function bootMashOS() {
   clipboardManager.init();
   macroManager.init();
   quickControls.init();
+  mailService.init();
   window.addEventListener('mashos_user_changed', () => {
     void collabManager.checkUrlShareParam();
   });
@@ -120,6 +124,66 @@ function bootMashOS() {
     }, 5000);
   }
 }
+
+// Tier-1 Google Maps Platform quota & auth failure detection
+function installGoogleMapsQuotaListener() {
+  if (typeof window === 'undefined' || (window as any).__gmpQuotaListenerInstalled) return;
+  (window as any).__gmpQuotaListenerInstalled = true;
+
+  let bannerShown = false;
+  let bannerDismissed = false;
+
+  const showQuotaBanner = () => {
+    if (bannerShown || bannerDismissed || !document.body) return;
+    bannerShown = true;
+    const banner = document.createElement('div');
+    banner.id = 'gmp-quota-banner';
+    banner.setAttribute('role', 'alert');
+    banner.className = 'fixed top-0 left-0 right-0 z-[9999] bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm text-center shadow-sm flex items-center justify-center gap-3';
+    banner.innerHTML = `
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="underline font-semibold text-amber-950 hover:text-amber-800"
+        >maps developer site</a>
+        for instructions to update your account.
+      </span>
+      <button type="button" id="gmp-quota-banner-dismiss" aria-label="Dismiss notice"
+        class="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-[11px] cursor-pointer shrink-0">
+        Dismiss
+      </button>
+    `;
+    document.body.appendChild(banner);
+    banner.querySelector('#gmp-quota-banner-dismiss')?.addEventListener('click', () => {
+      bannerDismissed = true;
+      banner.remove();
+    });
+  };
+
+  window.addEventListener('gmp-quota-exceeded', showQuotaBanner);
+
+  const prevAuthFailure = (window as any).gm_authFailure;
+  (window as any).gm_authFailure = () => {
+    if (typeof prevAuthFailure === 'function') {
+      try { prevAuthFailure(); } catch { /* ignore */ }
+    }
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  };
+
+  const origError = console.error;
+  console.error = (...args: unknown[]) => {
+    origError.apply(console, args);
+    const msg = args.map((a) => String(a)).join(' ');
+    if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+  };
+}
+
+installGoogleMapsQuotaListener();
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bootMashOS);

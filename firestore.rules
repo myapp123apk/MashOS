@@ -202,7 +202,7 @@ service cloud.firestore {
                 'activeMonitorId', 'monitors', 'monitorLayouts', 'permissions'
               ])
               && (!('defaultTheme' in data) || (data.defaultTheme is string && data.defaultTheme in ['dark', 'light', 'amoled', 'glass', 'nord']))
-              && (!('defaultOpacity' in data) || (data.defaultOpacity is number && data.defaultOpacity >= 0.3 && data.defaultOpacity <= 1.0))
+              && (!('defaultOpacity' in data) || (data.defaultOpacity is number && data.defaultOpacity >= 0.2 && data.defaultOpacity <= 1.0))
               && (!('autoRefreshSec' in data) || (data.autoRefreshSec is number && data.autoRefreshSec >= 0 && data.autoRefreshSec <= 3600))
               && (!('startupRestore' in data) || data.startupRestore is bool)
               && (!('performanceMode' in data) || data.performanceMode is bool)
@@ -212,7 +212,34 @@ service cloud.firestore {
               && (!('monitorLayouts' in data) || (data.monitorLayouts is map && data.monitorLayouts.keys().size() <= 12))
               && (!('permissions' in data) || (data.permissions is map && data.permissions.keys().size() <= 10))
             )
-            : (data is map);
+            : appId == 'mail_meta'
+              ? (
+                data is map
+                && data.keys().hasOnly([
+                  'accounts', 'activeAccountId', 'seenMessageIds', 'pollingEnabled', 'signatureByAccount'
+                ])
+                && (!('accounts' in data) || (data.accounts is list && data.accounts.size() <= 8))
+                && (!('activeAccountId' in data) || (data.activeAccountId is string && data.activeAccountId.size() <= 265))
+                && (!('seenMessageIds' in data) || (data.seenMessageIds is list && data.seenMessageIds.size() <= 200 && (data.seenMessageIds.size() == 0 || data.seenMessageIds[0] is string)))
+                && (!('pollingEnabled' in data) || data.pollingEnabled is bool)
+                && (!('signatureByAccount' in data) || (data.signatureByAccount is map && data.signatureByAccount.keys().size() <= 8))
+                && !('accessToken' in data)
+                && !('refreshToken' in data)
+                && !('token' in data)
+                && !('password' in data)
+                && !('clientSecret' in data)
+              )
+              : (
+                data is map
+                && data.keys().size() <= 40
+                && !('password' in data)
+                && !('token' in data)
+                && !('accessToken' in data)
+                && !('refreshToken' in data)
+                && !('clientSecret' in data)
+                && !('isAdmin' in data)
+                && !('role' in data)
+              );
     }
 
     function isValidAppStateDoc(data, appId) {
@@ -752,7 +779,14 @@ service cloud.firestore {
           && isValidUserSettings(incoming());
         allow update: if isOwner(userId) && isValidId(userId) && isValidId(settingId)
           && isValidUserSettings(incoming())
-          && incoming().diff(existing()).affectedKeys().hasOnly([
+          && incoming().diff(existing()).addedKeys().hasOnly([
+            'theme', 'accentColor', 'blurIntensity', 'glassOpacity', 'wallpaper', 'preservedMashosWallpaper',
+            'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
+            'soundVolume', 'soundMuted', 'soundEffectsEnabled',
+            'restoreWorkspace', 'backgroundSyncEnabled', 'backgroundWorkPermissionGranted', 'tauriBackgroundEnabled', 'atlasVoiceEnabled',
+            'dnd', 'notifAppPrefs', 'updatedAt', 'ownerUid', 'uid'
+          ])
+          && incoming().diff(existing()).changedKeys().hasOnly([
             'theme', 'accentColor', 'blurIntensity', 'glassOpacity', 'wallpaper', 'preservedMashosWallpaper',
             'iconSize', 'windowControlStyle', 'nativeGesturesEnabled', 'launcherMode',
             'soundVolume', 'soundMuted', 'soundEffectsEnabled',
@@ -771,18 +805,31 @@ service cloud.firestore {
           && isValidDesktopStateDoc(incoming())
           && (
             (
-              'ownerUid' in existing()
+              'ownerUid' in existing() && existing().ownerUid is string
+              && existing().ownerUid == request.auth.uid
               && incoming().ownerUid == existing().ownerUid
-              && incoming().diff(existing()).affectedKeys().hasOnly([
+              && incoming().diff(existing()).addedKeys().hasOnly([
+                'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
+                'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
+                'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
+                'updatedAt'
+              ])
+              && incoming().diff(existing()).changedKeys().hasOnly([
                 'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
                 'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
                 'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
                 'updatedAt'
               ])
             ) || (
-              !('ownerUid' in existing())
+              (!('ownerUid' in existing()) || !(existing().ownerUid is string) || existing().ownerUid != request.auth.uid)
               && incoming().ownerUid == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly([
+              && incoming().diff(existing()).addedKeys().hasOnly([
+                'ownerUid', 'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
+                'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
+                'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
+                'updatedAt'
+              ])
+              && incoming().diff(existing()).changedKeys().hasOnly([
                 'ownerUid', 'widgets', 'iconPositions', 'sortMode', 'customLabels', 'customIcons',
                 'pinnedDesktopApps', 'hiddenDesktopShortcuts', 'hiddenStartApps',
                 'widgetLayoutUpdatedAt', 'deletedWidgetIds', 'dismissedDefaultWidgets',
@@ -802,15 +849,21 @@ service cloud.firestore {
           && isValidAppStateDoc(incoming(), appId)
           && (
             (
-              'ownerUid' in existing()
-              && 'appId' in existing()
+              'ownerUid' in existing() && existing().ownerUid is string
+              && existing().ownerUid == request.auth.uid
+              && 'appId' in existing() && existing().appId is string
+              && existing().appId == appId
               && incoming().ownerUid == existing().ownerUid
               && incoming().appId == existing().appId
-              && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt'])
+              && incoming().diff(existing()).addedKeys().hasOnly(['data', 'updatedAt'])
+              && incoming().diff(existing()).changedKeys().hasOnly(['data', 'updatedAt'])
             ) || (
-              (!('ownerUid' in existing()) || existing().ownerUid == request.auth.uid)
-              && (!('appId' in existing()) || existing().appId == appId)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'appId', 'data', 'updatedAt'])
+              (
+                !('ownerUid' in existing()) || !(existing().ownerUid is string) || existing().ownerUid != request.auth.uid
+                || !('appId' in existing()) || !(existing().appId is string) || existing().appId != appId
+              )
+              && incoming().diff(existing()).addedKeys().hasOnly(['ownerUid', 'appId', 'data', 'updatedAt'])
+              && incoming().diff(existing()).changedKeys().hasOnly(['ownerUid', 'appId', 'data', 'updatedAt'])
             )
           );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(appId);
@@ -983,6 +1036,7 @@ service cloud.firestore {
         && isValidCloudMirror(incoming())
         && existing().ownerUid == request.auth.uid
         && incoming().ownerUid == existing().ownerUid
+        && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'structure', 'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations',
           'totalContacts', 'username', 'userId', 'updatedAt', 'ownerId'
@@ -1005,16 +1059,25 @@ service cloud.firestore {
         && (convId == 'global_mass_chat' || request.auth.uid in incoming().participantUids);
       allow update: if isSignedIn() && isValidId(convId)
         && isValidConversation(incoming())
-        && (convId == 'global_mass_chat' || (
-          request.auth.uid in existing().participantUids &&
-          request.auth.uid in incoming().participantUids &&
-          incoming().participantUids.hasAll(existing().participantUids)
-        ))
         && incoming().id == existing().id
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'chatId', 'lastMessage', 'lastMessageTime', 'lastSenderId', 'lastSenderUid',
-          'lastSenderName', 'participants', 'participantUids', 'isPublic', 'updatedAt', 'groupName'
-        ]);
+        && (
+          (
+            convId == 'global_mass_chat'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'chatId', 'lastMessage', 'lastMessageTime', 'lastSenderId', 'lastSenderUid',
+              'lastSenderName', 'updatedAt'
+            ])
+          ) || (
+            convId != 'global_mass_chat'
+            && request.auth.uid in existing().participantUids
+            && request.auth.uid in incoming().participantUids
+            && incoming().participantUids.hasAll(existing().participantUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'chatId', 'lastMessage', 'lastMessageTime', 'lastSenderId', 'lastSenderUid',
+              'lastSenderName', 'participants', 'participantUids', 'isPublic', 'updatedAt', 'groupName'
+            ])
+          )
+        );
       allow delete: if false;
 
       match /messages/{msgId} {
@@ -1076,9 +1139,9 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(moId) && existing().ownerUid == request.auth.uid;
     }
 
-    // 8. Owner-Only Alias Directory (Zero unauthenticated / cross-tenant PII lookup, zero list, zero passwords)
+    // 8. Alias Directory (single-doc get required for pre-sign-in username/MO-ID resolution; list strictly disabled; writes owner-only; no passwords)
     match /account_directory/{aliasKey} {
-      allow get: if isSignedIn() && isValidId(aliasKey) && existing().uid == request.auth.uid;
+      allow get: if isValidId(aliasKey);
       allow list: if false;
       allow create: if isSignedIn() && isValidId(aliasKey) && isValidAccountDirectory(incoming(), aliasKey);
       allow update: if isSignedIn() && isValidId(aliasKey)
@@ -1172,12 +1235,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(peerId) && isValidWirelessPeer(incoming(), peerId);
       allow update: if isSignedIn() && isValidId(peerId)
         && isValidWirelessPeer(incoming(), peerId)
-        && existing().ownerUid == request.auth.uid
-        && incoming().ownerUid == existing().ownerUid
-        && incoming().peerId == existing().peerId
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'userId', 'displayName', 'deviceName', 'platform', 'emoji', 'discoverable', 'lastSeen', 'updatedAt'
-        ]);
+        && incoming().ownerUid == request.auth.uid;
       allow delete: if isSignedIn() && isValidId(peerId) && existing().ownerUid == request.auth.uid;
     }
 

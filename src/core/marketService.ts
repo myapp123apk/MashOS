@@ -8,26 +8,117 @@ import { formatBytes } from './utils.ts';
 import { filesystem } from './filesystem.ts';
 import { appChangeTracker } from './appChangeTracker.ts';
 
-// Market-distributed apps
-import { atlasApp } from '../apps/atlasApp.ts';
-import { chatApp } from '../apps/chatApp.ts';
-import { docsApp } from '../apps/docsApp.ts';
-import { spreadsheetsApp } from '../apps/spreadsheetsApp.ts';
-import { slidesApp } from '../apps/slidesApp.ts';
-import { boardApp } from '../apps/boardApp.ts';
-import { imageEditorApp } from '../apps/imageEditorApp.ts';
-import { codeEditorApp } from '../apps/codeEditorApp.ts';
-import { virtualOsApp } from '../apps/virtualOsApp.ts';
-import { converterApp } from '../apps/converterApp.ts';
-import { racer3DApp } from '../apps/games/racer3DApp.ts';
-import { pingpong3DApp } from '../apps/games/pingpong3DApp.ts';
-import { chessApp } from '../apps/games/chessApp.ts';
-import { carromApp } from '../apps/games/carromApp.ts';
-import { minesweeperApp } from '../apps/games/minesweeperApp.ts';
-import { solitaireApp } from '../apps/games/solitaireApp.ts';
-import { snakeApp } from '../apps/games/snakeApp.ts';
-import { marvelCardForgeApp } from '../apps/marvelCardForgeApp.ts';
-import { widgetsStoreApp } from '../apps/widgetsStoreApp.ts';
+import { createLazyApp } from './lazyApp.ts';
+
+// Market-distributed apps loaded lazily when opened so main OS boot bundle remains tiny
+const atlasApp = createLazyApp(
+  { id: 'atlas', name: 'ATLAS AI', icon: 'sparkles', width: '1040px', height: '660px' },
+  () => import('../apps/atlasApp.ts').then((m) => m.atlasApp)
+);
+const chatgptApp = createLazyApp(
+  { id: 'chatgpt', name: 'ChatGPT', icon: 'message-circle', width: '1100px', height: '720px' },
+  () => import('../apps/ai/chatgptApp.ts').then((m) => m.chatgptApp)
+);
+const geminiApp = createLazyApp(
+  { id: 'gemini', name: 'Gemini', icon: 'sparkles', width: '1100px', height: '720px' },
+  () => import('../apps/ai/geminiApp.ts').then((m) => m.geminiApp)
+);
+const claudeApp = createLazyApp(
+  { id: 'claude', name: 'Claude', icon: 'feather', width: '1120px', height: '720px' },
+  () => import('../apps/ai/claudeApp.ts').then((m) => m.claudeApp)
+);
+const grokApp = createLazyApp(
+  { id: 'grok', name: 'Grok', icon: 'zap', width: '1100px', height: '720px' },
+  () => import('../apps/ai/grokApp.ts').then((m) => m.grokApp)
+);
+const deepseekApp = createLazyApp(
+  { id: 'deepseek', name: 'DeepSeek', icon: 'brain', width: '1100px', height: '720px' },
+  () => import('../apps/ai/deepseekApp.ts').then((m) => m.deepseekApp)
+);
+const metaAiApp = createLazyApp(
+  { id: 'metaai', name: 'Meta AI', icon: 'circle-dot', width: '1100px', height: '720px' },
+  () => import('../apps/ai/metaAiApp.ts').then((m) => m.metaAiApp)
+);
+const chatApp = createLazyApp(
+  { id: 'chat', name: 'Chat', icon: 'message-square', width: '840px', height: '580px' },
+  () => import('../apps/chatApp.ts').then((m) => m.chatApp)
+);
+const docsApp = createLazyApp(
+  { id: 'docs', name: 'Docs', icon: 'file-text', width: '820px', height: '560px' },
+  () => import('../apps/docsApp.ts').then((m) => m.docsApp)
+);
+const spreadsheetsApp = createLazyApp(
+  { id: 'spreadsheets', name: 'Spreadsheets', icon: 'table', width: '840px', height: '560px' },
+  () => import('../apps/spreadsheetsApp.ts').then((m) => m.spreadsheetsApp)
+);
+const slidesApp = createLazyApp(
+  { id: 'slides', name: 'Slides', icon: 'presentation', width: '840px', height: '560px' },
+  () => import('../apps/slidesApp.ts').then((m) => m.slidesApp)
+);
+const boardApp = createLazyApp(
+  { id: 'board', name: 'Board', icon: 'pen-tool', width: '1040px', height: '680px' },
+  () => import('../apps/boardApp.ts').then((m) => m.boardApp)
+);
+const imageEditorApp = createLazyApp(
+  { id: 'imageeditor', name: 'Editor', icon: 'image-plus', width: '980px', height: '640px' },
+  () => import('../apps/imageEditorApp.ts').then((m) => m.imageEditorApp)
+);
+const codeEditorApp = createLazyApp(
+  { id: 'codeeditor', name: 'Code Studio', icon: 'code-xml', width: '840px', height: '580px' },
+  () => import('../apps/codeEditorApp.ts').then((m) => m.codeEditorApp)
+);
+const virtualOsApp = createLazyApp(
+  { id: 'virtualos', name: 'VirtualOS', icon: 'layers', width: '1040px', height: '660px' },
+  () => import('../apps/virtualOsApp.ts').then((m) => m.virtualOsApp)
+);
+const converterApp = createLazyApp(
+  { id: 'converter', name: 'Converter', icon: 'repeat', width: '860px', height: '580px' },
+  () => import('../apps/converterApp.ts').then((m) => m.converterApp)
+);
+const widgetsStoreApp = createLazyApp(
+  { id: 'widgets_store', name: 'Widgets Store', icon: 'layout-grid', width: '960px', height: '640px' },
+  () => import('../apps/widgetsStoreApp.ts').then((m) => m.widgetsStoreApp)
+);
+const racer3DApp = createLazyApp(
+  { id: 'racer', name: 'Speed Racer', icon: 'gauge', width: '840px', height: '620px' },
+  () => import('../apps/games/racer3DApp.ts').then((m) => m.racer3DApp)
+);
+const pingpong3DApp = createLazyApp(
+  { id: 'pingpong', name: 'Ping Pong', icon: 'activity', width: '820px', height: '600px' },
+  () => import('../apps/games/pingpong3DApp.ts').then((m) => m.pingpong3DApp)
+);
+const chessApp = createLazyApp(
+  { id: 'chess', name: 'Chess Master', icon: 'crown', width: '800px', height: '620px' },
+  () => import('../apps/games/chessApp.ts').then((m) => m.chessApp)
+);
+const carromApp = createLazyApp(
+  { id: 'carrom', name: 'Royal Carrom', icon: 'target', width: '740px', height: '680px' },
+  () => import('../apps/games/carromApp.ts').then((m) => m.carromApp)
+);
+const minesweeperApp = createLazyApp(
+  { id: 'minesweeper', name: 'Minesweeper', icon: 'bomb', width: '460px', height: '540px' },
+  () => import('../apps/games/minesweeperApp.ts').then((m) => m.minesweeperApp)
+);
+const solitaireApp = createLazyApp(
+  { id: 'solitaire', name: 'Solitaire', icon: 'layout-grid', width: '640px', height: '560px' },
+  () => import('../apps/games/solitaireApp.ts').then((m) => m.solitaireApp)
+);
+const snakeApp = createLazyApp(
+  { id: 'snake', name: 'Snake', icon: 'gamepad-2', width: '540px', height: '560px' },
+  () => import('../apps/games/snakeApp.ts').then((m) => m.snakeApp)
+);
+const marvelCardForgeApp = createLazyApp(
+  { id: 'marvelcardforge', name: 'Marvel Card Forge', icon: 'shield', width: '860px', height: '660px' },
+  () => import('../apps/marvelCardForgeApp.ts').then((m) => m.marvelCardForgeApp)
+);
+const minecraftApp = createLazyApp(
+  { id: 'minecraft', name: 'Minecraft', icon: 'box', width: '1040px', height: '660px' },
+  () => import('../apps/games/minecraftApp.ts').then((m) => m.minecraftApp)
+);
+const bloxBuildApp = createLazyApp(
+  { id: 'bloxbuild', name: 'Blox Build', icon: 'blocks', width: '1040px', height: '660px' },
+  () => import('../apps/games/bloxBuildApp.ts').then((m) => m.bloxBuildApp)
+);
 
 export type MarketCategory =
   | 'AI'
@@ -91,6 +182,138 @@ export const MARKET_CATALOG: MarketAppEntry[] = [
       'Uninstalling removes Atlas AI, hides Atlas Voice, and reverts changes made by the app.'
     ],
     appDef: atlasApp
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT',
+    category: 'AI',
+    icon: 'message-circle',
+    iconBg: 'bg-emerald-700/95',
+    bannerGradient: 'linear-gradient(135deg, #0d0d0d 0%, #171717 55%, #064e3b 100%)',
+    bannerAccent: '#10a37f',
+    motif: 'waves',
+    version: '1.0',
+    sizeBytes: 54200,
+    sizeLabel: '52.9 KB',
+    tagline: 'OpenAI GPT models via OpenRouter with Canvas, memory, and streaming chat.',
+    details: [
+      'Powered via OpenRouter using OpenAI (openai/*) models only — not an official OpenAI app.',
+      'Independent chat history, saved memory, model selector, and theme settings.',
+      'Includes split-screen Canvas for coding with live sandboxed HTML/SVG preview.',
+      'Supports streaming responses, stop/regenerate controls, and text/code file attachments.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: chatgptApp
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    category: 'AI',
+    icon: 'sparkles',
+    iconBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500',
+    bannerGradient: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #312e81 100%)',
+    bannerAccent: '#a8c7fa',
+    motif: 'prism',
+    version: '1.0',
+    sizeBytes: 53800,
+    sizeLabel: '52.5 KB',
+    tagline: 'Google Gemini models via OpenRouter with Canvas and saved info.',
+    details: [
+      'Powered via OpenRouter using Google (google/*) models only — not an official Google app.',
+      'Independent conversations, saved info memory, model switcher, and dark/light themes.',
+      'Includes Canvas coding pane with live sandboxed HTML/SVG preview and download.',
+      'Supports streaming replies, collapsible thinking blocks, and file attachments.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: geminiApp
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    category: 'AI',
+    icon: 'feather',
+    iconBg: 'bg-orange-700/95',
+    bannerGradient: 'linear-gradient(135deg, #1f1e1d 0%, #3a2a23 55%, #7c3f2c 100%)',
+    bannerAccent: '#d97757',
+    motif: 'layers',
+    version: '1.0',
+    sizeBytes: 54400,
+    sizeLabel: '53.1 KB',
+    tagline: 'Anthropic Claude models via OpenRouter with Artifacts and memory.',
+    details: [
+      'Powered via OpenRouter using Anthropic (anthropic/*) models only — not an official Anthropic app.',
+      'Warm parchment and dark modes inspired by Claude web, with isolated chat history.',
+      'Includes Artifacts split view for editing, previewing, and downloading generated code.',
+      'Supports streaming replies, custom instructions, saved memory, and file attachments.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: claudeApp
+  },
+  {
+    id: 'grok',
+    name: 'Grok',
+    category: 'AI',
+    icon: 'zap',
+    iconBg: 'bg-neutral-900/95',
+    bannerGradient: 'linear-gradient(135deg, #000000 0%, #141414 55%, #262626 100%)',
+    bannerAccent: '#f5f5f5',
+    motif: 'circuit',
+    version: '1.0',
+    sizeBytes: 52900,
+    sizeLabel: '51.7 KB',
+    tagline: 'xAI Grok models via OpenRouter with Studio and persistent memory.',
+    details: [
+      'Powered via OpenRouter using xAI (x-ai/*) models only — not an official xAI app.',
+      'High-contrast monochrome interface with independent chat history and settings.',
+      'Includes Studio split coding pane with sandboxed live preview for HTML and SVG.',
+      'Supports streaming responses, reasoning traces, and text/code file attachments.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: grokApp
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    category: 'AI',
+    icon: 'brain',
+    iconBg: 'bg-blue-700/95',
+    bannerGradient: 'linear-gradient(135deg, #171923 0%, #1e293b 50%, #1e3a8a 100%)',
+    bannerAccent: '#4d6bfe',
+    motif: 'orbit',
+    version: '1.0',
+    sizeBytes: 53600,
+    sizeLabel: '52.3 KB',
+    tagline: 'DeepSeek chat and R1 reasoning via OpenRouter with Canvas.',
+    details: [
+      'Powered via OpenRouter using DeepSeek (deepseek/*) models only — not an official DeepSeek app.',
+      'Separate chat history, memory store, model picker, and light/dark themes.',
+      'Collapsible DeepThink reasoning display for step-by-step responses.',
+      'Includes Canvas editor with sandboxed HTML/SVG preview and export.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: deepseekApp
+  },
+  {
+    id: 'metaai',
+    name: 'Meta AI',
+    category: 'AI',
+    icon: 'circle-dot',
+    iconBg: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600',
+    bannerGradient: 'linear-gradient(135deg, #0b1630 0%, #0064e0 55%, #6d28d9 100%)',
+    bannerAccent: '#60a5fa',
+    motif: 'orbit',
+    version: '1.0',
+    sizeBytes: 53400,
+    sizeLabel: '52.1 KB',
+    tagline: 'Meta Muse models via OpenRouter with Canvas, memory, and streaming chat.',
+    details: [
+      'Powered via OpenRouter using Meta (meta/*) Muse models — not an official Meta app.',
+      'Clean meta.ai-inspired light and dark themes with isolated chat history and settings.',
+      'Defaults to Muse Spark 1.3 and lets you switch across available Meta Muse models.',
+      'Includes Canvas split coding editor with live sandboxed HTML/SVG preview and memory.',
+      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
+    ],
+    appDef: metaAiApp
   },
   {
     id: 'chat',
@@ -304,28 +527,28 @@ export const MARKET_CATALOG: MarketAppEntry[] = [
   },
   {
     id: 'racer',
-    name: '3D Speed Racer',
+    name: 'Speed Racer',
     category: 'Games',
     icon: 'gauge',
     iconBg: 'bg-gradient-to-tr from-red-500 to-orange-600',
     bannerGradient: 'linear-gradient(135deg, #1f0d0d 0%, #7f1d1d 52%, #9a3412 100%)',
     bannerAccent: '#fb923c',
     motif: 'arena',
-    version: '1.4',
+    version: '2.0',
     sizeBytes: 37325,
-    sizeLabel: '36.5 KB',
-    tagline: 'High-speed 3D highway racing with dynamic obstacles.',
+    sizeLabel: '48.0 KB',
+    tagline: 'Bright daytime highway racing with realistic shaders and traffic.',
     details: [
-      'Smooth 3D track perspective with responsive steering and turbo boosts.',
-      'Dodge oncoming traffic, chain near-misses, and chase higher distance scores.',
-      'Crisp keyboard controls with instant restart and clean HUD counters.',
+      'Daytime Three.js lighting, shadows, and clearcoat vehicle shaders.',
+      'Get.. Set.. Go! race start countdown with persistent high score tracking.',
+      'Dodge highway traffic, chain overtakes, and unleash Nitro boost.',
       'Runs locally inside a resizable MashOS window with zero external loading.'
     ],
     appDef: racer3DApp
   },
   {
     id: 'pingpong',
-    name: '3D Ping Pong',
+    name: 'Ping Pong',
     category: 'Games',
     icon: 'activity',
     iconBg: 'bg-gradient-to-tr from-sky-500 to-teal-600',
@@ -335,7 +558,7 @@ export const MARKET_CATALOG: MarketAppEntry[] = [
     version: '1.3',
     sizeBytes: 34069,
     sizeLabel: '33.3 KB',
-    tagline: 'Fast-paced 3D table tennis against adaptive AI.',
+    tagline: 'Fast-paced table tennis against adaptive AI.',
     details: [
       'Responsive paddle tracking with realistic bounce angles and spin physics.',
       'Multiple match pacing options for casual rallies or intense sets.',
@@ -469,6 +692,49 @@ export const MARKET_CATALOG: MarketAppEntry[] = [
       'Instant desktop access from Start Menu or Desktop Shortcuts once installed.'
     ],
     appDef: marvelCardForgeApp
+  },
+  {
+    id: 'minecraft',
+    name: 'Minecraft',
+    category: 'Games',
+    icon: 'box',
+    iconBg: 'bg-gradient-to-tr from-amber-900 via-lime-700 to-emerald-500',
+    bannerGradient: 'linear-gradient(135deg, #052e16 0%, #14532d 48%, #451a03 100%)',
+    bannerAccent: '#4ade80',
+    motif: 'grid',
+    version: '1.8',
+    sizeBytes: 6420,
+    sizeLabel: '6.3 KB',
+    tagline: 'Play Minecraft directly inside MashOS. Owned by Eaglercraft.com.',
+    details: [
+      'This game is owned by Eaglercraft.com.',
+      'Streams Minecraft directly inside MashOS via iframe (minecraftdarsh.edgeone.app).',
+      'Supports keyboard & mouse controls, pointer lock, audio, and fullscreen play.',
+      'Includes quick Reload and Fullscreen controls in the window toolbar.',
+      'Releases memory and stops game audio automatically when you close the window.'
+    ],
+    appDef: minecraftApp
+  },
+  {
+    id: 'bloxbuild',
+    name: 'Blox Build',
+    category: 'Games',
+    icon: 'blocks',
+    iconBg: 'bg-gradient-to-tr from-indigo-600 via-sky-500 to-cyan-400',
+    bannerGradient: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #0369a1 100%)',
+    bannerAccent: '#38bdf8',
+    motif: 'grid',
+    version: '1.0',
+    sizeBytes: 2048,
+    sizeLabel: '2.0 KB',
+    tagline: 'Build and explore voxel worlds in a clean full-window frame.',
+    details: [
+      'Opens https://tinyurl.com/blox-build directly inside a clean MashOS window frame.',
+      'Distraction-free viewport with zero extra toolbars or navigation bars.',
+      'Supports keyboard, mouse, pointer lock, and fullscreen interactions.',
+      'Releases frame resources cleanly whenever you close the window.'
+    ],
+    appDef: bloxBuildApp
   }
 ];
 

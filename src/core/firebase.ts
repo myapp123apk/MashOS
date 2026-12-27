@@ -1,8 +1,9 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
+  onIdTokenChanged,
   setPersistence,
-  browserSessionPersistence,
+  browserLocalPersistence,
   type Auth,
 } from 'firebase/auth';
 import { isVmSandboxMode } from './vmSandbox.ts';
@@ -65,6 +66,25 @@ export let storage: FirebaseStorage | null = null;
 export let isCloudConnected = false;
 export let authPersistenceReady: Promise<void> = Promise.resolve();
 
+let cachedIdToken: string | null = null;
+let cachedIdTokenUid: string | null = null;
+let cachedIdTokenExpiresAt = 0;
+let inflightTokenReq: Promise<string | null> | null = null;
+let authStateReadyResolved = false;
+
+function decodeJwtExpMs(token: string): number {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return Date.now() + 60_000;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(b64));
+    if (typeof json?.exp === 'number') {
+      return json.exp * 1000;
+    }
+  } catch { /* ignore */ }
+  return Date.now() + 60_000;
+}
+
 export function initFirebase() {
   if (isVmSandboxMode()) {
     isCloudConnected = false;
@@ -93,12 +113,33 @@ export function initFirebase() {
     const existingApps = getApps();
     app = existingApps.length > 0 ? existingApps[0] : initializeApp(config);
     auth = getAuth(app);
-    authPersistenceReady = setPersistence(auth, browserSessionPersistence).catch(() => {});
+    authPersistenceReady = setPersistence(auth, browserLocalPersistence).catch(() => {});
+    onIdTokenChanged(auth, (user) => {
+      authStateReadyResolved = true;
+      if (!user) {
+        cachedIdToken = null;
+        cachedIdTokenUid = null;
+        cachedIdTokenExpiresAt = 0;
+        return;
+      }
+      if (user.uid !== cachedIdTokenUid) {
+        cachedIdToken = null;
+        cachedIdTokenUid = user.uid;
+        cachedIdTokenExpiresAt = 0;
+      }
+      void user.getIdToken().then((tok) => {
+        if (auth?.currentUser?.uid === user.uid && tok) {
+          cachedIdToken = tok;
+          cachedIdTokenUid = user.uid;
+          cachedIdTokenExpiresAt = decodeJwtExpMs(tok);
+        }
+      }).catch(() => {});
+    });
     try {
       setLogLevel('error');
     } catch { /* ignore */ }
 
-    const databaseId = firebaseAppletConfig?.firestoreDatabaseId;
+    const databaseId = (firebaseAppletConfig as Record<string, any>)?.firestoreDatabaseId;
     db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
     try {
       storage = getStorage(app);
@@ -135,15 +176,50 @@ export const testCloudConnection = testConnection;
 
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
   if (isVmSandboxMode() || !auth) return null;
-  try {
-    await (auth as any).authStateReady?.();
-  } catch { /* ignore */ }
-  if (!auth.currentUser) return null;
-  try {
-    return await auth.currentUser.getIdToken(forceRefresh);
-  } catch {
-    return null;
+
+  const user = auth.currentUser;
+  if (
+    !forceRefresh &&
+    user &&
+    cachedIdToken &&
+    cachedIdTokenUid === user.uid &&
+    cachedIdTokenExpiresAt - Date.now() > 120_000
+  ) {
+    return cachedIdToken;
   }
+
+  if (!forceRefresh && inflightTokenReq) {
+    return inflightTokenReq;
+  }
+
+  inflightTokenReq = (async () => {
+    try {
+      if (!authStateReadyResolved) {
+        await (auth as any)?.authStateReady?.();
+        authStateReadyResolved = true;
+      }
+      const cur = auth?.currentUser;
+      if (!cur) {
+        cachedIdToken = null;
+        cachedIdTokenUid = null;
+        cachedIdTokenExpiresAt = 0;
+        return null;
+      }
+      const tok = await cur.getIdToken(forceRefresh);
+      if (tok) {
+        cachedIdToken = tok;
+        cachedIdTokenUid = cur.uid;
+        cachedIdTokenExpiresAt = decodeJwtExpMs(tok);
+      }
+      return tok;
+    } catch {
+      return null;
+    } finally {
+      inflightTokenReq = null;
+    }
+  })();
+
+  return inflightTokenReq;
 }
 
 export async function establishServerProxySession(): Promise<void> {

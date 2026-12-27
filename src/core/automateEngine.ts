@@ -436,7 +436,7 @@ class AutomateEngine {
       case 'send_notification': {
         const title = (action.title || 'Automate Routine').trim();
         const message = (action.message || 'Routine action executed.').trim();
-        notifications.add(title, message, 'info', { appId: 'automate', tag: `auto_${title}` });
+        notifications.add(title, message, 'info', { appId: 'automate', tag: `auto_${title}`, channel: 'notification' });
         return `Sent notification "${title}"`;
       }
       case 'minimize_all': {

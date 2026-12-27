@@ -167,7 +167,7 @@ export class LockScreenManager {
         </div>
 
         <!-- DIRECT SECURE PASSWORD VERIFICATION INPUT -->
-        <form id="lock-password-form" onsubmit="window.LockScreenMgr?.handleLockUnlock(event)" class="w-full max-w-xs space-y-2 pt-1">
+        <form id="lock-password-form" onsubmit="event.preventDefault(); window.LockScreenMgr?.handleLockUnlock(event);" class="w-full max-w-xs space-y-2 pt-1">
           <div class="relative flex items-center">
             <input type="password" id="lock-screen-password" placeholder="Enter password to unlock" autocomplete="current-password"
               class="w-full h-10 pl-3.5 pr-10 rounded-xl bg-black/45 hover:bg-black/55 border border-white/20 focus:border-blue-400 text-white placeholder-white/50 text-xs backdrop-blur-md focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all shadow-inner" />
@@ -354,40 +354,54 @@ export class LockScreenManager {
       return;
     }
 
-    if (submitBtn) submitBtn.disabled = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      if (!submitBtn.dataset.origHtml) submitBtn.dataset.origHtml = submitBtn.innerHTML;
+      submitBtn.innerHTML = `<span class="inline-block w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>`;
+    }
 
     try {
       const auth = (window as any).MashCore?.auth;
       if (!auth) throw new Error("Authentication system unavailable");
 
-      // Verify password strictly against Firestore cloud storage
-      await auth.unlockFromLockScreen(pass);
+      const account = await auth.unlockFromLockScreen(pass);
 
       // Session unlocked!
+      if (this.slideUnlockTimer) {
+        clearTimeout(this.slideUnlockTimer);
+        this.slideUnlockTimer = null;
+      }
       this.onSessionUnlocked();
       if (passInput) passInput.value = '';
 
-      // Slide up lock screen
-      if (this.el) {
-        this.el.style.transition = 'transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease-out';
-        this.el.style.transform = 'translateY(-100%)';
-        this.el.style.opacity = '0';
-        setTimeout(() => {
-          this.el?.classList.add('hidden');
-        }, 400);
+      if (typeof auth.showDesktopUI === 'function') {
+        auth.showDesktopUI(account);
+      } else {
+        document.getElementById('os-container')?.classList.remove('hidden');
+        document.getElementById('auth-screen')?.classList.add('hidden');
       }
 
-      // Preserve existing authenticated session & open windows in #os-container
-      document.getElementById('os-container')?.classList.remove('hidden');
-      document.getElementById('auth-screen')?.classList.add('hidden');
+      if (this.el) {
+        this.el.style.transition = 'transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.35s ease-out';
+        this.el.style.transform = 'translateY(-100%)';
+        this.el.style.opacity = '0';
+        this.slideUnlockTimer = setTimeout(() => {
+          this.slideUnlockTimer = null;
+          if (!this.isLocked && this.el) {
+            this.el.classList.add('hidden');
+            this.el.style.transform = '';
+            this.el.style.opacity = '';
+          }
+        }, 360);
+      }
     } catch (err: any) {
       if (errorEl) {
-        if (err.message === 'WRONG_PASSWORD') {
+        if (err?.message === 'WRONG_PASSWORD') {
           errorEl.innerText = "Incorrect password. Please try again.";
-        } else if (err.message === 'ACCOUNT_NOT_FOUND') {
+        } else if (err?.message === 'ACCOUNT_NOT_FOUND') {
           errorEl.innerText = "Account not found. Click 'Switch User' below.";
         } else {
-          errorEl.innerText = err.message || "Failed to unlock session.";
+          errorEl.innerText = err?.message || "Failed to unlock session.";
         }
         errorEl.classList.remove('hidden');
       }
@@ -396,7 +410,13 @@ export class LockScreenManager {
         setTimeout(() => passInput.classList.remove('ring-2', 'ring-rose-500'), 1200);
       }
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        if (submitBtn.dataset.origHtml) {
+          submitBtn.innerHTML = submitBtn.dataset.origHtml;
+          delete submitBtn.dataset.origHtml;
+        }
+      }
     }
   }
 
@@ -593,6 +613,10 @@ export class LockScreenManager {
   }
 
   public lock(animate: boolean = true) {
+    if (this.slideUnlockTimer) {
+      clearTimeout(this.slideUnlockTimer);
+      this.slideUnlockTimer = null;
+    }
     this.isLocked = true;
     sessionStorage.removeItem('mashos_session_unlocked');
     try {
@@ -647,9 +671,17 @@ export class LockScreenManager {
   }
 
   public onSessionUnlocked() {
+    if (this.slideUnlockTimer) {
+      clearTimeout(this.slideUnlockTimer);
+      this.slideUnlockTimer = null;
+    }
     this.isLocked = false;
     sessionStorage.setItem('mashos_session_unlocked', 'true');
-    this.el?.classList.add('hidden');
+    if (this.el) {
+      this.el.classList.add('hidden');
+      this.el.style.transform = '';
+      this.el.style.opacity = '';
+    }
   }
 }
 

@@ -647,7 +647,19 @@ class AppChangeTrackerService {
 
       try {
         const curDefs = userCloudSync.getAppState<Record<string, any>>('widget_defaults', {});
-        userCloudSync.setAppState('widget_defaults', { ...curDefs, atlasQuickChatSeeded: false }, true);
+        const nextDeleted = Array.isArray(curDefs?.deletedIds)
+          ? curDefs.deletedIds.filter((id: any) => id !== 'widget_atlas_quick_chat')
+          : [];
+        userCloudSync.setAppState(
+          'widget_defaults',
+          {
+            ...curDefs,
+            atlasQuickChatSeeded: false,
+            atlasQuickChatDismissed: false,
+            deletedIds: nextDeleted
+          },
+          true
+        );
       } catch { /* ignore */ }
 
       try {

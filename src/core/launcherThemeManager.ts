@@ -486,8 +486,8 @@ export class LauncherThemeManager {
             <i data-lucide="folder" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
           </button>
-          <button data-win11-app="browser" onclick="window.MashCore?.apps?.open('browser')" class="w-10 h-10 rounded-lg hover:bg-white/15 active:scale-95 flex flex-col items-center justify-center transition cursor-pointer text-blue-400 group relative" title="Microsoft Edge">
-            <i data-lucide="globe" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
+          <button data-win11-app="browser" onclick="window.MashCore?.apps?.open('browser')" class="w-10 h-10 rounded-lg hover:bg-white/15 active:scale-95 flex flex-col items-center justify-center transition cursor-pointer text-blue-400 group relative" title="Wikipedia">
+            <i data-lucide="book-open" class="w-5 h-5 group-hover:scale-105 transition-transform"></i>
             <span class="win11-app-dot hidden w-3 h-0.5 rounded-full bg-sky-400 absolute bottom-1"></span>
           </button>
           ${(window as any).MashCore?.apps?.registry?.['codeeditor'] ? `
@@ -620,7 +620,7 @@ export class LauncherThemeManager {
     // Pinned Apps Definition (only show installed apps)
     const pinnedApps = [
       { id: 'market', name: 'Market', icon: 'shopping-bag', bg: 'bg-sky-600' },
-      { id: 'browser', name: 'Microsoft Edge', icon: 'globe', bg: 'bg-gradient-to-tr from-blue-600 to-cyan-500' },
+      { id: 'browser', name: 'Wikipedia', icon: 'book-open', bg: 'bg-gradient-to-tr from-slate-600 to-slate-800' },
       { id: 'docs', name: 'Word Docs', icon: 'file-text', bg: 'bg-blue-700' },
       { id: 'spreadsheets', name: 'Excel Sheets', icon: 'table', bg: 'bg-emerald-600' },
       { id: 'slides', name: 'PowerPoint', icon: 'presentation', bg: 'bg-rose-600' },
@@ -1530,9 +1530,9 @@ export class LauncherThemeManager {
           <i data-lucide="rocket" class="w-6 h-6 text-pink-400"></i>
         </button>
 
-        <!-- Safari / Browser -->
-        <button data-app-id="browser" data-launcher-fullname="Safari" onclick="window.MashCore?.apps?.open('browser')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-blue-400 to-sky-600 flex items-center justify-center text-white shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Safari">
-          <i data-lucide="compass" class="w-6 h-6"></i>
+        <!-- Wikipedia -->
+        <button data-app-id="browser" data-launcher-fullname="Wikipedia" onclick="window.MashCore?.apps?.open('browser')" class="macos-dock-item w-12 h-12 rounded-2xl bg-gradient-to-b from-slate-200 to-slate-400 flex items-center justify-center text-slate-900 shadow-lg origin-bottom transition-transform duration-150 cursor-pointer relative group" title="Wikipedia">
+          <i data-lucide="book-open" class="w-6 h-6"></i>
           <span class="macos-dock-dot hidden absolute -bottom-1.5 w-1 h-1 rounded-full bg-white"></span>
         </button>
 

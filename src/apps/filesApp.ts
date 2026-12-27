@@ -9,13 +9,411 @@ import {
   FILE_TAGS_CHANGED_EVENT,
   type FileTagColor
 } from '../core/fileTagsService.ts';
+import {
+  DRIVE_CHANGED_EVENT,
+  driveService,
+  getDriveItemIcon,
+  getDriveItemTypeLabel,
+  type DriveBreadcrumb,
+  type DriveFileItem
+} from '../core/driveService.ts';
 
-type SmartFolderMode = 'browse' | 'recent' | 'favorites' | 'large' | 'media' | 'tagged';
+type SmartFolderMode = 'browse' | 'drive' | 'recent' | 'favorites' | 'large' | 'media' | 'tagged';
+
+type FilesNavEntry =
+  | { kind: 'local'; path: string }
+  | { kind: 'drive'; stack: DriveBreadcrumb[] };
+
+const DRIVE_VIRTUAL_PATH = 'Home/Drive';
+const GOOGLE_G_ICON_SVG = `<svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/></svg>`;
 
 let filesOutsideClickBound = false;
 let fileTagsListenerBound = false;
+let driveListenerBound = false;
 let activeSmartFolder: SmartFolderMode = 'browse';
 let activeTagColor: FileTagColor | null = null;
+let filesSearchOpen = false;
+let driveSearchTimer: ReturnType<typeof setTimeout> | null = null;
+let navHistory: FilesNavEntry[] = [{ kind: 'local', path: filesystem.currentPath || 'Home' }];
+let navIndex = 0;
+
+function pushNavEntry(entry: FilesNavEntry) {
+  const current = navHistory[navIndex];
+  const isSame =
+    current &&
+    current.kind === entry.kind &&
+    (entry.kind === 'local'
+      ? current.kind === 'local' && current.path === entry.path
+      : current.kind === 'drive' &&
+        JSON.stringify(current.stack) === JSON.stringify(entry.stack));
+  if (isSame) return;
+  navHistory = navHistory.slice(0, navIndex + 1);
+  navHistory.push(entry);
+  navIndex = navHistory.length - 1;
+}
+
+function getSortedDriveItems(): DriveFileItem[] {
+  const items = [...driveService.items];
+  const dir = filesystem.sortOrder === 'asc' ? 1 : -1;
+  items.sort((a, b) => {
+    if (a.isFolder !== b.isFolder) {
+      return a.isFolder ? -1 : 1;
+    }
+    if (filesystem.sortBy === 'date') {
+      return (a.modifiedMs - b.modifiedMs) * dir;
+    }
+    if (filesystem.sortBy === 'size') {
+      return (a.size - b.size) * dir;
+    }
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+  });
+  return items;
+}
+
+function renderDriveTrashHTML(): { contentHtml: string; count: number; pathLabel: string } {
+  const pathLabel = 'Home/Drive/Trash';
+  if (driveService.trashLoading) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="p-6 flex flex-col items-center justify-center space-y-3 text-gray-500">
+          <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-sky-600"></i>
+          <p class="text-xs font-medium">Loading Google Drive Trash...</p>
+        </div>
+      `
+    };
+  }
+
+  if (driveService.trashError) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="p-6 flex flex-col items-center justify-center space-y-3 text-center">
+          <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <i data-lucide="alert-circle" class="w-5 h-5"></i>
+          </div>
+          <p class="text-xs font-medium text-rose-700">${escapeHTML(driveService.trashError)}</p>
+          <button onclick="window.MashFilesUI.openDriveTrash()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium transition cursor-pointer">Retry</button>
+        </div>
+      `
+    };
+  }
+
+  const trashItems = driveService.trashItems;
+  if (trashItems.length === 0) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="flex flex-col items-center justify-center min-h-full p-6 text-center text-gray-400 space-y-3 select-none">
+          <div class="w-12 h-12 rounded-2xl bg-gray-100 flex items-center justify-center text-gray-400">
+            <i data-lucide="trash-2" class="w-6 h-6"></i>
+          </div>
+          <div class="space-y-1">
+            <h3 class="text-sm font-semibold text-gray-800">Drive Trash is Empty</h3>
+            <p class="text-xs text-gray-500">Deleted files and folders from Google Drive appear here where you can restore them.</p>
+          </div>
+          <button onclick="window.MashFilesUI.exitDriveTrash()" class="px-3 py-1.5 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-medium transition cursor-pointer">
+            Back to Drive
+          </button>
+        </div>
+      `
+    };
+  }
+
+  return {
+    count: trashItems.length,
+    pathLabel,
+    contentHtml: `
+      <div class="p-4 space-y-3 select-none">
+        <div class="flex items-center justify-between pb-2 border-b border-gray-200">
+          <div class="flex items-center space-x-2 text-xs text-gray-600 font-medium">
+            <i data-lucide="trash-2" class="w-4 h-4 text-rose-500"></i>
+            <span>Google Drive Trash (${trashItems.length} items)</span>
+          </div>
+          <button onclick="window.MashFilesUI.exitDriveTrash()" class="px-2.5 py-1 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-lg text-xs font-medium transition cursor-pointer">
+            Back to Drive Files
+          </button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          ${trashItems.map((item) => {
+            const safeId = escapeHTML(item.id);
+            const safeName = escapeHTML(item.name);
+            const iconName = getDriveItemIcon(item);
+            const typeLabel = getDriveItemTypeLabel(item);
+            return `
+              <div class="p-3 bg-white border border-gray-200 rounded-xl shadow-xs flex flex-col justify-between space-y-3">
+                <div class="flex items-start space-x-3">
+                  <div class="w-10 h-10 rounded-lg bg-gray-100 text-gray-600 flex items-center justify-center shrink-0">
+                    <i data-lucide="${iconName}" class="w-5 h-5"></i>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <h4 class="text-xs font-semibold text-gray-900 truncate" title="${safeName}">${safeName}</h4>
+                    <p class="text-[10px] text-gray-400">${typeLabel} · ${item.size ? `${Math.round(item.size / 1024)} KB` : ''}</p>
+                    <p class="text-[10px] text-gray-400 mt-0.5">Deleted: ${item.modifiedTime ? new Date(item.modifiedTime).toLocaleDateString() : 'Unknown'}</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 pt-1 border-t border-gray-100">
+                  <button data-drive-id="${safeId}" onclick="window.MashFilesUI.restoreDriveItem(this.dataset.driveId)"
+                    class="flex-1 py-1 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-medium flex items-center justify-center gap-1 transition cursor-pointer">
+                    <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+                    <span>Restore</span>
+                  </button>
+                  <button data-drive-id="${safeId}" onclick="window.MashFilesUI.deleteDriveItemForever(this.dataset.driveId)"
+                    class="py-1 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium flex items-center justify-center gap-1 transition cursor-pointer" title="Delete Forever">
+                    <i data-lucide="trash-2" class="w-3 h-3"></i>
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `
+  };
+}
+
+function renderDriveContentHTML(): { contentHtml: string; count: number; pathLabel: string } {
+  const pathLabel = `Home/${driveService.breadcrumbs.map((b) => b.name).join('/')}`;
+  const hasAccess = driveService.hasAccess();
+  const isConnecting = driveService.isConnecting();
+  const isConfigured = driveService.isOAuthConfigured();
+  const connectedEmail = driveService.getConnectedEmail();
+
+  if (!hasAccess) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="flex flex-col items-center justify-center min-h-full p-6 text-center select-none">
+          <div class="max-w-sm w-full bg-white rounded-2xl border border-gray-200/90 shadow-sm p-6 space-y-4">
+            <div class="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200/70 text-sky-600 flex items-center justify-center mx-auto">
+              <i data-lucide="cloud" class="w-6 h-6"></i>
+            </div>
+            <div class="space-y-1.5">
+              <h3 class="text-sm font-bold text-gray-900">
+                ${connectedEmail ? 'Allow Google Drive Access' : 'Connect Google Drive'}
+              </h3>
+              <p class="text-xs text-gray-500 leading-relaxed">
+                ${connectedEmail
+                  ? `Sign in as <span class="font-medium text-gray-700">${escapeHTML(connectedEmail)}</span> to browse, organize, and manage your Google Drive files inside MashOS Files.`
+                  : 'Sign in with Google to view your Drive folders and open your files directly inside MashOS Files.'}
+              </p>
+            </div>
+            ${driveService.error ? `
+              <div class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 text-left">
+                ${escapeHTML(driveService.error)}
+              </div>
+            ` : ''}
+            <div class="flex justify-center pt-1">
+              <button type="button"
+                onclick="window.MashFilesUI.connectDrive()"
+                ${isConnecting || !isConfigured ? 'disabled' : ''}
+                class="inline-flex items-center justify-center gap-3 h-10 px-4 rounded-md bg-white hover:bg-slate-50 active:bg-slate-100 disabled:opacity-60 text-[#1f1f1f] border border-[#747775] shadow-xs text-[13px] font-medium transition cursor-pointer">
+                ${GOOGLE_G_ICON_SVG}
+                <span>${isConnecting ? 'Connecting…' : isConfigured ? 'Sign in with Google' : 'Google Sign-In Unavailable'}</span>
+              </button>
+            </div>
+            <p class="text-[11px] text-gray-400">
+              Secure Google Drive sync · Credentials stay in memory only
+            </p>
+          </div>
+        </div>
+      `
+    };
+  }
+
+  if (driveService.viewMode === 'trash') {
+    return renderDriveTrashHTML();
+  }
+
+  if (driveService.loading) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="p-4 space-y-4">
+          <div class="flex items-center gap-2 text-xs text-gray-500">
+            <i data-lucide="loader-2" class="w-4 h-4 animate-spin text-sky-600"></i>
+            <span>${driveService.searchQuery.trim() ? 'Searching Google Drive…' : 'Loading Google Drive folder…'}</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+            ${Array.from({ length: 10 }).map(() => `
+              <div class="p-3 rounded-xl border border-gray-200/70 bg-white/70 animate-pulse flex flex-col items-center gap-2">
+                <div class="w-12 h-12 rounded-xl bg-gray-200/80"></div>
+                <div class="w-24 h-3 rounded bg-gray-200/80"></div>
+                <div class="w-14 h-2.5 rounded bg-gray-100"></div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `
+    };
+  }
+
+  if (driveService.error && driveService.items.length === 0) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        <div class="flex flex-col items-center justify-center min-h-full p-6 text-center select-none">
+          <div class="max-w-sm w-full bg-white rounded-2xl border border-rose-200 shadow-sm p-5 space-y-3">
+            <div class="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <i data-lucide="alert-circle" class="w-5 h-5"></i>
+            </div>
+            <div class="text-xs font-semibold text-gray-900">Unable to load Google Drive</div>
+            <p class="text-[11px] text-rose-700 leading-relaxed">${escapeHTML(driveService.error)}</p>
+            <div class="flex items-center justify-center gap-2 pt-1">
+              <button type="button" onclick="window.MashFilesUI.refreshDrive()"
+                class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-medium transition cursor-pointer">
+                Retry
+              </button>
+              <button type="button" onclick="window.MashFilesUI.connectDrive()"
+                class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 rounded-lg text-xs font-medium transition cursor-pointer">
+                Reconnect Google
+              </button>
+            </div>
+          </div>
+        </div>
+      `
+    };
+  }
+
+  const items = getSortedDriveItems();
+  const errorBanner = driveService.error ? `
+    <div class="mx-4 mt-3 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+      <span class="truncate">${escapeHTML(driveService.error)}</span>
+      <button type="button" onclick="window.MashFilesUI.refreshDrive()" class="px-2 py-0.5 rounded bg-white border border-rose-200 text-[11px] font-medium hover:bg-rose-100 cursor-pointer shrink-0">Retry</button>
+    </div>
+  ` : '';
+
+  const searchBanner = driveService.searchQuery.trim() ? `
+    <div class="px-4 pt-3 flex items-center justify-between text-xs text-gray-500">
+      <span>Drive search results for "<strong class="text-gray-800">${escapeHTML(driveService.searchQuery.trim())}</strong>"</span>
+      <button type="button" onclick="window.MashFilesUI.clearDriveSearch()" class="text-blue-600 hover:underline cursor-pointer">Clear search</button>
+    </div>
+  ` : '';
+
+  if (items.length === 0) {
+    return {
+      count: 0,
+      pathLabel,
+      contentHtml: `
+        ${errorBanner}
+        ${searchBanner}
+        <div id="files-empty-state" class="flex flex-col items-center justify-center min-h-full p-6 text-gray-400 space-y-2 select-none">
+          <i data-lucide="cloud" class="w-12 h-12 text-sky-300"></i>
+          <p class="text-xs font-medium text-gray-500">
+            ${driveService.searchQuery.trim() ? 'No matching files found in Google Drive' : 'This Drive folder is empty'}
+          </p>
+          <button type="button" onclick="window.MashFilesUI.refreshDrive()"
+            class="text-xs bg-white border border-gray-200 text-gray-700 px-3 py-1.5 rounded-lg shadow-xs hover:bg-gray-50 transition cursor-pointer">
+            Refresh
+          </button>
+        </div>
+      `
+    };
+  }
+
+  const loadMoreHtml = driveService.nextPageToken ? `
+    <div class="px-4 pb-4 flex justify-center">
+      <button type="button" onclick="window.MashFilesUI.loadMoreDrive()" ${driveService.loadingMore ? 'disabled' : ''}
+        class="px-4 py-1.5 rounded-lg bg-white hover:bg-gray-50 border border-gray-200 text-xs font-medium text-gray-700 shadow-xs transition cursor-pointer disabled:opacity-60">
+        ${driveService.loadingMore ? 'Loading more…' : 'Load more items'}
+      </button>
+    </div>
+  ` : '';
+
+  if (filesystem.viewMode === 'grid') {
+    return {
+      count: items.length,
+      pathLabel,
+      contentHtml: `
+        ${errorBanner}
+        ${searchBanner}
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 p-4">
+          ${items.map((item) => {
+            const isSelected = driveService.selectedId === item.id;
+            const isBusy = driveService.busyFileId === item.id;
+            const iconName = getDriveItemIcon(item);
+            const subtitle = item.isFolder
+              ? (item.shared ? 'Shared folder' : 'Drive folder')
+              : item.size > 0
+                ? formatBytes(item.size)
+                : getDriveItemTypeLabel(item);
+            return `
+              <div class="mash-file-card p-3 rounded-xl border ${isSelected ? 'bg-blue-100/80 border-blue-400 shadow-sm' : 'bg-white/70 hover:bg-white border-black/5'} transition flex flex-col items-center text-center cursor-pointer select-none group relative"
+                data-drive-id="${escapeHTML(item.id)}"
+                onclick="window.MashFilesUI.selectDriveItem(this.dataset.driveId)"
+                ondblclick="window.MashFilesUI.handleDriveDoubleClick(this.dataset.driveId)"
+                oncontextmenu="window.MashFilesUI.showDriveContextMenu(event, this.dataset.driveId)">
+                ${(item.shared || item.starred || isBusy) ? `
+                  <div class="absolute top-2 right-2 flex items-center gap-1 pointer-events-none">
+                    ${isBusy ? `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-blue-600"></i>` : ''}
+                    ${item.shared ? `<i data-lucide="users" class="w-3 h-3 text-sky-500"></i>` : ''}
+                    ${item.starred ? `<i data-lucide="star" class="w-3 h-3 text-amber-500 fill-amber-400"></i>` : ''}
+                  </div>
+                ` : ''}
+                <div class="w-12 h-12 rounded-xl ${item.isFolder ? 'bg-amber-100 text-amber-600' : 'bg-sky-50 text-sky-600'} flex items-center justify-center mb-2 group-hover:scale-105 transition shadow-sm">
+                  <i data-lucide="${iconName}" class="w-6 h-6"></i>
+                </div>
+                <div class="w-full text-xs font-semibold text-gray-800 truncate" title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</div>
+                <div class="text-[10px] text-gray-400 mt-0.5 truncate max-w-full">${escapeHTML(subtitle)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        ${loadMoreHtml}
+      `
+    };
+  }
+
+  return {
+    count: items.length,
+    pathLabel,
+    contentHtml: `
+      ${errorBanner}
+      ${searchBanner}
+      <div class="divide-y divide-gray-100 p-2 text-xs">
+        <div class="grid grid-cols-12 px-3 py-1.5 text-gray-400 font-semibold uppercase text-[10px]">
+          <span class="col-span-6">Name</span>
+          <span class="col-span-3">Date Modified</span>
+          <span class="col-span-3 text-right">Size</span>
+        </div>
+        ${items.map((item) => {
+          const isSelected = driveService.selectedId === item.id;
+          const isBusy = driveService.busyFileId === item.id;
+          const iconName = getDriveItemIcon(item);
+          const modDate = item.modifiedMs ? new Date(item.modifiedMs).toLocaleDateString() : '—';
+          const sizeText = item.isFolder
+            ? 'Folder'
+            : item.size > 0
+              ? formatBytes(item.size)
+              : getDriveItemTypeLabel(item);
+          return `
+            <div class="mash-file-row grid grid-cols-12 px-3 py-2 rounded-lg items-center ${isSelected ? 'bg-blue-100/80 text-blue-900 font-medium' : 'hover:bg-black/5 text-gray-700'} transition cursor-pointer select-none"
+              data-drive-id="${escapeHTML(item.id)}"
+              onclick="window.MashFilesUI.selectDriveItem(this.dataset.driveId)"
+              ondblclick="window.MashFilesUI.handleDriveDoubleClick(this.dataset.driveId)"
+              oncontextmenu="window.MashFilesUI.showDriveContextMenu(event, this.dataset.driveId)">
+              <div class="col-span-6 flex items-center space-x-2 truncate">
+                <i data-lucide="${isBusy ? 'loader-2' : iconName}" class="w-4 h-4 ${isBusy ? 'animate-spin text-blue-600' : item.isFolder ? 'text-amber-500' : 'text-sky-600'} shrink-0"></i>
+                <span class="truncate">${escapeHTML(item.name)}</span>
+                ${item.shared ? `<i data-lucide="users" class="w-3 h-3 text-sky-500 shrink-0"></i>` : ''}
+                ${item.starred ? `<i data-lucide="star" class="w-3 h-3 text-amber-500 fill-amber-400 shrink-0"></i>` : ''}
+              </div>
+              <div class="col-span-3 text-gray-400 text-[11px] truncate">${escapeHTML(modDate)}</div>
+              <div class="col-span-3 text-right text-gray-400 text-[11px] tabular-nums truncate">${escapeHTML(sizeText)}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      ${loadMoreHtml}
+    `
+  };
+}
 
 const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv)$/i;
 
@@ -26,38 +424,80 @@ export const filesApp: AppDefinition = {
   width: '840px',
   height: '540px',
   render() {
+    const isDriveMode = activeSmartFolder === 'drive';
     const currentPath = filesystem.currentPath || 'Home';
     const currentNode = filesystem.getNode(currentPath);
-    const isTrash = currentPath.endsWith('Trash');
+    const isTrash = !isDriveMode && currentPath.endsWith('Trash');
 
     // Breadcrumb segments
-    const pathParts = currentPath.split('/').filter(Boolean);
-    const breadcrumbHtml = pathParts.map((part, idx) => {
-      const fullSubPath = pathParts.slice(0, idx + 1).join('/');
-      const isLast = idx === pathParts.length - 1;
-      return `
+    const breadcrumbHtml = isDriveMode
+      ? `
         <span class="flex items-center space-x-1">
-          <button data-path="${escapeHTML(fullSubPath)}" onclick="window.MashFilesUI.navigateTo(this.dataset.path)"
-            ondragover="window.MashFilesUI.handleFolderDragOver(event, this, this.dataset.path)"
-            ondragleave="window.MashFilesUI.handleFolderDragLeave(event, this)"
-            ondrop="window.MashFilesUI.handleFolderDrop(event, this, this.dataset.path)"
-            class="px-1.5 py-0.5 rounded hover:bg-black/10 ${isLast ? 'font-bold text-gray-900' : 'text-gray-600'} transition cursor-pointer">
-            ${escapeHTML(part)}
+          <button data-path="Home" onclick="window.MashFilesUI.navigateTo(this.dataset.path)"
+            class="px-1.5 py-0.5 rounded hover:bg-black/10 text-gray-600 transition cursor-pointer">
+            Home
           </button>
-          ${!isLast ? '<span class="text-gray-400">/</span>' : ''}
+          <span class="text-gray-400">/</span>
         </span>
-      `;
-    }).join('');
+        ${driveService.breadcrumbs.map((crumb, idx) => {
+          const isLast = idx === driveService.breadcrumbs.length - 1;
+          return `
+            <span class="flex items-center space-x-1">
+              <button type="button" onclick="window.MashFilesUI.jumpToDriveBreadcrumb(${idx})"
+                class="px-1.5 py-0.5 rounded hover:bg-black/10 ${isLast ? 'font-bold text-gray-900' : 'text-gray-600'} transition cursor-pointer inline-flex items-center gap-1">
+                ${idx === 0 ? '<i data-lucide="cloud" class="w-3.5 h-3.5 text-sky-600"></i>' : ''}
+                <span>${escapeHTML(crumb.name)}</span>
+              </button>
+              ${!isLast ? '<span class="text-gray-400">/</span>' : ''}
+            </span>
+          `;
+        }).join('')}
+      `
+      : currentPath.split('/').filter(Boolean).map((part, idx, pathParts) => {
+          const fullSubPath = pathParts.slice(0, idx + 1).join('/');
+          const isLast = idx === pathParts.length - 1;
+          return `
+            <span class="flex items-center space-x-1">
+              <button data-path="${escapeHTML(fullSubPath)}" onclick="window.MashFilesUI.navigateTo(this.dataset.path)"
+                ondragover="window.MashFilesUI.handleFolderDragOver(event, this, this.dataset.path)"
+                ondragleave="window.MashFilesUI.handleFolderDragLeave(event, this)"
+                ondrop="window.MashFilesUI.handleFolderDrop(event, this, this.dataset.path)"
+                class="px-1.5 py-0.5 rounded hover:bg-black/10 ${isLast ? 'font-bold text-gray-900' : 'text-gray-600'} transition cursor-pointer">
+                ${escapeHTML(part)}
+              </button>
+              ${!isLast ? '<span class="text-gray-400">/</span>' : ''}
+            </span>
+          `;
+        }).join('');
 
-    // Child items (or Smart Folder collection)
-    let entries: Array<{ name: string; node: VNode; fullPath: string }> = [];
-    if (activeSmartFolder === 'browse') {
+    // Child items (or Smart Folder / Drive collection)
+    let entries: Array<{ name: string; node: VNode; fullPath: string; isVirtualDrive?: boolean }> = [];
+    let driveViewData: { contentHtml: string; count: number; pathLabel: string } | null = null;
+
+    if (isDriveMode) {
+      driveViewData = renderDriveContentHTML();
+    } else if (activeSmartFolder === 'browse') {
       if (currentNode && currentNode.type === 'dir') {
         entries = Object.entries(currentNode.children).map(([name, node]) => ({
           name,
           node,
           fullPath: `${currentPath}/${name}`
         }));
+
+        if (currentPath === 'Home') {
+          entries.push({
+            name: 'Drive',
+            fullPath: DRIVE_VIRTUAL_PATH,
+            isVirtualDrive: true,
+            node: {
+              name: 'Drive',
+              type: 'dir',
+              children: {},
+              created: 0,
+              modified: Date.now()
+            } as VNode
+          });
+        }
 
         // Sort entries
         entries.sort((a, b) => {
@@ -116,7 +556,9 @@ export const filesApp: AppDefinition = {
 
     // Render items according to viewMode (grid or list)
     let contentHtml = '';
-    if (entries.length === 0) {
+    if (driveViewData) {
+      contentHtml = driveViewData.contentHtml;
+    } else if (entries.length === 0) {
       contentHtml = `
         <div id="files-empty-state" class="flex flex-col items-center justify-center min-h-full p-6 text-gray-400 space-y-2 select-none">
           <i data-lucide="${activeSmartFolder === 'favorites' ? 'star' : activeSmartFolder === 'tagged' ? 'tag' : isTrash ? 'trash' : 'folder'}" class="w-12 h-12 text-gray-300"></i>
@@ -133,6 +575,27 @@ export const filesApp: AppDefinition = {
       contentHtml = `
         <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 p-4">
           ${entries.map(item => {
+            if (item.isVirtualDrive) {
+              const isSelected = filesystem.selectedPaths.has(DRIVE_VIRTUAL_PATH);
+              const driveEmail = driveService.getConnectedEmail();
+              const driveSub = driveService.hasAccess() && driveEmail ? driveEmail : 'Google Drive';
+              return `
+                <div class="mash-file-card p-3 rounded-xl border ${isSelected ? 'bg-blue-100/80 border-blue-400 shadow-sm' : 'bg-white/75 hover:bg-white border-sky-200/70'} transition flex flex-col items-center text-center cursor-pointer select-none group relative"
+                  data-path="${DRIVE_VIRTUAL_PATH}"
+                  data-type="dir"
+                  data-is-dir="true"
+                  onclick="window.MashFilesUI.selectItem(event, this.dataset.path)"
+                  ondblclick="window.MashFilesUI.handleDoubleClick(this.dataset.path)"
+                  oncontextmenu="window.MashFilesUI.showContextMenu(event, this.dataset.path)">
+                  <div class="w-12 h-12 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center mb-2 group-hover:scale-105 transition shadow-sm">
+                    <i data-lucide="cloud" class="w-6 h-6"></i>
+                  </div>
+                  <div class="w-full text-xs font-semibold text-gray-800 truncate">Drive</div>
+                  <div class="text-[10px] text-sky-600 mt-0.5 truncate max-w-full font-medium">${escapeHTML(driveSub)}</div>
+                </div>
+              `;
+            }
+
             const isDir = item.node.type === 'dir';
             const assoc = isDir ? null : getFileAssociation(item.name);
             const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
@@ -191,6 +654,28 @@ export const filesApp: AppDefinition = {
             <span class="col-span-3 text-right">Size</span>
           </div>
           ${entries.map(item => {
+            if (item.isVirtualDrive) {
+              const isSelected = filesystem.selectedPaths.has(DRIVE_VIRTUAL_PATH);
+              const driveEmail = driveService.getConnectedEmail();
+              const driveSub = driveService.hasAccess() && driveEmail ? driveEmail : 'Google Drive';
+              return `
+                <div class="mash-file-row grid grid-cols-12 px-3 py-2 rounded-lg items-center ${isSelected ? 'bg-blue-100/80 text-blue-900 font-medium' : 'hover:bg-sky-50/80 text-gray-700'} transition cursor-pointer select-none"
+                  data-path="${DRIVE_VIRTUAL_PATH}"
+                  data-type="dir"
+                  data-is-dir="true"
+                  onclick="window.MashFilesUI.selectItem(event, this.dataset.path)"
+                  ondblclick="window.MashFilesUI.handleDoubleClick(this.dataset.path)"
+                  oncontextmenu="window.MashFilesUI.showContextMenu(event, this.dataset.path)">
+                  <div class="col-span-6 flex items-center space-x-2 truncate">
+                    <i data-lucide="cloud" class="w-4 h-4 text-sky-600 shrink-0"></i>
+                    <span class="truncate font-medium">Drive</span>
+                  </div>
+                  <div class="col-span-3 text-sky-600 text-[11px] truncate">${escapeHTML(driveSub)}</div>
+                  <div class="col-span-3 text-right text-gray-400 text-[11px]">Cloud Folder</div>
+                </div>
+              `;
+            }
+
             const isDir = item.node.type === 'dir';
             const assoc = isDir ? null : getFileAssociation(item.name);
             const iconName = isDir ? 'folder' : (assoc?.icon || 'file');
@@ -239,6 +724,14 @@ export const filesApp: AppDefinition = {
       `;
     }
 
+    const selectedDriveItem = isDriveMode && driveService.selectedId
+      ? driveService.getItemById(driveService.selectedId)
+      : undefined;
+    const selectedVirtualDrive = !isDriveMode && filesystem.selectedPaths.size === 1 && filesystem.selectedPaths.has(DRIVE_VIRTUAL_PATH);
+    const showLocalQuickBar = !isDriveMode && filesystem.selectedPaths.size > 0 && !selectedVirtualDrive;
+    const displayItemCount = driveViewData ? driveViewData.count : entries.length;
+    const displayPath = driveViewData ? driveViewData.pathLabel : currentPath;
+
     return `
       <div class="flex flex-col h-full bg-slate-50/90 text-gray-800" id="mash-files-main">
         <!-- Top Toolbar -->
@@ -255,7 +748,32 @@ export const filesApp: AppDefinition = {
 
           <!-- Action buttons -->
           <div class="flex items-center space-x-1.5 text-xs">
-            ${isTrash ? `
+            ${isDriveMode ? `
+              ${driveService.hasAccess() && driveService.getConnectedEmail() ? `
+                <span class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200/80 text-sky-800 text-[11px] font-medium">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  <span class="max-w-[160px] truncate">${escapeHTML(driveService.getConnectedEmail() || '')}</span>
+                </span>
+              ` : ''}
+              <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border ${
+                driveService.syncStatus === 'syncing' ? 'bg-amber-50 border-amber-200 text-amber-800' :
+                driveService.syncStatus === 'failed' ? 'bg-rose-50 border-rose-200 text-rose-800' :
+                'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }" title="${escapeHTML(driveService.syncError || driveService.syncStatus)}">
+                <i data-lucide="${driveService.syncStatus === 'syncing' ? 'loader-2' : driveService.syncStatus === 'failed' ? 'alert-circle' : 'check-circle-2'}" class="w-3.5 h-3.5 ${driveService.syncStatus === 'syncing' ? 'animate-spin' : ''}"></i>
+                <span class="hidden sm:inline">${driveService.syncStatus === 'syncing' ? 'Syncing...' : driveService.syncStatus === 'failed' ? 'Sync Failed' : 'Synced'}</span>
+              </span>
+              <button onclick="window.MashFilesUI.openDriveTrash()" title="Drive Trash & Restoration"
+                class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm ${driveService.viewMode === 'trash' ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold' : ''}">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-500"></i>
+                <span class="hidden sm:inline">Drive Trash</span>
+              </button>
+              <button onclick="window.MashFilesUI.refreshDrive()" title="Refresh Google Drive"
+                class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-sky-600 ${driveService.loading ? 'animate-spin' : ''}"></i>
+                <span class="hidden sm:inline">Refresh</span>
+              </button>
+            ` : isTrash ? `
               <button onclick="window.MashFilesUI.emptyTrash()" class="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg flex items-center space-x-1 transition cursor-pointer shadow-sm">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 <span>Empty Trash</span>
@@ -283,7 +801,7 @@ export const filesApp: AppDefinition = {
             `}
 
             <!-- Search recursive toggle -->
-            <button onclick="window.MashFilesUI.toggleSearch()" title="Search Files" class="p-1.5 rounded-lg border bg-white hover:bg-gray-100 text-gray-600 transition cursor-pointer">
+            <button onclick="window.MashFilesUI.toggleSearch()" title="Search Files" class="p-1.5 rounded-lg border ${filesSearchOpen ? 'bg-blue-50 border-blue-300 text-blue-600' : 'bg-white hover:bg-gray-100 text-gray-600'} transition cursor-pointer">
               <i data-lucide="search" class="w-4 h-4"></i>
             </button>
 
@@ -299,6 +817,7 @@ export const filesApp: AppDefinition = {
           <div class="flex items-center gap-1 overflow-x-auto">
             ${([
               { id: 'browse', label: 'Browse', icon: 'folder' },
+              { id: 'drive', label: 'Drive', icon: 'cloud' },
               { id: 'recent', label: 'Recent', icon: 'clock' },
               { id: 'favorites', label: 'Favorites', icon: 'star' },
               { id: 'large', label: 'Large Files', icon: 'hard-drive' },
@@ -330,8 +849,8 @@ export const filesApp: AppDefinition = {
           ` : ''}
         </div>
 
-        <!-- Quick Action Toolbar for Selected Files -->
-        <div id="files-quick-action-bar" class="px-3 py-1.5 bg-blue-50/90 border-b border-blue-200/80 flex items-center justify-between text-xs transition-all ${filesystem.selectedPaths.size > 0 ? 'flex' : 'hidden'}">
+        <!-- Quick Action Toolbar for Selected Local Files -->
+        <div id="files-quick-action-bar" class="px-3 py-1.5 bg-blue-50/90 border-b border-blue-200/80 flex items-center justify-between text-xs transition-all ${showLocalQuickBar ? 'flex' : 'hidden'}">
           <div class="flex items-center space-x-2 text-blue-900 font-medium truncate">
             <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-blue-600 shrink-0"></i>
             <span id="files-selected-count-label">${filesystem.selectedPaths.size} item(s) selected</span>
@@ -364,11 +883,48 @@ export const filesApp: AppDefinition = {
           </div>
         </div>
 
+        <!-- Quick Action Toolbar for Selected Drive Item -->
+        ${selectedDriveItem ? `
+          <div id="files-drive-quick-bar" class="px-3 py-1.5 bg-sky-50/90 border-b border-sky-200/80 flex items-center justify-between text-xs gap-2">
+            <div class="flex items-center space-x-2 text-sky-900 font-medium truncate min-w-0">
+              <i data-lucide="${getDriveItemIcon(selectedDriveItem)}" class="w-3.5 h-3.5 text-sky-600 shrink-0"></i>
+              <span class="truncate">${escapeHTML(selectedDriveItem.name)}</span>
+            </div>
+            <div class="flex items-center space-x-1.5 shrink-0">
+              <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.handleDriveDoubleClick(this.dataset.driveId)"
+                class="px-2.5 py-1 bg-white hover:bg-sky-100 text-sky-700 rounded-lg border border-sky-300 flex items-center space-x-1 transition cursor-pointer shadow-xs font-medium">
+                <i data-lucide="${selectedDriveItem.isFolder ? 'folder-open' : 'eye'}" class="w-3.5 h-3.5 text-sky-600"></i>
+                <span>${selectedDriveItem.isFolder ? 'Open Folder' : 'Open'}</span>
+              </button>
+              ${!selectedDriveItem.isFolder ? `
+                <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.downloadDriveItem(this.dataset.driveId)"
+                  class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+                  <i data-lucide="download" class="w-3.5 h-3.5 text-blue-600"></i>
+                  <span class="hidden sm:inline">Download</span>
+                </button>
+                <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.saveDriveItemToMashOS(this.dataset.driveId)"
+                  class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+                  <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
+                  <span class="hidden sm:inline">Save Copy</span>
+                </button>
+              ` : ''}
+              <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.showDriveProperties(this.dataset.driveId)"
+                class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+                <i data-lucide="info" class="w-3.5 h-3.5 text-gray-600"></i>
+                <span class="hidden sm:inline">Details</span>
+              </button>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- Search Bar (Collapsible) -->
-        <div id="files-search-bar" class="hidden px-3 py-2 bg-blue-50/80 border-b border-blue-200/60 flex items-center space-x-2">
+        <div id="files-search-bar" class="${filesSearchOpen ? '' : 'hidden '}px-3 py-2 bg-blue-50/80 border-b border-blue-200/60 flex items-center space-x-2">
           <i data-lucide="search" class="w-4 h-4 text-blue-500"></i>
-          <input type="text" id="files-search-input" onkeyup="window.MashFilesUI.handleSearch(this.value)"
-            placeholder="Search all files recursively..." class="flex-1 bg-transparent text-xs text-gray-800 outline-none">
+          <input type="text" id="files-search-input"
+            value="${isDriveMode ? escapeHTML(driveService.searchQuery) : ''}"
+            onkeyup="window.MashFilesUI.handleSearch(this.value)"
+            placeholder="${isDriveMode ? 'Search Google Drive...' : 'Search all files recursively...'}"
+            class="flex-1 bg-transparent text-xs text-gray-800 outline-none">
           <button onclick="window.MashFilesUI.toggleSearch()" class="text-xs text-gray-500 hover:text-gray-800 cursor-pointer">Close</button>
         </div>
 
@@ -420,18 +976,26 @@ export const filesApp: AppDefinition = {
           const m = filesystem.getTotalStorageMetrics();
           const barColor = m.isFull ? 'bg-rose-500' : m.isWarning ? 'bg-amber-500' : m.percentUsed >= 75 ? 'bg-amber-400' : 'bg-blue-500';
           const textColor = m.isFull ? 'text-rose-600 font-semibold' : m.isWarning ? 'text-amber-700 font-semibold' : '';
+          const selectedCount = isDriveMode ? (driveService.selectedId ? 1 : 0) : filesystem.selectedPaths.size;
           return `
         <div class="px-3 py-1.5 bg-white/80 border-t border-gray-200/80 text-[11px] text-gray-500 flex justify-between items-center gap-3">
-          <span class="whitespace-nowrap">${entries.length} items ${filesystem.selectedPaths.size > 0 ? `(${filesystem.selectedPaths.size} selected)` : ''}</span>
+          <span class="whitespace-nowrap">${displayItemCount} items ${selectedCount > 0 ? `(${selectedCount} selected)` : ''}</span>
           <div class="flex items-center gap-2 min-w-0">
-            <button type="button" onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('cloud'), 60);" class="flex items-center gap-2 hover:text-gray-800 transition cursor-pointer" title="${escapeHTML(m.sizeFormatted)} of ${escapeHTML(m.maxFormatted)} used (${escapeHTML(m.filesFormatted)} files · ${escapeHTML(m.appsFormatted)} apps) · Click to manage storage">
-              <div class="w-20 h-1.5 bg-gray-200 rounded-full overflow-hidden shrink-0">
-                <div class="h-full ${barColor} rounded-full transition-all" style="width: ${Math.max(m.totalSizeBytes > 0 ? 1 : 0, Math.min(100, m.percentUsed)).toFixed(1)}%"></div>
-              </div>
-              <span class="tabular-nums whitespace-nowrap ${textColor}">${escapeHTML(m.sizeFormatted)} / ${escapeHTML(m.maxFormatted)}</span>
-            </button>
+            ${isDriveMode ? `
+              <span class="inline-flex items-center gap-1 text-sky-700 font-medium whitespace-nowrap">
+                <i data-lucide="cloud" class="w-3 h-3"></i>
+                <span>Google Drive</span>
+              </span>
+            ` : `
+              <button type="button" onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('cloud'), 60);" class="flex items-center gap-2 hover:text-gray-800 transition cursor-pointer" title="${escapeHTML(m.sizeFormatted)} of ${escapeHTML(m.maxFormatted)} used (${escapeHTML(m.filesFormatted)} files · ${escapeHTML(m.appsFormatted)} apps) · Click to manage storage">
+                <div class="w-20 h-1.5 bg-gray-200 rounded-full overflow-hidden shrink-0">
+                  <div class="h-full ${barColor} rounded-full transition-all" style="width: ${Math.max(m.totalSizeBytes > 0 ? 1 : 0, Math.min(100, m.percentUsed)).toFixed(1)}%"></div>
+                </div>
+                <span class="tabular-nums whitespace-nowrap ${textColor}">${escapeHTML(m.sizeFormatted)} / ${escapeHTML(m.maxFormatted)}</span>
+              </button>
+            `}
             <span class="hidden sm:inline text-gray-300" aria-hidden="true">·</span>
-            <span class="hidden sm:inline truncate">/${escapeHTML(currentPath)}</span>
+            <span class="hidden sm:inline truncate">/${escapeHTML(displayPath)}</span>
           </div>
         </div>`;
         })()}
@@ -473,12 +1037,21 @@ export const filesApp: AppDefinition = {
       }
     });
 
-    // Initialize file tags & listen for cross-tab/cloud updates
+    // Initialize file tags, Drive listener & outside click listener
     fileTagsService.init();
+    driveService.init();
     if (!fileTagsListenerBound) {
       fileTagsListenerBound = true;
       window.addEventListener(FILE_TAGS_CHANGED_EVENT, () => {
         if (document.getElementById('win-body-files')) {
+          (window as any).MashFilesUI?.refresh();
+        }
+      });
+    }
+    if (!driveListenerBound) {
+      driveListenerBound = true;
+      window.addEventListener(DRIVE_CHANGED_EVENT, () => {
+        if (document.getElementById('win-body-files') && (activeSmartFolder === 'drive' || filesystem.currentPath === 'Home')) {
           (window as any).MashFilesUI?.refresh();
         }
       });
@@ -500,8 +1073,27 @@ export const filesApp: AppDefinition = {
   refresh() {
     const body = document.getElementById('win-body-files');
     if (body) {
+      const activeSearch = document.activeElement as HTMLInputElement | null;
+      const preserveSearchFocus = activeSearch?.id === 'files-search-input';
+      const selStart = preserveSearchFocus ? activeSearch.selectionStart : null;
+      const selEnd = preserveSearchFocus ? activeSearch.selectionEnd : null;
+
       body.innerHTML = filesApp.render();
       refreshIcons(body);
+
+      if (preserveSearchFocus) {
+        const nextInput = document.getElementById('files-search-input') as HTMLInputElement | null;
+        if (nextInput) {
+          nextInput.focus();
+          if (selStart !== null && selEnd !== null) {
+            try {
+              nextInput.setSelectionRange(selStart, selEnd);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
     }
     // Also re-render desktop shortcuts in case Desktop items changed
     (window as any).MashUI?.renderDesktopShortcuts();
@@ -509,6 +1101,7 @@ export const filesApp: AppDefinition = {
 
   navigateTo(path: string) {
     activeSmartFolder = 'browse';
+    driveService.selectedId = null;
     filesystem.currentPath = path;
     filesystem.selectedPaths.clear();
     if (filesystem.history[filesystem.historyIndex] !== path) {
@@ -516,11 +1109,119 @@ export const filesApp: AppDefinition = {
       filesystem.history.push(path);
       filesystem.historyIndex++;
     }
+    pushNavEntry({ kind: 'local', path });
     this.refresh();
   },
 
+  openDriveRoot() {
+    activeSmartFolder = 'drive';
+    filesystem.selectedPaths.clear();
+    driveService.selectedId = null;
+    driveService.breadcrumbs = [{ id: 'root', name: 'Drive' }];
+    driveService.searchQuery = '';
+    pushNavEntry({ kind: 'drive', stack: [{ id: 'root', name: 'Drive' }] });
+    this.refresh();
+    if (driveService.hasAccess()) {
+      void driveService.openRoot(false);
+    }
+  },
+
+  async connectDrive() {
+    await driveService.connectGoogleDrive();
+    this.refresh();
+  },
+
+  refreshDrive() {
+    void driveService.refreshCurrent();
+  },
+
+  async openDriveTrash() {
+    activeSmartFolder = 'drive';
+    await driveService.openTrash();
+    this.refresh();
+  },
+
+  exitDriveTrash() {
+    driveService.exitTrash();
+    this.refresh();
+  },
+
+  async trashDriveItem(id: string) {
+    const item = driveService.getItemById(id);
+    if (!item) return;
+    await driveService.moveToTrash(item);
+    this.refresh();
+  },
+
+  async restoreDriveItem(id: string) {
+    const item = driveService.trashItems.find(i => i.id === id);
+    if (!item) return;
+    await driveService.restoreFromTrash(item);
+    this.refresh();
+  },
+
+  async deleteDriveItemForever(id: string) {
+    const item = driveService.trashItems.find(i => i.id === id);
+    if (!item) return;
+    await driveService.permanentlyDeleteFromTrash(item);
+    this.refresh();
+  },
+
+
+
+  loadMoreDrive() {
+    void driveService.loadMore();
+  },
+
+  clearDriveSearch() {
+    driveService.searchQuery = '';
+    const input = document.getElementById('files-search-input') as HTMLInputElement | null;
+    if (input) input.value = '';
+    void driveService.loadFolder(driveService.currentFolderId || 'root');
+  },
+
+  jumpToDriveBreadcrumb(index: number) {
+    const target = driveService.breadcrumbs.slice(0, index + 1);
+    pushNavEntry({ kind: 'drive', stack: target });
+    void driveService.jumpToBreadcrumb(index);
+  },
+
+  selectDriveItem(id: string) {
+    driveService.selectedId = driveService.selectedId === id ? id : id;
+    this.refresh();
+  },
+
+  async handleDriveDoubleClick(id: string) {
+    const item = driveService.getItemById(id);
+    if (!item) return;
+    if (item.isFolder) {
+      const targetId =
+        item.mimeType === 'application/vnd.google-apps.shortcut' && item.shortcutDetails?.targetId
+          ? item.shortcutDetails.targetId
+          : item.id;
+      const nextStack = [...driveService.breadcrumbs, { id: targetId, name: item.name || 'Folder' }];
+      pushNavEntry({ kind: 'drive', stack: nextStack });
+    }
+    await driveService.openItem(item);
+  },
+
+  downloadDriveItem(id: string) {
+    const item = driveService.getItemById(id);
+    if (item) void driveService.downloadItem(item);
+  },
+
+  saveDriveItemToMashOS(id: string) {
+    const item = driveService.getItemById(id);
+    if (item) void driveService.saveCopyToMashOS(item);
+  },
+
   setSmartFolder(mode: SmartFolderMode) {
+    if (mode === 'drive') {
+      this.openDriveRoot();
+      return;
+    }
     activeSmartFolder = mode;
+    driveService.selectedId = null;
     if (mode !== 'tagged') activeTagColor = null;
     filesystem.selectedPaths.clear();
     this.refresh();
@@ -552,24 +1253,50 @@ export const filesApp: AppDefinition = {
   },
 
   goBack() {
-    if (filesystem.historyIndex > 0) {
-      filesystem.historyIndex--;
-      filesystem.currentPath = filesystem.history[filesystem.historyIndex];
-      filesystem.selectedPaths.clear();
+    if (navIndex > 0) {
+      navIndex--;
+      const entry = navHistory[navIndex];
+      if (entry.kind === 'drive') {
+        activeSmartFolder = 'drive';
+        filesystem.selectedPaths.clear();
+        void driveService.setStack(entry.stack);
+      } else {
+        activeSmartFolder = 'browse';
+        driveService.selectedId = null;
+        filesystem.currentPath = entry.path;
+        filesystem.selectedPaths.clear();
+      }
       this.refresh();
     }
   },
 
   goForward() {
-    if (filesystem.historyIndex < filesystem.history.length - 1) {
-      filesystem.historyIndex++;
-      filesystem.currentPath = filesystem.history[filesystem.historyIndex];
-      filesystem.selectedPaths.clear();
+    if (navIndex < navHistory.length - 1) {
+      navIndex++;
+      const entry = navHistory[navIndex];
+      if (entry.kind === 'drive') {
+        activeSmartFolder = 'drive';
+        filesystem.selectedPaths.clear();
+        void driveService.setStack(entry.stack);
+      } else {
+        activeSmartFolder = 'browse';
+        driveService.selectedId = null;
+        filesystem.currentPath = entry.path;
+        filesystem.selectedPaths.clear();
+      }
       this.refresh();
     }
   },
 
   goUp() {
+    if (activeSmartFolder === 'drive') {
+      if (driveService.breadcrumbs.length > 1) {
+        this.jumpToDriveBreadcrumb(driveService.breadcrumbs.length - 2);
+      } else {
+        this.navigateTo('Home');
+      }
+      return;
+    }
     const parts = filesystem.currentPath.split('/').filter(Boolean);
     if (parts.length > 1) {
       parts.pop();
@@ -578,6 +1305,10 @@ export const filesApp: AppDefinition = {
   },
 
   handleDoubleClick(path: string) {
+    if (path === DRIVE_VIRTUAL_PATH) {
+      this.openDriveRoot();
+      return;
+    }
     const node = filesystem.getNode(path);
     if (!node) return;
     if (node.type === 'dir') {
@@ -588,6 +1319,12 @@ export const filesApp: AppDefinition = {
   },
 
   selectItem(e: MouseEvent, path: string) {
+    if (path === DRIVE_VIRTUAL_PATH) {
+      filesystem.selectedPaths.clear();
+      filesystem.selectedPaths.add(DRIVE_VIRTUAL_PATH);
+      this.refresh();
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       if (filesystem.selectedPaths.has(path)) filesystem.selectedPaths.delete(path);
       else filesystem.selectedPaths.add(path);
@@ -617,8 +1354,13 @@ export const filesApp: AppDefinition = {
       confirmText: 'Create'
     });
     if (name && name.trim()) {
-      filesystem.createFolder(`${filesystem.currentPath}/${name.trim()}`);
-      this.refresh();
+      if (activeSmartFolder === 'drive') {
+        await driveService.createFolder(name.trim());
+        this.refresh();
+      } else {
+        filesystem.createFolder(`${filesystem.currentPath}/${name.trim()}`);
+        this.refresh();
+      }
     }
   },
 
@@ -630,8 +1372,14 @@ export const filesApp: AppDefinition = {
       confirmText: 'Create'
     });
     if (name && name.trim()) {
-      filesystem.createFile(`${filesystem.currentPath}/${name.trim()}`, "");
-      this.refresh();
+      if (activeSmartFolder === 'drive') {
+        const dummyFile = new File([""], name.trim(), { type: "text/plain" });
+        await driveService.uploadFile(dummyFile);
+        this.refresh();
+      } else {
+        filesystem.createFile(`${filesystem.currentPath}/${name.trim()}`, "");
+        this.refresh();
+      }
     }
   },
 
@@ -754,6 +1502,13 @@ export const filesApp: AppDefinition = {
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (target.closest('.mash-file-card, .mash-file-row, button, label, input, a')) return;
+    if (activeSmartFolder === 'drive') {
+      if (driveService.selectedId) {
+        driveService.selectedId = null;
+        this.refresh();
+      }
+      return;
+    }
     if (filesystem.selectedPaths.size > 0) {
       filesystem.selectedPaths.clear();
       this.refresh();
@@ -762,6 +1517,13 @@ export const filesApp: AppDefinition = {
 
   async handleUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
+    if (activeSmartFolder === 'drive') {
+      for (let i = 0; i < files.length; i++) {
+        await driveService.uploadFile(files[i]);
+      }
+      this.refresh();
+      return;
+    }
     await filesystem.importFiles(files, filesystem.currentPath);
     this.refresh();
   },
@@ -772,6 +1534,7 @@ export const filesApp: AppDefinition = {
     const wasInternal = this.isInternalDrag(e);
     this.draggingPaths = [];
     if (wasInternal) return;
+    if (activeSmartFolder === 'drive') return;
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       this.handleUpload(e.dataTransfer.files);
     }
@@ -804,17 +1567,27 @@ export const filesApp: AppDefinition = {
   },
 
   toggleSearch() {
-    const bar = document.getElementById('files-search-bar');
-    if (bar) {
-      bar.classList.toggle('hidden');
-      if (!bar.classList.contains('hidden')) {
-        const input = document.getElementById('files-search-input') as HTMLInputElement | null;
-        if (input) input.focus();
-      }
+    filesSearchOpen = !filesSearchOpen;
+    if (!filesSearchOpen && activeSmartFolder === 'drive' && driveService.searchQuery.trim()) {
+      driveService.searchQuery = '';
+      void driveService.loadFolder(driveService.currentFolderId || 'root');
+    }
+    this.refresh();
+    if (filesSearchOpen) {
+      const input = document.getElementById('files-search-input') as HTMLInputElement | null;
+      if (input) input.focus();
     }
   },
 
   handleSearch(query: string) {
+    if (activeSmartFolder === 'drive') {
+      if (driveSearchTimer) clearTimeout(driveSearchTimer);
+      driveSearchTimer = setTimeout(() => {
+        void driveService.search(query);
+      }, 240);
+      return;
+    }
+
     if (!query.trim()) {
       this.refresh();
       return;
@@ -850,6 +1623,56 @@ export const filesApp: AppDefinition = {
     refreshIcons(contentArea);
   },
 
+  showDriveContextMenu(e: MouseEvent, id: string) {
+    e.preventDefault();
+    e.stopPropagation();
+
+    driveService.selectedId = id;
+    const item = driveService.getItemById(id);
+    const menu = document.getElementById('files-context-menu');
+    if (!item || !menu) return;
+
+    const safeId = escapeHTML(id);
+    menu.innerHTML = `
+      <button data-drive-id="${safeId}" onclick="window.MashFilesUI.handleDriveDoubleClick(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-600 transition flex items-center space-x-2 font-medium cursor-pointer">
+        <i data-lucide="${item.isFolder ? 'folder-open' : 'eye'}" class="w-3.5 h-3.5"></i>
+        <span>${item.isFolder ? 'Open Folder' : 'Open'}</span>
+      </button>
+      ${!item.isFolder ? `
+        <button data-drive-id="${safeId}" onclick="window.MashFilesUI.downloadDriveItem(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="download" class="w-3.5 h-3.5 text-blue-600"></i>
+          <span>Download</span>
+        </button>
+        <button data-drive-id="${safeId}" onclick="window.MashFilesUI.saveDriveItemToMashOS(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 hover:text-emerald-700 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
+          <span>Save Copy to Downloads</span>
+        </button>
+      ` : ''}
+      <div class="border-t border-gray-100 my-1"></div>
+      <button onclick="window.MashFilesUI.refreshDrive(); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh Drive</span>
+      </button>
+      <button data-drive-id="${safeId}" onclick="window.MashFilesUI.showDriveProperties(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-gray-100 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="info" class="w-3.5 h-3.5"></i>
+        <span>Properties</span>
+      </button>
+      <div class="border-t border-gray-100 my-1"></div>
+      <button data-drive-id="${safeId}" onclick="window.MashFilesUI.trashDriveItem(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-rose-50 hover:text-rose-700 text-rose-600 transition flex items-center space-x-2 cursor-pointer font-medium">
+        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+        <span>Move to Drive Trash</span>
+      </button>
+    `;
+
+    this.positionContextMenu(menu, e.clientX, e.clientY);
+  },
+
   showContextMenu(e: MouseEvent, path: string) {
     e.preventDefault();
     e.stopPropagation();
@@ -859,6 +1682,23 @@ export const filesApp: AppDefinition = {
 
     const menu = document.getElementById('files-context-menu');
     if (!menu) return;
+
+    if (path === DRIVE_VIRTUAL_PATH) {
+      menu.innerHTML = `
+        <button onclick="window.MashFilesUI.openDriveRoot(); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-sky-50 hover:text-sky-700 transition flex items-center space-x-2 font-medium cursor-pointer">
+          <i data-lucide="cloud" class="w-3.5 h-3.5 text-sky-600"></i>
+          <span>Open Google Drive</span>
+        </button>
+        <button onclick="window.MashFilesUI.openDriveRoot(); window.MashFilesUI.refreshDrive(); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Refresh Drive</span>
+        </button>
+      `;
+      this.positionContextMenu(menu, e.clientX, e.clientY);
+      return;
+    }
 
     const node = filesystem.getNode(path);
     if (!node) return;
@@ -1006,6 +1846,40 @@ export const filesApp: AppDefinition = {
 
     const menu = document.getElementById('files-context-menu');
     if (!menu) return;
+
+    if (activeSmartFolder === 'drive') {
+      menu.innerHTML = `
+        <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Sort By</div>
+        <button onclick="window.MashFilesUI.setSortMode('name')"
+          class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'name' ? 'text-blue-600 font-semibold' : ''}">
+          <span class="flex items-center space-x-2"><i data-lucide="arrow-up-a-z" class="w-3.5 h-3.5"></i><span>Name</span></span>
+          ${filesystem.sortBy === 'name' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+        </button>
+        <button onclick="window.MashFilesUI.setSortMode('date')"
+          class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'date' ? 'text-blue-600 font-semibold' : ''}">
+          <span class="flex items-center space-x-2"><i data-lucide="calendar" class="w-3.5 h-3.5"></i><span>Date Modified</span></span>
+          ${filesystem.sortBy === 'date' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+        </button>
+        <button onclick="window.MashFilesUI.setSortMode('size')"
+          class="w-full text-left px-3 py-1 hover:bg-blue-50 transition flex items-center justify-between cursor-pointer ${filesystem.sortBy === 'size' ? 'text-blue-600 font-semibold' : ''}">
+          <span class="flex items-center space-x-2"><i data-lucide="hard-drive" class="w-3.5 h-3.5"></i><span>Size</span></span>
+          ${filesystem.sortBy === 'size' ? `<span class="text-[10px] uppercase">${filesystem.sortOrder}</span>` : ''}
+        </button>
+        <div class="border-t border-gray-100 my-1"></div>
+        <button onclick="window.MashFilesUI.toggleViewMode()"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="${filesystem.viewMode === 'grid' ? 'list' : 'layout-grid'}" class="w-3.5 h-3.5"></i>
+          <span>${filesystem.viewMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'}</span>
+        </button>
+        <button onclick="window.MashFilesUI.refreshDrive()"
+          class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Refresh Drive</span>
+        </button>
+      `;
+      this.positionContextMenu(menu, e.clientX, e.clientY);
+      return;
+    }
 
     const currentPath = filesystem.currentPath || 'Home';
     const currentNode = filesystem.getNode(currentPath);
@@ -1328,6 +2202,57 @@ export const filesApp: AppDefinition = {
       await filesystem.emptyTrash();
       this.refresh();
     }
+  },
+
+  showDriveProperties(id: string) {
+    const item = driveService.getItemById(id);
+    if (!item) return;
+
+    const modal = document.getElementById('files-properties-modal');
+    if (!modal) return;
+
+    const typeLabel = getDriveItemTypeLabel(item);
+    const modDate = item.modifiedMs ? new Date(item.modifiedMs).toLocaleString() : '—';
+    const sizeText = item.isFolder ? 'Folder' : item.size > 0 ? formatBytes(item.size) : 'Workspace file';
+    const locationText = `Home/${driveService.breadcrumbs.map((b) => b.name).join('/')}`;
+
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl p-5 shadow-2xl max-w-sm w-full text-xs space-y-4 border border-gray-200">
+        <div class="flex items-center space-x-3 border-b pb-3">
+          <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+            <i data-lucide="${getDriveItemIcon(item)}" class="w-5 h-5"></i>
+          </div>
+          <div class="flex-1 min-w-0">
+            <h4 class="font-bold text-sm text-gray-800 truncate">${escapeHTML(item.name)}</h4>
+            <span class="text-gray-400 text-[10px]">${escapeHTML(typeLabel)}</span>
+          </div>
+        </div>
+
+        <div class="space-y-2 text-gray-600">
+          <div class="flex justify-between gap-3"><span>Location:</span><span class="font-medium text-gray-800 truncate max-w-[190px]">${escapeHTML(locationText)}</span></div>
+          <div class="flex justify-between gap-3"><span>Size:</span><span class="font-medium text-gray-800">${escapeHTML(sizeText)}</span></div>
+          <div class="flex justify-between gap-3"><span>Modified:</span><span class="font-medium text-gray-800">${escapeHTML(modDate)}</span></div>
+          <div class="flex justify-between gap-3"><span>Sharing:</span><span class="font-medium text-gray-800">${item.shared ? 'Shared' : 'Private'}</span></div>
+          <div class="flex justify-between gap-3"><span>Drive ID:</span><span class="font-mono text-[10px] text-gray-500 truncate max-w-[190px]">${escapeHTML(item.id)}</span></div>
+        </div>
+
+        <div class="pt-3 border-t flex justify-end gap-2">
+          ${!item.isFolder ? `
+            <button data-drive-id="${escapeHTML(item.id)}" onclick="window.MashFilesUI.downloadDriveItem(this.dataset.driveId); document.getElementById('files-properties-modal').classList.add('hidden')"
+              class="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition cursor-pointer">
+              Download
+            </button>
+          ` : ''}
+          <button onclick="document.getElementById('files-properties-modal').classList.add('hidden')"
+            class="px-4 py-1.5 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition cursor-pointer">
+            Close
+          </button>
+        </div>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
+    refreshIcons(modal);
   },
 
   showProperties(path: string) {

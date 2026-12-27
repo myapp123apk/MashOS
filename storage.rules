@@ -2,7 +2,10 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isValidStoragePath(userId) {
-      return request.auth != null && request.auth.uid == userId;
+      return request.auth != null
+        && request.auth.uid == userId
+        && userId.size() <= 128
+        && userId.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidUpload() {
@@ -11,7 +14,7 @@ service firebase.storage {
         && request.resource.size <= 25 * 1024 * 1024
         && (
           request.resource.contentType == null
-          || request.resource.contentType.matches('^(text/|image/|audio/|video/|application/(json|octet-stream|pdf|zip|x-zip-compressed|javascript|xml)).*$')
+          || request.resource.contentType.matches('^(text/(plain|csv|markdown|css|javascript|x-python|x-typescript|tab-separated-values)|image/(png|jpeg|jpg|gif|webp|bmp|avif|x-icon)|audio/|video/|application/(json|octet-stream|pdf|zip|x-zip-compressed|javascript)).*$')
         );
     }
 

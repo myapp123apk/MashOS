@@ -43,6 +43,8 @@ import { getVmSandboxOs, isVmSandboxMode } from './vmSandbox.ts';
 import type { UserAccount } from './types.ts';
 
 const USERNAME_STORAGE_KEY = 'mashos_username';
+const LAST_ACCOUNT_STORAGE_KEY = 'mashos_last_account';
+const ACCOUNT_MAP_STORAGE_KEY = 'mashos_account_map';
 
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', (event) => {
@@ -125,10 +127,10 @@ export const FLASHCARD_ITEMS: FlashcardItem[] = [
   },
   {
     badge: '🎮',
-    category: '3D WEBGL GAMES',
-    title: 'Speed Racer 3D, Chess, Ping Pong & More',
-    description: 'Play 3D WebGL games directly on your desktop: Speed Racer 3D with realistic vehicle physics and multiple camera angles, Chess Master with AI engine, 3D Ping Pong, Carrom board physics, and classic Solitaire.',
-    tags: ['Speed Racer 3D', 'Chess', 'Ping Pong 3D']
+    category: 'WEBGL GAMES',
+    title: 'Speed Racer, Chess, Ping Pong & More',
+    description: 'Play high-speed WebGL games directly on your desktop: Speed Racer with realistic vehicle physics and multiple camera angles, Chess Master with AI engine, Ping Pong, Carrom board physics, and classic Solitaire.',
+    tags: ['Speed Racer', 'Chess', 'Ping Pong']
   },
   {
     badge: '🛠️',
@@ -246,10 +248,15 @@ export class AuthManager {
     this.initAuthState();
 
     if (typeof window !== 'undefined') {
-      window.addEventListener('DOMContentLoaded', () => {
+      const onReady = () => {
         this.setupAuthScreen();
         this.initFlashcardSwipe();
-      });
+      };
+      if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', onReady);
+      } else {
+        queueMicrotask(onReady);
+      }
     }
   }
 
@@ -304,19 +311,27 @@ export class AuthManager {
         }
       }
 
-      this.scrubNonUsernameLocalStorage();
+      this.scrubNonUsernameLocalStorage(true);
     } catch { /* ignore */ }
   }
 
-  private scrubNonUsernameLocalStorage() {
+  private scrubNonUsernameLocalStorage(preserveUidWidgetCaches = false) {
     try {
       if (typeof localStorage === 'undefined') return;
-      const keepKeys = new Set([USERNAME_STORAGE_KEY, 'mashos_host_launcher_mode', 'mashos_preserved_wallpaper']);
+      const keepKeys = new Set([
+        USERNAME_STORAGE_KEY,
+        LAST_ACCOUNT_STORAGE_KEY,
+        ACCOUNT_MAP_STORAGE_KEY,
+        'mashos_host_launcher_mode',
+        'mashos_preserved_wallpaper'
+      ]);
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const key = localStorage.key(i);
-        if (key && !keepKeys.has(key) && !key.startsWith('firebase:')) {
-          safeRemoveItem(key);
+        if (!key || keepKeys.has(key) || key.startsWith('firebase:')) continue;
+        if (preserveUidWidgetCaches && key.startsWith('mashos_widgets_v2_') && key !== 'mashos_widgets_v2_guest') {
+          continue;
         }
+        safeRemoveItem(key);
       }
     } catch { /* ignore */ }
   }
@@ -343,7 +358,17 @@ export class AuthManager {
 
   public getLastUser(): UserAccount | null {
     const active = this.getCurrentUser();
-    if (active && active.cloudMoVerified && isValidMoId(active.userId)) return active;
+    if (active && (active.cloudMoVerified || isValidMoId(active.userId) || active.email)) return active;
+
+    try {
+      const raw = safeGetItem(LAST_ACCOUNT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.uid) {
+          return parsed as UserAccount;
+        }
+      }
+    } catch { /* ignore */ }
     return null;
   }
 
@@ -405,6 +430,44 @@ export class AuthManager {
     this.currentUser = finalUser;
     if (finalUser) {
       this.saveStoredUsername(finalUser.username || finalUser.email || finalUser.cleanUsername);
+
+      // Persist verified user profile for reliable offline & reload recovery
+      try {
+        const cachedAccount: UserAccount = {
+          uid: finalUser.uid,
+          username: finalUser.username,
+          cleanUsername: finalUser.cleanUsername,
+          fullname: finalUser.fullname,
+          userId: finalUser.userId,
+          email: finalUser.email,
+          createdAt: finalUser.createdAt || Date.now(),
+          emoji: finalUser.emoji,
+          photoURL: finalUser.photoURL,
+          cloudMoVerified: finalUser.cloudMoVerified
+        };
+        safeSetItem(LAST_ACCOUNT_STORAGE_KEY, JSON.stringify(cachedAccount));
+
+        if (finalUser.email && isStrictEmailAddress(finalUser.email)) {
+          const rawMap = safeGetItem(ACCOUNT_MAP_STORAGE_KEY);
+          const map: Record<string, string> = rawMap ? JSON.parse(rawMap) : {};
+          const targetEmail = finalUser.email.trim();
+          if (finalUser.cleanUsername) map[finalUser.cleanUsername.toLowerCase().trim()] = targetEmail;
+          if (finalUser.username) map[finalUser.username.toLowerCase().trim()] = targetEmail;
+          if (finalUser.userId) map[finalUser.userId.toUpperCase().trim()] = targetEmail;
+          safeSetItem(ACCOUNT_MAP_STORAGE_KEY, JSON.stringify(map));
+        }
+      } catch { /* ignore */ }
+      if (finalUser.uid && typeof localStorage !== 'undefined') {
+        try {
+          const activeWidgetKey = `mashos_widgets_v2_${finalUser.uid}`;
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const key = localStorage.key(i);
+            if (key && key.startsWith('mashos_widgets_v2_') && key !== activeWidgetKey) {
+              safeRemoveItem(key);
+            }
+          }
+        } catch { /* ignore */ }
+      }
       if (typeof window !== 'undefined') {
         (window as any).currentUserAccount = finalUser;
       }
@@ -412,12 +475,28 @@ export class AuthManager {
       (window as any).currentUserAccount = null;
     }
 
-    this.syncUserIdentityAcrossUI(finalUser);
-    this.onUserChangeCallbacks.forEach(cb => cb(finalUser));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('mashos_user_changed', { detail: finalUser }));
+    try {
+      this.syncUserIdentityAcrossUI(finalUser);
+    } catch (err) {
+      console.warn('UI identity sync warning:', err);
     }
-    lockScreenManager.updateUserBadge();
+    this.onUserChangeCallbacks.forEach((cb) => {
+      try {
+        cb(finalUser);
+      } catch (err) {
+        console.warn('User change listener warning:', err);
+      }
+    });
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('mashos_user_changed', { detail: finalUser }));
+      } catch (err) {
+        console.warn('User changed event warning:', err);
+      }
+    }
+    try {
+      lockScreenManager.updateUserBadge();
+    } catch { /* ignore */ }
   }
 
   private isDeletedAuthError(err: any): boolean {
@@ -432,20 +511,31 @@ export class AuthManager {
 
   private async initAuthState() {
     if (isVmSandboxMode()) return;
-    await authPersistenceReady;
 
     // A brand-new browser tab starts with an empty sessionStorage.
-    // Ensure a newly opened tab NEVER inherits an unlocked or cached Firebase session from another tab.
+    // Register the fresh-tab cleanup promise synchronously so an immediate login attempt waits instead of being signed out mid-flight.
     const TAB_BOOT_KEY = 'mashos_tab_booted';
     const isFreshBrowserTab = !sessionStorage.getItem(TAB_BOOT_KEY);
     if (isFreshBrowserTab) {
       sessionStorage.setItem(TAB_BOOT_KEY, '1');
       sessionStorage.removeItem('mashos_session_unlocked');
-      if (auth?.currentUser) {
-        try {
-          await signOut(auth);
-        } catch { /* ignore */ }
-      }
+      this.pendingFreshWipeSignOut = (async () => {
+        await authPersistenceReady;
+        if (
+          auth?.currentUser &&
+          !this.isAuthenticating &&
+          sessionStorage.getItem('mashos_session_unlocked') !== 'true'
+        ) {
+          try {
+            await signOut(auth);
+          } catch { /* ignore */ }
+        }
+      })().finally(() => {
+        this.pendingFreshWipeSignOut = null;
+      });
+      await this.pendingFreshWipeSignOut;
+    } else {
+      await authPersistenceReady;
     }
 
     if (auth) {
@@ -523,18 +613,51 @@ export class AuthManager {
     }
   }
 
+  private withTimeout<T>(promise: Promise<T>, ms: number, label = 'operation'): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timeout after ${ms}ms (${label})`)), ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
+
+  private buildFallbackAccount(firebaseUser: User): UserAccount {
+    const uid = firebaseUser.uid;
+    const rawEmail = (firebaseUser.email || '').trim().toLowerCase();
+    const cleanUsername = sanitizeDocKey(rawEmail ? rawEmail.split('@')[0] : 'user_' + uid.slice(0, 6)).slice(0, 120);
+    const cached = this.getLastUser();
+    const matchedCached = cached && cached.uid === uid ? cached : null;
+    const validMoId = normalizeMoId(matchedCached?.userId);
+    return {
+      uid,
+      username: String(matchedCached?.username || rawEmail || cleanUsername).slice(0, 120),
+      cleanUsername: String(matchedCached?.cleanUsername || cleanUsername).slice(0, 120),
+      fullname: String(matchedCached?.fullname || firebaseUser.displayName || rawEmail || cleanUsername).slice(0, 120),
+      email: String(matchedCached?.email || rawEmail || `${cleanUsername}@mashos.cloud`).slice(0, 254),
+      ...(validMoId ? { userId: validMoId } : {}),
+      createdAt: Number(matchedCached?.createdAt || Date.now()),
+      photoURL:
+        (matchedCached?.photoURL && isSafeImageUrl(matchedCached.photoURL) ? matchedCached.photoURL : undefined) ||
+        (firebaseUser.photoURL && isSafeImageUrl(firebaseUser.photoURL) ? firebaseUser.photoURL : undefined),
+      emoji: String(matchedCached?.emoji || '🧬').slice(0, 32),
+      cloudMoVerified: Boolean(validMoId && matchedCached?.cloudMoVerified)
+    };
+  }
+
   private async fetchServerDocSafe(ref: DocumentReference<DocumentData>): Promise<DocumentSnapshot<DocumentData> | null> {
     if (!db) return null;
     if (typeof navigator === 'undefined' || navigator.onLine) {
       try {
-        return await getDocFromServer(ref);
+        return await this.withTimeout(getDocFromServer(ref), 4000, 'getDocFromServer');
       } catch (err: any) {
         const msg = String(err?.code || err?.message || '').toLowerCase();
         if (msg.includes('permission')) throw err;
       }
     }
     try {
-      return await getDoc(ref);
+      return await this.withTimeout(getDoc(ref), 2500, 'getDoc');
     } catch {
       return null;
     }
@@ -544,14 +667,14 @@ export class AuthManager {
     if (!db) return null;
     if (typeof navigator === 'undefined' || navigator.onLine) {
       try {
-        return await getDocsFromServer(q);
+        return await this.withTimeout(getDocsFromServer(q), 4000, 'getDocsFromServer');
       } catch (err: any) {
         const msg = String(err?.code || err?.message || '').toLowerCase();
         if (msg.includes('permission')) throw err;
       }
     }
     try {
-      return await getDocs(q);
+      return await this.withTimeout(getDocs(q), 2500, 'getDocs');
     } catch {
       return null;
     }
@@ -684,9 +807,6 @@ export class AuthManager {
           }
         }
       } catch (err: any) {
-        if (String(err?.message || '').toLowerCase().includes('permission')) {
-          handleFirestoreError(err, OperationType.GET, `users/${uid}/profile/info`);
-        }
         console.warn('Could not read profile from Firestore:', err);
       }
     }
@@ -725,15 +845,19 @@ export class AuthManager {
 
     // Persist profile to Firestore ONLY if missing OR missing its canonical userId (never overwrite existing MO ID!)
     if (db) {
-      const userDocPath = `users/${uid}/profile/info`;
       const userDocRef = doc(db, 'users', uid, 'profile', 'info');
       try {
+        const rawEmailVal = isStrictEmailAddress(baseAccount.email) ? baseAccount.email : undefined;
         if (!primaryProfileExists) {
           const payload = stripCloudTransientFields({
             ...baseAccount,
             ownerUid: uid,
+            ...(rawEmailVal ? { email: rawEmailVal } : {}),
             updatedAt: Date.now()
           });
+          if (!rawEmailVal) {
+            delete payload.email;
+          }
           await setDoc(userDocRef, payload);
         } else if (canonicalMoId && !primaryProfileHasValidMoId) {
           // One-time backfill of missing MO ID on existing profile doc without touching createdAt
@@ -743,17 +867,17 @@ export class AuthManager {
             username: baseAccount.username,
             cleanUsername: baseAccount.cleanUsername,
             fullname: baseAccount.fullname,
-            email: baseAccount.email,
+            ...(rawEmailVal ? { email: rawEmailVal } : {}),
             userId: canonicalMoId,
             emoji: baseAccount.emoji,
             updatedAt: Date.now()
           });
+          if (!rawEmailVal) {
+            delete backfillPayload.email;
+          }
           await setDoc(userDocRef, backfillPayload, { merge: true });
         }
       } catch (err: any) {
-        if (String(err?.message || '').toLowerCase().includes('permission')) {
-          handleFirestoreError(err, OperationType.WRITE, userDocPath);
-        }
         console.warn('Could not sync profile to Firestore:', err);
       }
     }
@@ -772,20 +896,24 @@ export class AuthManager {
     const isMoId = /^MO\d{4}$/.test(upper);
     const aliasKey = isMoId ? `moid_${upper}` : `user_${safeClean}`;
 
-    if (trimmed.includes('@')) {
+    if (trimmed.includes('@') && lower.includes('.')) {
       return { authEmail: lower, aliasKey: `user_${safeClean}` };
     }
 
-    const active = this.currentUser;
+    // 1. Check current in-memory user or cached last user
+    const active = this.currentUser || this.getLastUser();
     if (
       active?.email &&
       (active.cleanUsername === safeClean ||
         (typeof active.username === 'string' && active.username.toLowerCase() === lower) ||
-        (typeof active.userId === 'string' && active.userId.toUpperCase() === upper))
+        (typeof active.userId === 'string' && active.userId.toUpperCase() === upper) ||
+        (active.email.toLowerCase() === lower) ||
+        (active.email.split('@')[0].toLowerCase() === lower))
     ) {
       return { authEmail: active.email.toLowerCase(), aliasKey };
     }
 
+    // 2. Check stored username if it contains an email
     const storedUsername = this.getStoredUsername().toLowerCase();
     if (
       storedUsername &&
@@ -797,21 +925,58 @@ export class AuthManager {
       return { authEmail: storedUsername, aliasKey };
     }
 
-    if (db && auth?.currentUser) {
+    // 3. Check persistent account map (cleanUsername / username / MO ID -> email)
+    try {
+      const rawMap = safeGetItem(ACCOUNT_MAP_STORAGE_KEY);
+      if (rawMap) {
+        const map = JSON.parse(rawMap);
+        const mappedEmail = map[lower] || map[safeClean] || (isMoId ? map[upper] : null);
+        if (mappedEmail && mappedEmail.includes('@')) {
+          return { authEmail: mappedEmail.toLowerCase(), aliasKey };
+        }
+      }
+    } catch { /* ignore */ }
+
+    // 4. Check Firestore account_directory and cloud_accounts
+    if (db) {
       try {
-        const snap = await getDoc(doc(db, 'account_directory', aliasKey));
-        if (snap.exists()) {
+        const snap = await this.fetchServerDocSafe(doc(db, 'account_directory', aliasKey));
+        if (snap && snap.exists()) {
           const data = snap.data();
           if (typeof data.authEmail === 'string' && data.authEmail.includes('@')) {
             return { authEmail: data.authEmail.toLowerCase(), aliasKey };
           }
         }
+
+        if (auth?.currentUser) {
+          const cloudQuery = await this.fetchServerQuerySafe(
+            query(collection(db, 'cloud_accounts'), where('ownerUid', '==', auth.currentUser.uid), limit(10))
+          ).catch(() => null);
+          if (cloudQuery && !cloudQuery.empty) {
+            const matchedDoc = cloudQuery.docs.find((d) => {
+              const data = d.data();
+              return (
+                (typeof data.cleanUsername === 'string' && data.cleanUsername.toLowerCase() === safeClean) ||
+                (typeof data.username === 'string' && data.username.toLowerCase() === lower) ||
+                (typeof data.userId === 'string' && data.userId.toUpperCase() === upper)
+              );
+            });
+            const accData = matchedDoc?.data();
+            if (accData && typeof accData.email === 'string' && accData.email.includes('@')) {
+              return { authEmail: accData.email.toLowerCase(), aliasKey };
+            }
+          }
+        }
       } catch (err) {
-        console.warn("Account directory lookup warning:", err);
+        console.warn("Account resolution lookup warning:", err);
       }
     }
 
-    return { authEmail: `${safeClean}@mashos.cloud`, aliasKey };
+    if (lower.includes('@') && lower.includes('.')) {
+      return { authEmail: lower, aliasKey: `user_${safeClean}` };
+    }
+
+    throw new Error('ACCOUNT_NOT_FOUND');
   }
 
   private async syncDirectoryAndPublicRecords(account: UserAccount, authEmail: string) {
@@ -909,12 +1074,17 @@ export class AuthManager {
     const choiceBack = document.getElementById('choice-back-quick-container');
     const quickPassInput = document.getElementById('quick-password-input') as HTMLInputElement | null;
 
-    if (lastUser && lastUser.cloudMoVerified && isValidMoId(lastUser.userId)) {
+    if (lastUser && (lastUser.cloudMoVerified || isValidMoId(lastUser.userId) || lastUser.email || lastUser.username)) {
       const displayName = lastUser.fullname || lastUser.username || 'MashOS User';
       if (quickName) quickName.innerText = displayName;
       if (quickIdEl) {
-        quickIdEl.innerText = normalizeMoId(lastUser.userId) || '';
-        quickIdEl.classList.remove('hidden');
+        if (isValidMoId(lastUser.userId)) {
+          quickIdEl.innerText = normalizeMoId(lastUser.userId) || '';
+          quickIdEl.classList.remove('hidden');
+        } else {
+          quickIdEl.innerText = '';
+          quickIdEl.classList.add('hidden');
+        }
       }
       if (quickNotName) quickNotName.innerText = displayName;
 
@@ -1228,7 +1398,11 @@ export class AuthManager {
 
   private mapFirebaseAuthError(err: any): Error {
     const code = err?.code || '';
-    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials'
+    ) {
       return new Error('WRONG_PASSWORD');
     }
     if (code === 'auth/user-not-found') {
@@ -1252,12 +1426,19 @@ export class AuthManager {
     if (code === 'auth/operation-not-allowed') {
       return new Error('Email/Password sign-in is disabled in Firebase Console. Enable it in Firebase Authentication > Sign-in method.');
     }
+    if (err?.message === 'PLEASE_ENTER_EMAIL') {
+      return new Error('Please enter your full registered email address (e.g. name@example.com) to sign in.');
+    }
     return new Error(err?.message || 'Cloud authentication error. Please try again.');
   }
 
   public async authenticateUser(usernameOrEmail: string, password: string): Promise<UserAccount> {
-    if (!auth || !db) {
+    if (!auth) {
       throw new Error("Cloud Authentication unavailable. Please check internet connection.");
+    }
+
+    if (this.pendingFreshWipeSignOut) {
+      await this.pendingFreshWipeSignOut.catch(() => {});
     }
 
     const { authEmail } = await this.resolveAuthEmail(usernameOrEmail);
@@ -1265,17 +1446,27 @@ export class AuthManager {
     this.isAuthenticating = true;
     try {
       const cred = await signInWithEmailAndPassword(auth, authEmail, password);
+      void cred.user.reload().catch(() => {});
+
+      let account: UserAccount;
       try {
-        await cred.user.reload();
-      } catch { /* ignore transient offline reload */ }
-      const account = await this.resolveCloudAccount(cred.user);
-      await this.syncDirectoryAndPublicRecords(account, authEmail);
-      await establishServerProxySession();
+        account = await this.withTimeout(this.resolveCloudAccount(cred.user), 6000, 'resolveCloudAccount');
+      } catch (resolveErr) {
+        console.warn('Fast-unlock fallback used (cloud profile lookup timed out):', resolveErr);
+        account = this.buildFallbackAccount(cred.user);
+      }
+
+      // Never block session unlock on background directory/proxy sync
+      if (isValidMoId(account.userId)) {
+        void this.syncDirectoryAndPublicRecords(account, authEmail).catch(() => {});
+      }
+      void establishServerProxySession().catch(() => {});
 
       this.saveStoredUsername(account.username || usernameOrEmail || authEmail);
 
       return account;
     } catch (err: any) {
+      console.warn('Authentication error:', err?.code || err?.message || err);
       throw this.mapFirebaseAuthError(err);
     } finally {
       this.isAuthenticating = false;
@@ -1283,26 +1474,49 @@ export class AuthManager {
   }
 
   public async unlockFromLockScreen(password: string): Promise<UserAccount> {
-    const active = this.getCurrentUser() || this.getLastUser();
-    if (!active) {
+    if (this.pendingFreshWipeSignOut) {
+      await this.pendingFreshWipeSignOut.catch(() => {});
+    }
+
+    const storedU = this.getStoredUsername();
+    const active = this.getCurrentUser() || this.getLastUser() || (storedU ? {
+      email: storedU.includes('@') ? storedU : '',
+      cleanUsername: sanitizeDocKey(storedU),
+      username: storedU
+    } : null);
+    if (!active || (!active.email && !active.username && !active.cleanUsername)) {
+      this.showAuthView('login');
       throw new Error("ACCOUNT_NOT_FOUND");
     }
 
-    if (auth?.currentUser && auth.currentUser.email) {
+    const targetEmail = (active.email || (storedU.includes('@') ? storedU : '')).trim().toLowerCase();
+    const fbEmail = (auth?.currentUser?.email || '').trim().toLowerCase();
+    const shouldReauthCurrent = Boolean(
+      auth?.currentUser && fbEmail && (!targetEmail || fbEmail === targetEmail)
+    );
+
+    if (shouldReauthCurrent && auth?.currentUser) {
       this.isAuthenticating = true;
       try {
-        const credential = EmailAuthProvider.credential(auth.currentUser.email, password);
+        const credential = EmailAuthProvider.credential(fbEmail, password);
         await reauthenticateWithCredential(auth.currentUser, credential);
+        void auth.currentUser.reload().catch(() => {});
+
+        let account: UserAccount;
         try {
-          await auth.currentUser.reload();
-        } catch { /* ignore */ }
-        const account = await this.resolveCloudAccount(auth.currentUser);
-        await this.syncDirectoryAndPublicRecords(
-          account,
-          account.email || auth.currentUser.email || `${account.cleanUsername}@mashos.cloud`
-        );
-        await establishServerProxySession();
-        this.notifyUserChange(account);
+          account = await this.withTimeout(this.resolveCloudAccount(auth.currentUser), 6000, 'resolveCloudAccount');
+        } catch (resolveErr) {
+          console.warn('Fast-unlock fallback used (cloud profile lookup timed out):', resolveErr);
+          account = this.buildFallbackAccount(auth.currentUser);
+        }
+
+        if (isValidMoId(account.userId)) {
+          void this.syncDirectoryAndPublicRecords(
+            account,
+            account.email || fbEmail || `${account.cleanUsername}@mashos.cloud`
+          ).catch(() => {});
+        }
+        void establishServerProxySession().catch(() => {});
         return account;
       } catch (err: any) {
         const mapped = this.mapFirebaseAuthError(err);
@@ -1314,17 +1528,19 @@ export class AuthManager {
           this.notifyUserChange(null);
           throw new Error('ACCOUNT_NOT_FOUND');
         }
-        // If session token expired or mismatched, fall back to full sign-in below
+        console.warn('Reauth fallback to full sign-in:', err?.code || err?.message || err);
       } finally {
         this.isAuthenticating = false;
       }
     }
 
-    const identifier = active.email || active.cleanUsername || active.username || '';
+    const identifier = active.email || active.cleanUsername || active.username || storedU || '';
+    if (!identifier) {
+      this.showAuthView('login');
+      throw new Error("ACCOUNT_NOT_FOUND");
+    }
     try {
-      const account = await this.authenticateUser(identifier, password);
-      this.notifyUserChange(account);
-      return account;
+      return await this.authenticateUser(identifier, password);
     } catch (err: any) {
       if (err?.message === 'ACCOUNT_NOT_FOUND') {
         this.notifyUserChange(null);
@@ -1337,20 +1553,38 @@ export class AuthManager {
   // Form Submission Handlers
   // --------------------------------------------------------------------------
 
+  private setButtonLoading(btn: HTMLButtonElement | null, loading: boolean, loadingLabel = 'Unlocking...') {
+    if (!btn) return;
+    if (loading) {
+      if (!btn.dataset.origHtml) {
+        btn.dataset.origHtml = btn.innerHTML;
+      }
+      btn.disabled = true;
+      btn.classList.add('opacity-75', 'cursor-wait');
+      btn.innerHTML = `<span class="inline-block w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span><span>${escapeHTML(loadingLabel)}</span>`;
+    } else {
+      btn.disabled = false;
+      btn.classList.remove('opacity-75', 'cursor-wait');
+      if (btn.dataset.origHtml) {
+        btn.innerHTML = btn.dataset.origHtml;
+        delete btn.dataset.origHtml;
+      }
+    }
+  }
+
   public async handleQuickUnlock(e: Event) {
     e.preventDefault();
     const passInput = document.getElementById('quick-password-input') as HTMLInputElement | null;
     const errorDiv = document.getElementById('quick-auth-error');
     const submitBtn = document.getElementById('quick-unlock-btn') as HTMLButtonElement | null;
 
-    if (errorDiv) errorDiv.classList.add('hidden');
-
-    const lastUser = this.getLastUser();
-    if (!lastUser) {
-      this.showAuthView('choice');
-      return;
+    if (errorDiv) {
+      errorDiv.replaceChildren();
+      errorDiv.classList.add('hidden');
     }
 
+    const lastUser = this.getLastUser();
+    const storedU = this.getStoredUsername();
     const password = passInput?.value || '';
     if (!password) {
       if (errorDiv) {
@@ -1360,31 +1594,49 @@ export class AuthManager {
       return;
     }
 
-    if (submitBtn) submitBtn.disabled = true;
+    if (!lastUser && !storedU) {
+      this.showAuthView('choice');
+      return;
+    }
+
+    this.setButtonLoading(submitBtn, true, 'Unlocking...');
 
     try {
       const account = await this.unlockFromLockScreen(password);
 
       this.notifyUserChange(account);
       this.showDesktopUI(account);
-      (window as any).MashCore?.notifications?.add(
-        "Session Active",
-        `Welcome back, ${account.fullname || account.username} (${account.userId || 'MO----'})`,
-        'success'
-      );
+      if (passInput) passInput.value = '';
+      try {
+        (window as any).MashCore?.notifications?.add(
+          "Session Active",
+          `Welcome back, ${account.fullname || account.username} (${account.userId || 'MO----'})`,
+          'success'
+        );
+      } catch { /* ignore notification errors */ }
     } catch (err: any) {
+      if (err?.message === "ACCOUNT_NOT_FOUND") {
+        const prefill = lastUser?.email || lastUser?.username || storedU || '';
+        this.switchToLogin(prefill);
+        const loginErr = document.getElementById('login-auth-error');
+        if (loginErr) {
+          loginErr.innerText = prefill && !prefill.includes('@')
+            ? `Please enter your full registered email address for "${prefill}" to unlock.`
+            : "Please sign in with your email and password to continue.";
+          loginErr.classList.remove('hidden');
+        }
+        return;
+      }
       if (errorDiv) {
-        if (err.message === "WRONG_PASSWORD") {
+        if (err?.message === "WRONG_PASSWORD") {
           errorDiv.innerText = "Incorrect password. Please try again.";
-        } else if (err.message === "ACCOUNT_NOT_FOUND") {
-          errorDiv.innerText = "Account credentials not found. Click 'Not " + (lastUser.fullname || lastUser.username) + "!' to log in.";
         } else {
-          errorDiv.innerText = err.message || "Failed to unlock session.";
+          errorDiv.innerText = err?.message || "Failed to unlock session.";
         }
         errorDiv.classList.remove('hidden');
       }
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      this.setButtonLoading(submitBtn, false);
     }
   }
 
@@ -1411,33 +1663,38 @@ export class AuthManager {
       return;
     }
 
-    if (submitBtn) submitBtn.disabled = true;
+    this.setButtonLoading(submitBtn, true, 'Signing in...');
 
     try {
       const account = await this.authenticateUser(usernameOrEmail, password);
 
       this.notifyUserChange(account);
       this.showDesktopUI(account);
-      (window as any).MashCore?.notifications?.add(
-        "Session Active",
-        `Welcome back, ${account.fullname} (${account.userId})`,
-        'success'
-      );
+      if (passwordEl) passwordEl.value = '';
+      try {
+        (window as any).MashCore?.notifications?.add(
+          "Session Active",
+          `Welcome back, ${account.fullname || account.username} (${account.userId || 'MO----'})`,
+          'success'
+        );
+      } catch { /* ignore notification errors */ }
     } catch (err: any) {
       if (errorDiv) {
-        if (err.message === "ACCOUNT_NOT_FOUND") {
-          errorDiv.innerText = "Account not found. Click 'Need an account? Sign Up' below.";
-        } else if (err.message === "WRONG_PASSWORD") {
+        if (err?.message === "ACCOUNT_NOT_FOUND") {
           errorDiv.innerText = !usernameOrEmail.includes('@')
-            ? "Could not sign in with that username and password. Check your password, or if you signed up with a personal email address (e.g. Gmail), enter your full email address."
-            : "Incorrect password or sign-in method for this email. Double-check your password and try again.";
+            ? `No saved account found for username "${usernameOrEmail}". If you registered with an email address, enter your full email address.`
+            : "Invalid email or password. Please check your credentials and try again.";
+        } else if (err?.message === "WRONG_PASSWORD") {
+          errorDiv.innerText = !usernameOrEmail.includes('@')
+            ? "Could not sign in with that username and password. Check your password or enter your full email address."
+            : "Invalid email or password. Please check your credentials and try again.";
         } else {
-          errorDiv.innerText = err.message || "Authentication error. Please try again.";
+          errorDiv.innerText = err?.message || "Authentication error. Please try again.";
         }
         errorDiv.classList.remove('hidden');
       }
     } finally {
-      if (submitBtn) submitBtn.disabled = false;
+      this.setButtonLoading(submitBtn, false);
     }
   }
 
@@ -1670,8 +1927,9 @@ export class AuthManager {
       await sendPasswordResetEmail(auth, cleanEmail);
     } catch (err: any) {
       const mapped = this.mapFirebaseAuthError(err);
+      // Avoid disclosing whether an email address is registered
       if (mapped.message === 'ACCOUNT_NOT_FOUND') {
-        throw new Error(`No MashOS account found for "${cleanEmail}".`);
+        return;
       }
       throw mapped;
     }
@@ -1699,7 +1957,7 @@ export class AuthManager {
 
       document.getElementById('forgot-step-email')?.classList.add('hidden');
       document.getElementById('forgot-step-done')?.classList.remove('hidden');
-      this.setStatusBanner('forgot-auth-error', 'success', 'Password reset email sent via Firebase! Check your inbox.');
+      this.setStatusBanner('forgot-auth-error', 'success', 'If an account exists for that email, a password reset link has been sent.');
     } catch (err: any) {
       this.setStatusBanner('forgot-auth-error', 'error', err?.message || 'Failed to send Firebase password reset link.');
     } finally {
@@ -1760,6 +2018,13 @@ export class AuthManager {
     try {
       (window as any).AtlasVoice?.endSession?.();
     } catch { /* ignore */ }
+    try {
+      const { userCloudSync } = await import('./userCloudSync.ts');
+      await Promise.race([
+        userCloudSync.syncAllUp(),
+        new Promise((resolve) => setTimeout(resolve, 1500))
+      ]);
+    } catch { /* ignore */ }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('mashos_before_logout'));
     }
@@ -1768,7 +2033,7 @@ export class AuthManager {
     }
     fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
     this.notifyUserChange(null);
-    this.scrubNonUsernameLocalStorage();
+    this.scrubNonUsernameLocalStorage(false);
 
     if ((window as any).MashCore?.wm?.windows) {
       (window as any).MashCore.wm.windows.slice().forEach((w: any) => {
@@ -1932,17 +2197,29 @@ export class AuthManager {
     sessionStorage.setItem('mashos_session_unlocked', 'true');
     lockScreenManager.onSessionUnlocked();
 
-    this.syncUserIdentityAcrossUI(account);
+    try {
+      this.syncUserIdentityAcrossUI(account);
+    } catch (err) {
+      console.warn('syncUserIdentityAcrossUI warning:', err);
+    }
 
+    document.getElementById('startup-screen')?.classList.add('hidden');
     document.getElementById('auth-screen')?.classList.add('hidden');
+    document.getElementById('lock-screen')?.classList.add('hidden');
     document.getElementById('os-container')?.classList.remove('hidden');
 
-    lockScreenManager.updateUserBadge();
+    try {
+      lockScreenManager.updateUserBadge();
+    } catch { /* ignore */ }
 
-    (window as any).MashCore?.files?.init();
-    (window as any).MashUI?.renderDesktopShortcuts();
-    (window as any).MashFilesUI?.refresh();
-    window.dispatchEvent(new CustomEvent('mashos_user_unlocked', { detail: { account } }));
+    try { (window as any).MashCore?.files?.init?.(); } catch (err) { console.warn('files.init warning:', err); }
+    try { (window as any).MashUI?.renderDesktopShortcuts?.(); } catch (err) { console.warn('renderDesktopShortcuts warning:', err); }
+    try { (window as any).MashFilesUI?.refresh?.(); } catch { /* ignore */ }
+    try {
+      window.dispatchEvent(new CustomEvent('mashos_user_unlocked', { detail: { account } }));
+    } catch (err) {
+      console.warn('mashos_user_unlocked dispatch warning:', err);
+    }
   }
 }
 

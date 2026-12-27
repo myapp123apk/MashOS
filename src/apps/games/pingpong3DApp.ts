@@ -5,7 +5,7 @@ import type { AppDefinition } from '../../core/types.ts';
 
 export const pingpong3DApp: AppDefinition = {
   id: 'pingpong',
-  name: '3D Ping Pong',
+  name: 'Ping Pong',
   icon: 'activity',
   width: '820px',
   height: '600px',
@@ -16,8 +16,8 @@ export const pingpong3DApp: AppDefinition = {
         <div class="h-10 bg-slate-900/90 border-b border-slate-800 px-3 flex items-center justify-between z-20 shrink-0 backdrop-blur-md">
           <div class="flex items-center space-x-2">
             <span class="text-base">🏓</span>
-            <span class="font-bold text-xs text-white tracking-wider uppercase">Olympic 3D Table Tennis</span>
-            <span class="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Physics 3D</span>
+            <span class="font-bold text-xs text-white tracking-wider uppercase">Olympic Table Tennis</span>
+            <span class="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Physics</span>
           </div>
 
           <!-- Difficulty & Settings -->

@@ -100,6 +100,63 @@ export function sanitizeLinkUrl(url: string): string {
 }
 
 /**
+ * Sanitizes rich-text HTML documents (Docs & live collaboration) to block active script execution,
+ * embedded frames/objects, inline event handlers, and dangerous URL/style schemes.
+ */
+export function sanitizeRichHtml(raw: string): string {
+  if (!raw || typeof DOMParser === 'undefined') return '';
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  doc
+    .querySelectorAll('script, iframe, frame, frameset, object, embed, applet, link, meta, base, style, svg, math, form, input, button, textarea, select, option, template')
+    .forEach((el) => el.remove());
+
+  doc.querySelectorAll('*').forEach((el) => {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const rawVal = attr.value || '';
+      const compactVal = rawVal.replace(/[\s\u0000-\u001f]+/g, '').toLowerCase();
+
+      if (name.startsWith('on') || name === 'srcdoc' || name === 'srcset') {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (
+        name === 'href' ||
+        name === 'src' ||
+        name === 'action' ||
+        name === 'formaction' ||
+        name === 'xlink:href' ||
+        name === 'poster' ||
+        name === 'background'
+      ) {
+        if (name === 'src' || name === 'poster') {
+          if (!isSafeImageUrl(rawVal) && !isSafeHttpUrl(rawVal)) {
+            el.removeAttribute(attr.name);
+          }
+        } else if (
+          compactVal.startsWith('javascript:') ||
+          compactVal.startsWith('vbscript:') ||
+          compactVal.startsWith('data:') ||
+          (!isSafeHttpUrl(rawVal) && !rawVal.trim().startsWith('#'))
+        ) {
+          el.removeAttribute(attr.name);
+        }
+        continue;
+      }
+      if (name === 'style') {
+        if (/expression\s*\(|javascript:|vbscript:|url\s*\(|@import|behavior\s*:/i.test(compactVal)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+    if (el.tagName === 'A' && el.hasAttribute('href')) {
+      el.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+  return doc.body.innerHTML;
+}
+
+/**
  * Recursive-descent arithmetic expression evaluator (+, -, *, /, %, ^, parentheses).
  * Replaces unsafe dynamic eval/Function usage across calculator, spotlight, clock, shell, and spreadsheets.
  */

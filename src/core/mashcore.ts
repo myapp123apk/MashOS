@@ -10,9 +10,9 @@ import { auth, db } from './firebase.ts';
 import { userCloudSync } from './userCloudSync.ts';
 import { backgroundRuntime } from './backgroundRuntime.ts';
 import { bootMenuManager } from './bootMenu.ts';
-import { spatial3DViewManager } from './spatial3DView.ts';
+import { createLazyApp } from './lazyApp.ts';
 
-// Applications
+// Core lightweight OS applications
 import { filesApp } from '../apps/filesApp.ts';
 import { notesApp } from '../apps/notesApp.ts';
 import { browserApp } from '../apps/browserApp.ts';
@@ -21,34 +21,105 @@ import { calendarApp } from '../apps/calendarApp.ts';
 import { clockApp, calculatorApp } from '../apps/clockApp.ts';
 import { terminalApp } from '../apps/terminalApp.ts';
 import { taskManagerApp } from '../apps/taskManagerApp.ts';
-import { diagnosticsApp } from '../apps/diagnosticsApp.ts';
 import { settingsApp } from '../apps/settingsApp.ts';
-import { imageViewerApp, audioPlayerApp, videoPlayerApp, pdfViewerApp, textViewerApp } from '../apps/viewersApp.ts';
-import { mediaPlayerApp } from '../apps/mediaPlayerApp.ts';
-import { archiveApp } from '../apps/archiveApp.ts';
 import { stickyNotesApp } from '../apps/stickyNotesApp.ts';
 import { focusTimerApp } from '../apps/focusTimerApp.ts';
-import { paintApp } from '../apps/paintApp.ts';
-import { mapsApp } from '../apps/mapsApp.ts';
 import { aboutApp } from '../apps/aboutApp.ts';
-import { automateApp } from '../apps/automateApp.ts';
-import { wirelessApp } from '../apps/wirelessApp.ts';
-import { developApp } from '../apps/developApp.ts';
-import { getVirtualOsDisplayName } from '../apps/virtualOsApp.ts';
-import { journalApp } from '../apps/journalApp.ts';
-import { vaultApp } from '../apps/vaultApp.ts';
-import { cameraApp } from '../apps/cameraApp.ts';
-import { mashScriptApp, launchMashScriptWindow } from '../apps/mashScriptApp.ts';
-import { mashScriptLearnApp } from '../apps/mashScriptLearnApp.ts';
 import { marketApp } from '../apps/marketApp.ts';
 import { marketService } from './marketService.ts';
 import { launcherTheme } from './launcherThemeManager.ts';
+
+function getVirtualOsDisplayName(): string {
+  const current = launcherTheme?.currentMode || 'default';
+  if (current === 'macos') return 'Parallels Desktop';
+  if (current === 'win11') return 'Virtual Box';
+  return 'VirtualOS';
+}
+
+// Heavy apps loaded lazily on open so startup bundle stays fast
+const mailApp = createLazyApp(
+  { id: 'mail', name: 'Mail', icon: 'mail', width: '1120px', height: '700px' },
+  () => import('../apps/mailApp.ts').then((m) => m.mailApp)
+);
+const diagnosticsApp = createLazyApp(
+  { id: 'diagnostics', name: 'System Diagnostics', icon: 'activity', width: '640px', height: '500px' },
+  () => import('../apps/diagnosticsApp.ts').then((m) => m.diagnosticsApp)
+);
+const mediaPlayerApp = createLazyApp(
+  { id: 'mediaplayer', name: 'Media Player', icon: 'music', width: '620px', height: '460px' },
+  () => import('../apps/mediaPlayerApp.ts').then((m) => m.mediaPlayerApp)
+);
+const archiveApp = createLazyApp(
+  { id: 'archivemanager', name: 'Archive Manager', icon: 'archive', width: '720px', height: '480px' },
+  () => import('../apps/archiveApp.ts').then((m) => m.archiveApp)
+);
+const paintApp = createLazyApp(
+  { id: 'paint', name: 'Paint Studio', icon: 'palette', width: '760px', height: '540px' },
+  () => import('../apps/paintApp.ts').then((m) => m.paintApp)
+);
+const mapsApp = createLazyApp(
+  { id: 'maps', name: 'Maps', icon: 'map', width: '940px', height: '620px' },
+  () => import('../apps/mapsApp.ts').then((m) => m.mapsApp)
+);
+const automateApp = createLazyApp(
+  { id: 'automate', name: 'Automate', icon: 'workflow', width: '900px', height: '620px' },
+  () => import('../apps/automateApp.ts').then((m) => m.automateApp)
+);
+const wirelessApp = createLazyApp(
+  { id: 'wireless', name: 'Wireless', icon: 'wifi', width: '920px', height: '620px' },
+  () => import('../apps/wirelessApp.ts').then((m) => m.wirelessApp)
+);
+const developApp = createLazyApp(
+  { id: 'develop', name: 'Develop', icon: 'lightbulb', width: '900px', height: '620px' },
+  () => import('../apps/developApp.ts').then((m) => m.developApp)
+);
+const journalApp = createLazyApp(
+  { id: 'journal', name: 'Journal', icon: 'book-open', width: '820px', height: '580px' },
+  () => import('../apps/journalApp.ts').then((m) => m.journalApp)
+);
+const vaultApp = createLazyApp(
+  { id: 'vault', name: 'Vault', icon: 'shield-check', width: '680px', height: '560px' },
+  () => import('../apps/vaultApp.ts').then((m) => m.vaultApp)
+);
+const cameraApp = createLazyApp(
+  { id: 'camera', name: 'Camera', icon: 'camera', width: '820px', height: '620px' },
+  () => import('../apps/cameraApp.ts').then((m) => m.cameraApp)
+);
+const mashScriptApp = createLazyApp(
+  { id: 'mashscript', name: 'MashScript Runner', icon: 'terminal-square', width: '620px', height: '460px' },
+  () => import('../apps/mashScriptApp.ts').then((m) => m.mashScriptApp)
+);
+const mashScriptLearnApp = createLazyApp(
+  { id: 'mashscriptlearn', name: 'MashScript Learn', icon: 'book-open', width: '920px', height: '620px' },
+  () => import('../apps/mashScriptLearnApp.ts').then((m) => m.mashScriptLearnApp)
+);
+const imageViewerApp = createLazyApp(
+  { id: 'imageviewer', name: 'Image Viewer', icon: 'image', width: '640px', height: '480px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.imageViewerApp)
+);
+const audioPlayerApp = createLazyApp(
+  { id: 'audioplayer', name: 'Audio Player', icon: 'music', width: '420px', height: '240px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.audioPlayerApp)
+);
+const videoPlayerApp = createLazyApp(
+  { id: 'videoplayer', name: 'Video Player', icon: 'video', width: '680px', height: '440px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.videoPlayerApp)
+);
+const pdfViewerApp = createLazyApp(
+  { id: 'pdfviewer', name: 'PDF Viewer', icon: 'file-text', width: '720px', height: '520px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.pdfViewerApp)
+);
+const textViewerApp = createLazyApp(
+  { id: 'textviewer', name: 'Code & Document Viewer', icon: 'file-code', width: '680px', height: '460px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.textViewerApp)
+);
 import { spotlightSearch } from '../apps/spotlightApp.ts';
 import { desktopManager } from './desktopManager.ts';
 import { soundSystem } from './soundSystem.ts';
 import type { AppDefinition } from './types.ts';
 import { escapeHTML, isSafeHttpUrl, refreshIcons, safeRemoveItem } from './utils.ts';
 import { osAlert, osConfirm } from './osDialog.ts';
+import { toast } from './toast.ts';
 
 export class MashCoreEngine {
   public version = "1.8.0";
@@ -107,6 +178,7 @@ export class MashCoreEngine {
     }
   };
   public notifications = notifications;
+  public toast = toast;
   public settings = settings;
   public bootMenu = bootMenuManager;
 
@@ -364,6 +436,7 @@ export class MashCoreEngine {
     this.apps.register(filesApp);
     this.apps.register(settingsApp);
     this.apps.register(marketApp);
+    this.apps.register(mailApp);
 
     // System Utilities
     this.apps.register(contactsApp);
@@ -388,7 +461,20 @@ export class MashCoreEngine {
     this.apps.register(cameraApp);
     this.apps.register(mashScriptApp);
     this.apps.register(mashScriptLearnApp);
-    (window as any).MashScriptRuntime = { launch: launchMashScriptWindow };
+    (window as any).MashScriptRuntime = {
+      launch: async (source: string, meta?: { filePath?: string; fileName?: string }) => {
+        const mod = await import('../apps/mashScriptApp.ts');
+        return mod.launchMashScriptWindow(source, meta);
+      }
+    };
+    if (typeof window !== 'undefined' && !(window as any).MashSpatial3D) {
+      (window as any).MashSpatial3D = {
+        toggleARView: async () => {
+          const mod = await import('./spatial3DView.ts');
+          mod.spatial3DViewManager.toggleARView();
+        }
+      };
+    }
 
     // Viewers
     this.apps.register(imageViewerApp);
@@ -566,7 +652,7 @@ export const mashUI = {
     );
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
-    const prodIds = ['docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
+    const prodIds = ['mail', 'docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
     const utilIds = ['market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
 
     if (this.startMenuCategory === 'games') {
@@ -681,9 +767,16 @@ export const mashUI = {
       { id: 'files', fallbackName: 'Files', defaultIcon: 'folder-open', defaultBg: 'bg-amber-600/80' },
       { id: 'maps', fallbackName: 'Maps', defaultIcon: 'map', defaultBg: 'bg-emerald-600/80' },
       { id: 'chat', fallbackName: 'Chat', defaultIcon: 'message-square', defaultBg: 'bg-amber-500/90' },
+      { id: 'mail', fallbackName: 'Mail', defaultIcon: 'mail', defaultBg: 'bg-blue-600/90' },
       { id: 'docs', fallbackName: 'Docs', defaultIcon: 'file-text', defaultBg: 'bg-sky-600/80' },
       { id: 'virtualos', fallbackName: getVirtualOsDisplayName(), defaultIcon: 'layers', defaultBg: 'bg-indigo-600/90' },
-      { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' }
+      { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' },
+      { id: 'chatgpt', fallbackName: 'ChatGPT', defaultIcon: 'message-circle', defaultBg: 'bg-emerald-700/95' },
+      { id: 'gemini', fallbackName: 'Gemini', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500' },
+      { id: 'claude', fallbackName: 'Claude', defaultIcon: 'feather', defaultBg: 'bg-orange-700/95' },
+      { id: 'grok', fallbackName: 'Grok', defaultIcon: 'zap', defaultBg: 'bg-neutral-900/95' },
+      { id: 'deepseek', fallbackName: 'DeepSeek', defaultIcon: 'brain', defaultBg: 'bg-blue-700/95' },
+      { id: 'metaai', fallbackName: 'Meta AI', defaultIcon: 'circle-dot', defaultBg: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600' }
     ];
 
     const shortcutMap = new Map<string, { id: string; name: string; icon: string; bgClass: string; bgStyle: string }>();

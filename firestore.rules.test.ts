@@ -326,8 +326,22 @@ async function verifyRulesStaticAndLive() {
   assert.match(rulesText, /match \/app_automate\/\{routineId\}/, 'app_automate rules must be present');
   assert.match(rulesText, /match \/notifications\/\{notifId\}/, 'notifications rules must be present');
   assert.match(rulesText, /match \/workspace_state\/\{docId\}/, 'workspace_state rules must be present');
+  assert.match(rulesText, /match \/desktop_state\/\{docId\}/, 'desktop_state rules must be present');
+  assert.match(rulesText, /match \/app_state\/\{appId\}/, 'app_state rules must be present');
   assert.match(rulesText, /match \/wireless_peers\/\{peerId\}/, 'wireless_peers rules must be present');
   assert.match(rulesText, /match \/wireless_signals\/\{signalId\}/, 'wireless_signals rules must be present');
+
+  const desktopStateBlock = rulesText.split('match /desktop_state/')[1].split('match /app_state/')[0];
+  assert.match(desktopStateBlock, /allow get:\s*if isOwner\(userId\) && isValidId\(userId\) && isValidId\(docId\);/, 'desktop_state get must require owner');
+  assert.match(desktopStateBlock, /isValidDesktopStateDoc\(incoming\(\)\)/, 'desktop_state writes must validate payload schema');
+  assert.match(desktopStateBlock, /addedKeys\(\)\.hasOnly\(/, 'desktop_state updates must allowlist added keys');
+
+  const appStateBlock = rulesText.split('match /app_state/')[1].split('match /vault_items/')[0];
+  assert.match(appStateBlock, /allow get:\s*if isOwner\(userId\) && isValidId\(userId\) && isValidId\(appId\);/, 'app_state get must require owner');
+  assert.match(appStateBlock, /isValidAppStateDoc\(incoming\(\), appId\)/, 'app_state writes must validate app schema');
+  assert.match(rulesText, /appId == 'widget_defaults'/, 'widget_defaults schema helper must exist');
+  assert.match(rulesText, /appId == 'widget_store'/, 'widget_store schema helper must exist');
+  assert.match(rulesText, /appId == 'widget_engine'/, 'widget_engine schema helper must exist');
 
   const developBlock = rulesText.split('match /develop_submissions/')[1].split('match /accepted_ideas/')[0];
   assert.match(developBlock, /existing\(\)\.authorUid == request\.auth\.uid \|\|\s*isDevelopAdmin\(\)/, 'develop_submissions get must enforce authorUid or admin');

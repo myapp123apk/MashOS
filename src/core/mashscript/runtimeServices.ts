@@ -751,7 +751,9 @@ export async function showMashConfirm(title: string, message: string): Promise<b
 }
 
 export function notifyMashOS(title: string, message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info'): void {
-  notifications.add(title || 'MashScript', message || '', type);
+  notifications.add(title || 'MashScript', message || '', type, {
+    channel: type === 'error' || type === 'success' ? 'toast' : 'notification'
+  });
 }
 
 export function stopMashSound(): void {

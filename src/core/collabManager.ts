@@ -3,7 +3,7 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, type Unsubscribe } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import { notifications } from './notifications.ts';
-import { escapeHTML, refreshIcons } from './utils.ts';
+import { escapeHTML, refreshIcons, sanitizeRichHtml } from './utils.ts';
 import { appChangeTracker } from './appChangeTracker.ts';
 
 export type SharedDocKind = 'docs' | 'notes' | 'board';
@@ -208,11 +208,11 @@ class CollabManager {
         const editorEl = document.getElementById('doc-editor');
         const statusEl = document.getElementById('doc-save-status');
         if (titleEl) titleEl.value = rec.title;
-        if (editorEl) editorEl.innerHTML = rec.content;
+        if (editorEl) editorEl.innerHTML = sanitizeRichHtml(rec.content);
         if (statusEl) statusEl.innerText = `Live • ${rec.permission === 'edit' ? 'Editing' : 'View Only'}`;
         this.connectLive(rec.shareId, 'docs', (remote) => {
           if (titleEl && document.activeElement !== titleEl) titleEl.value = remote.title;
-          if (editorEl && document.activeElement !== editorEl) editorEl.innerHTML = remote.content;
+          if (editorEl && document.activeElement !== editorEl) editorEl.innerHTML = sanitizeRichHtml(remote.content);
           if (statusEl) statusEl.innerText = `Synced from ${remote.lastEditedByName || 'collaborator'}`;
         });
       }, 150);

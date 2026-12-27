@@ -291,6 +291,7 @@ export class VirtualFilesystem {
         Desktop: { type: 'dir', name: 'Desktop', created: now, modified: now, children: {} },
         Documents: { type: 'dir', name: 'Documents', created: now, modified: now, children: {} },
         Downloads: { type: 'dir', name: 'Downloads', created: now, modified: now, children: {} },
+        Drive: { type: 'dir', name: 'Drive', created: now, modified: now, children: {} },
         Pictures: { type: 'dir', name: 'Pictures', created: now, modified: now, children: {} },
         Music: { type: 'dir', name: 'Music', created: now, modified: now, children: {} },
         Videos: { type: 'dir', name: 'Videos', created: now, modified: now, children: {} },
@@ -713,8 +714,8 @@ export class VirtualFilesystem {
           throw new Error(`Storage limit of ${MAX_USER_STORAGE_LABEL} exceeded.`);
         }
         const storagePath = this.buildVfsStoragePath(authUid, task.path);
-        const safeMime = task.node.mime && /^(text\/|image\/|audio\/|video\/|application\/(json|octet-stream|pdf|zip|x-zip-compressed|javascript|xml))/.test(task.node.mime)
-          ? task.node.mime
+        const safeMime = task.node.mime && /^(text\/(plain|csv|markdown|css|javascript|x-python|x-typescript|tab-separated-values)|image\/(png|jpeg|jpg|gif|webp|bmp|avif|x-icon)|audio\/|video\/|application\/(json|octet-stream|pdf|zip|x-zip-compressed))$/.test(task.node.mime.toLowerCase().split(';')[0].trim())
+          ? task.node.mime.toLowerCase().split(';')[0].trim()
           : 'text/plain';
         await uploadString(ref(storage, storagePath), contentStr, 'raw', { contentType: safeMime });
         task.node.storagePath = storagePath;
@@ -1035,7 +1036,20 @@ export class VirtualFilesystem {
 
   public deleteItem(path: string, toTrash: boolean = true): boolean {
     const normalizedPath = path.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
-    if (normalizedPath === 'Home' || normalizedPath === 'Home/Trash') return false;
+    const protectedFolders = new Set([
+      'home',
+      'home/desktop',
+      'home/documents',
+      'home/downloads',
+      'home/drive',
+      'home/music',
+      'home/pictures',
+      'home/projects',
+      'home/shared',
+      'home/trash',
+      'home/videos'
+    ]);
+    if (protectedFolders.has(normalizedPath.toLowerCase())) return false;
 
     const p = this.getParent(normalizedPath);
     if (!p || !p.parent.children[p.name]) return false;

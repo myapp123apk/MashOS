@@ -690,7 +690,7 @@ export class ChatEngine {
             }
             if (this.activeChatId !== contact.id && isIncomingFromOther) {
               this.playPopSound();
-              notifications.add(`New message from ${contact.name}`, conv.lastMessage || 'New message', 'info');
+              notifications.add(`New message from ${contact.name}`, conv.lastMessage || 'New message', 'info', { appId: 'chat', channel: 'notification' });
             }
             this.saveLocalOnly();
             this.renderContactsList();
@@ -721,7 +721,7 @@ export class ChatEngine {
             if (nextTs > prevTs && this.activeChatId !== contact.id && isIncomingFromOther) {
               contact.unreadCount = (contact.unreadCount || 0) + 1;
               this.playPopSound();
-              notifications.add(`New message from ${contact.name}`, conv.lastMessage || 'Sent attachment', 'info');
+              notifications.add(`New message from ${contact.name}`, conv.lastMessage || 'Sent attachment', 'info', { appId: 'chat', channel: 'notification' });
             }
             this.saveLocalOnly();
             this.renderContactsList();

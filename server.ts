@@ -12,13 +12,19 @@ import crypto from 'crypto';
 import zlib from 'zlib';
 import { WebSocketServer, WebSocket } from 'ws';
 import * as webpush from 'web-push';
+import { registerMailRoutes } from './server/mailRoutes.ts';
+import { registerOpenRouterRoutes } from './server/openrouterRoutes.ts';
+import { securityHeadersMiddleware } from './server/securityHeaders.ts';
+import { logSecurityEvent } from './server/securityAudit.ts';
 
 dotenv.config();
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(securityHeadersMiddleware);
 const PORT = process.env.DEFAULT_APP_PORT || (process.env.PORT && process.env.PORT !== '8080' ? process.env.PORT : 3000);
-const FIREBASE_PROJECT_ID = 'annular-adapter-tln7n';
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'annular-adapter-tln7n';
 const PROXY_SESSION_COOKIE = 'mash_proxy_session';
 
 function resolveSessionSecret(): string {
@@ -45,7 +51,13 @@ function resolveSessionSecret(): string {
 
 const SESSION_SECRET = resolveSessionSecret();
 
-app.use(express.json({ limit: '2mb' }));
+const globalJsonParser = express.json({ limit: '2mb' });
+app.use((req, res, next) => {
+  if (req.path === '/api/mail/send' || req.path === '/api/mail/drafts' || req.path.startsWith('/api/mail/drafts/')) {
+    return next();
+  }
+  return globalJsonParser(req, res, next);
+});
 
 // ============================================================================
 // HTML Escaping & Security Helpers
@@ -157,8 +169,21 @@ function isAllowedOriginValue(reqHost: string, candidateUrl: string): boolean {
   return false;
 }
 
+function getEffectiveRequestHost(req: Request): string {
+  const fwd = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  return fwd || (req.get('host') || '');
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https';
+}
+
 function isAllowedOriginHeader(req: Request, candidateUrl: string): boolean {
-  return isAllowedOriginValue(req.get('host') || '', candidateUrl);
+  const effectiveHost = getEffectiveRequestHost(req);
+  const rawHost = req.get('host') || '';
+  return isAllowedOriginValue(effectiveHost, candidateUrl) || isAllowedOriginValue(rawHost, candidateUrl);
 }
 
 function csrfOriginGuard(req: Request, res: Response, next: NextFunction) {
@@ -168,16 +193,37 @@ function csrfOriginGuard(req: Request, res: Response, next: NextFunction) {
   }
   const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   if (secFetchSite === 'cross-site') {
+    logSecurityEvent({
+      event: 'csrf_blocked',
+      ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+      method,
+      path: req.originalUrl || req.path,
+      detail: 'Blocked cross-site Sec-Fetch-Site request'
+    });
     return res.status(403).json({ error: 'Forbidden: Cross-site state-changing request blocked by CSRF policy' });
   }
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
   const referer = typeof req.headers.referer === 'string' ? req.headers.referer.trim() : '';
   if (origin) {
     if (!isAllowedOriginHeader(req, origin)) {
+      logSecurityEvent({
+        event: 'csrf_blocked',
+        ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+        method,
+        path: req.originalUrl || req.path,
+        detail: 'Blocked untrusted Origin header'
+      });
       return res.status(403).json({ error: 'Forbidden: Untrusted Origin header blocked by CSRF policy' });
     }
   } else if (referer) {
     if (!isAllowedOriginHeader(req, referer)) {
+      logSecurityEvent({
+        event: 'csrf_blocked',
+        ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+        method,
+        path: req.originalUrl || req.path,
+        detail: 'Blocked untrusted Referer header'
+      });
       return res.status(403).json({ error: 'Forbidden: Untrusted Referer header blocked by CSRF policy' });
     }
   }
@@ -271,18 +317,33 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    if (token) {
-      try {
-        const decoded = await verifyFirebaseIdToken(token);
-        req.authUid = decoded.uid;
-        return next();
-      } catch (err: any) {
-        // Fall through to cookie session check
-      }
+    if (!token) {
+      logSecurityEvent({
+        event: 'auth_failure',
+        ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+        method: req.method,
+        path: req.originalUrl || req.path,
+        detail: 'Empty Bearer authorization header'
+      });
+      return res.status(401).json({ error: 'Authentication required (invalid Bearer token)' });
+    }
+    try {
+      const decoded = await verifyFirebaseIdToken(token);
+      req.authUid = decoded.uid;
+      return next();
+    } catch {
+      logSecurityEvent({
+        event: 'auth_failure',
+        ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+        method: req.method,
+        path: req.originalUrl || req.path,
+        detail: 'Invalid or expired Bearer Firebase ID token'
+      });
+      return res.status(401).json({ error: 'Authentication required (expired or invalid token)' });
     }
   }
 
-  // Fallback to signed proxy session cookie if Authorization header is missing or in transition
+  // Fallback to signed HttpOnly proxy session cookie only when Authorization header is absent
   const cookies = parseCookies(req.headers.cookie);
   const session = verifySignedProxySession(cookies[PROXY_SESSION_COOKIE]);
   if (session?.uid) {
@@ -290,6 +351,13 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
     return next();
   }
 
+  logSecurityEvent({
+    event: 'auth_failure',
+    ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+    method: req.method,
+    path: req.originalUrl || req.path,
+    detail: 'Missing authentication credentials'
+  });
   return res.status(401).json({ error: 'Authentication required (Bearer Firebase ID token or valid session)' });
 }
 
@@ -297,14 +365,22 @@ async function requireProxyAuth(req: AuthenticatedRequest, res: Response, next: 
   const authHeader = req.headers.authorization || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    if (token) {
-      try {
-        const decoded = await verifyFirebaseIdToken(token);
-        req.authUid = decoded.uid;
-        return next();
-      } catch {
-        // fall through to signed proxy cookie check
-      }
+    if (!token) {
+      return res.status(401).send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Authentication Required</title></head><body style="margin:0;background:#090d16;color:#f1f5f9;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1.5rem;"><div style="max-width:420px;background:#0f172a;border:1px solid #1e293b;border-radius:1rem;padding:2rem;text-align:center;"><h2 style="margin:0 0 0.5rem;">Sign In Required</h2><p style="font-size:0.875rem;color:#94a3b8;margin:0;">Please unlock your MashOS account session before browsing through the web gateway.</p></div></body></html>');
+    }
+    try {
+      const decoded = await verifyFirebaseIdToken(token);
+      req.authUid = decoded.uid;
+      return next();
+    } catch {
+      logSecurityEvent({
+        event: 'auth_failure',
+        ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+        method: req.method,
+        path: req.path,
+        detail: 'Invalid Bearer token on proxy route'
+      });
+      return res.status(401).send('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Authentication Required</title></head><body style="margin:0;background:#090d16;color:#f1f5f9;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1.5rem;"><div style="max-width:420px;background:#0f172a;border:1px solid #1e293b;border-radius:1rem;padding:2rem;text-align:center;"><h2 style="margin:0 0 0.5rem;">Sign In Required</h2><p style="font-size:0.875rem;color:#94a3b8;margin:0;">Your session has expired. Please sign in to MashOS again.</p></div></body></html>');
     }
   }
 
@@ -343,9 +419,10 @@ function normalizeClientIp(raw: string | undefined): string {
 }
 
 function rateLimit(maxRequests: number, windowMs: number) {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     const ip = normalizeClientIp(req.ip || req.socket.remoteAddress);
-    const key = `${req.baseUrl || req.path}:${ip}`;
+    const identity = req.authUid ? `uid:${req.authUid}` : `ip:${ip}`;
+    const key = `${req.baseUrl || req.path}:${identity}`;
     const now = Date.now();
     pruneRateBuckets(now);
     const bucket = rateBuckets.get(key);
@@ -355,10 +432,56 @@ function rateLimit(maxRequests: number, windowMs: number) {
     }
     bucket.count += 1;
     if (bucket.count > maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      logSecurityEvent({
+        event: 'rate_limited',
+        uid: req.authUid,
+        ip,
+        method: req.method,
+        path: req.baseUrl || req.path,
+        detail: `Exceeded ${maxRequests} requests per ${Math.round(windowMs / 1000)}s`
+      });
       return res.status(429).json({ error: 'Rate limit exceeded. Please wait before retrying.' });
     }
     return next();
   };
+}
+
+// Per-user hourly AI usage quota guard to prevent spending/API abuse across ATLAS & OpenRouter
+const aiQuotaBuckets = new Map<string, { count: number; resetAt: number }>();
+const AI_HOURLY_QUOTA_MAX = 200;
+const AI_HOURLY_WINDOW_MS = 60 * 60 * 1000;
+
+function aiQuotaGuard(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const ip = normalizeClientIp(req.ip || req.socket.remoteAddress);
+  const key = req.authUid ? `uid:${req.authUid}` : `ip:${ip}`;
+  const now = Date.now();
+  if (aiQuotaBuckets.size > 1000) {
+    for (const [k, v] of aiQuotaBuckets.entries()) {
+      if (v.resetAt <= now) aiQuotaBuckets.delete(k);
+    }
+  }
+  const bucket = aiQuotaBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    aiQuotaBuckets.set(key, { count: 1, resetAt: now + AI_HOURLY_WINDOW_MS });
+    return next();
+  }
+  bucket.count += 1;
+  if (bucket.count > AI_HOURLY_QUOTA_MAX) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    logSecurityEvent({
+      event: 'ai_quota_exceeded',
+      uid: req.authUid,
+      ip,
+      method: req.method,
+      path: req.originalUrl || req.path,
+      detail: `Exceeded ${AI_HOURLY_QUOTA_MAX} AI requests per hour`
+    });
+    return res.status(429).json({ error: 'Hourly AI request limit reached. Please try again later.' });
+  }
+  return next();
 }
 
 // ============================================================================
@@ -651,10 +774,10 @@ async function fetchExternalWithSafeRedirects(
 // Auth Session Cookie Endpoints for Proxied Iframes & Map Tiles
 // ============================================================================
 
-app.post('/api/auth/session', requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
+app.post('/api/auth/session', rateLimit(30, 60_000), requireFirebaseAuth, (req: AuthenticatedRequest, res) => {
   if (!req.authUid) return res.status(401).json({ error: 'Unauthorized' });
   const signed = createSignedProxySession(req.authUid);
-  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const isHttps = isHttpsRequest(req);
   res.cookie(PROXY_SESSION_COOKIE, signed, {
     httpOnly: true,
     sameSite: isHttps ? 'none' : 'lax',
@@ -663,15 +786,35 @@ app.post('/api/auth/session', requireFirebaseAuth, (req: AuthenticatedRequest, r
     maxAge: 12 * 60 * 60 * 1000,
     ...(isHttps ? { partitioned: true } as any : {})
   });
+  logSecurityEvent({
+    event: 'session_created',
+    uid: req.authUid,
+    ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+    method: req.method,
+    path: '/api/auth/session'
+  });
   return res.json({ ok: true });
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', rateLimit(30, 60_000), (req, res) => {
   const cookies = parseCookies(req.headers.cookie);
+  const isHttps = isHttpsRequest(req);
+  const cookieAttrs = {
+    httpOnly: true,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    secure: isHttps,
+    ...(isHttps ? { partitioned: true } as any : {})
+  };
   revokeProxySessionToken(cookies[PROXY_SESSION_COOKIE]);
-  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/' });
-  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/api' });
-  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/api/proxy' });
+  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/', ...cookieAttrs });
+  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/api', ...cookieAttrs });
+  res.clearCookie(PROXY_SESSION_COOKIE, { path: '/api/proxy', ...cookieAttrs });
+  logSecurityEvent({
+    event: 'session_revoked',
+    ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+    method: req.method,
+    path: '/api/auth/logout'
+  });
   return res.json({ ok: true });
 });
 
@@ -716,6 +859,7 @@ function createGeminiClient(): GoogleGenAI | null {
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -736,7 +880,13 @@ const liveAi = new GoogleGenAI({
 });
 
 const ATLAS_BUILT_IN_APPS_CATALOG = [
-  'browser (Wikipedia Browser — web browsing, wikipedia, search)',
+  'browser (Wikipedia — encyclopedia, search and read Wikipedia articles)',
+  'chatgpt (ChatGPT — OpenAI GPT chat via OpenRouter with Canvas & memory)',
+  'gemini (Gemini — Google Gemini chat via OpenRouter with Canvas & memory)',
+  'claude (Claude — Anthropic Claude chat via OpenRouter with Artifacts & memory)',
+  'grok (Grok — xAI Grok chat via OpenRouter with Studio & memory)',
+  'deepseek (DeepSeek — DeepSeek chat & DeepThink reasoning via OpenRouter with Canvas & memory)',
+  'metaai (Meta AI — Meta Muse models via OpenRouter with Canvas & memory)',
   'files (Files — file manager, explorer, finder, folders)',
   'notes (Notes — quick notes, notepad)',
   'settings (Settings — system preferences, themes, wallpaper, cloud, account)',
@@ -768,14 +918,15 @@ const ATLAS_BUILT_IN_APPS_CATALOG = [
   'wireless (Wireless — wireless file sharing)',
   'develop (Develop — custom app builder)',
   'virtualos (VirtualOS / Parallels Desktop / Virtual Box — isolated interactive Windows 11, macOS & MashOS VM tabs & OS features)',
-  'racer (3D Speed Racer — racing game)',
-  'pingpong (3D Ping Pong — ping pong game)',
+  'racer (Speed Racer — racing game)',
+  'pingpong (Ping Pong — ping pong game)',
   'chess (Chess Master — chess game)',
   'carrom (Royal Carrom — carrom board game)',
   'minesweeper (Minesweeper — puzzle game)',
   'solitaire (Klondike Solitaire — card game)',
   'snake (Neon Snake — snake game)',
   'marvelcardforge (Marvel Card Forge — card game)',
+  'bloxbuild (Blox Build — voxel building game)',
   'imageviewer / audioplayer / videoplayer / pdfviewer / textviewer (File viewers)'
 ].join('; ');
 
@@ -1397,7 +1548,7 @@ CRITICAL RULES:
 9. SUPREME CONTROL OVER OS & PROFILE: You have supreme authority to change anything the user asks: change desktop wallpaper (URL or preset), change display name / full name, update avatar emoji, customize accent colors, blur intensity, glass opacity, system themes, launcher environments (MashOS/Windows 11/macOS), volume, and sound effects via manage_settings. Always fulfill wallpaper and display name changes immediately!`;
 }
 
-const GEMINI_CANDIDATE_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+const GEMINI_CANDIDATE_MODELS = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -1429,7 +1580,7 @@ function extractRetryDelayMs(err: any): number {
 
 function buildGeminiConfig(modelName: string, extra: Record<string, any> = {}, abortSignal?: AbortSignal): Record<string, any> {
   const cfg: Record<string, any> = { ...extra };
-  if (modelName === 'gemini-4-hydrogen' && !cfg.thinkingConfig) {
+  if ((modelName === 'gemini-4-hydrogen' || modelName === 'gemini-helium') && !cfg.thinkingConfig) {
     cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
   }
   if (abortSignal) {
@@ -1472,7 +1623,7 @@ function decodeBasicHtmlEntities(input: string): string {
     });
 }
 
-app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, async (req, res) => {
+app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaGuard, async (req, res) => {
   const { message, systemInstruction, screenImageBase64 } = req.body || {};
   if (!message || typeof message !== 'string') {
     return res.status(400).json({ error: 'Message string is required' });
@@ -1609,7 +1760,7 @@ app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, async 
   }
 });
 
-app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, async (req, res) => {
+app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaGuard, async (req, res) => {
   try {
     const { message, systemInstruction, screenImageBase64 } = req.body || {};
     if (!message || typeof message !== 'string') {
@@ -1682,8 +1833,12 @@ app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, async (r
       error: lastError?.message || 'Gemini API did not return a response.'
     });
   } catch (error: any) {
-    console.error('Server ATLAS Gemini API Error:', error);
-    return res.status(500).json({ error: error?.message || 'ATLAS server error' });
+    logSecurityEvent({
+      event: 'server_error',
+      path: '/api/atlas/chat',
+      detail: error?.message || 'ATLAS server error'
+    });
+    return res.status(500).json({ error: 'Unable to process AI request right now.' });
   }
 });
 
@@ -1962,16 +2117,24 @@ function rewriteAtlasProxyHtml(html: string, finalUrl: string): string {
   return `${shim}\n${out}`;
 }
 
-app.get('/api/atlas/proxy', rateLimit(240, 60_000), requireProxyAuth, async (req, res) => {
+app.get('/api/atlas/proxy', rateLimit(240, 60_000), requireProxyAuth, async (req: AuthenticatedRequest, res) => {
   const rawUrl = typeof req.query?.url === 'string' ? req.query.url.trim() : '';
-  if (!rawUrl) {
-    return res.status(400).send('Missing url query parameter');
+  if (!rawUrl || rawUrl.length > 2048) {
+    return res.status(400).send('Missing or overly long url query parameter');
   }
 
   let validatedUrl = '';
   try {
     validatedUrl = (await validateExternalUrl(rawUrl)).parsed.toString();
   } catch (err: any) {
+    logSecurityEvent({
+      event: 'ssrf_blocked',
+      uid: req.authUid,
+      ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+      method: req.method,
+      path: '/api/atlas/proxy',
+      detail: err?.message || 'Restricted or invalid URL'
+    });
     return res.status(400).send(escapeHtml(err?.message || 'Restricted or invalid URL'));
   }
 
@@ -1997,6 +2160,11 @@ app.get('/api/atlas/proxy', rateLimit(240, 60_000), requireProxyAuth, async (req
     if (lowerType.includes('text/html') || lowerType.includes('application/xhtml+xml')) {
       const html = response.body.toString('utf8');
       const rewritten = rewriteAtlasProxyHtml(html, finalUrl);
+      // Force opaque sandbox origin even if a user opens /api/atlas/proxy directly outside the iframe
+      res.setHeader(
+        'Content-Security-Policy',
+        "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+      );
       res.status(response.status >= 500 ? 502 : response.status);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.send(rewritten);
@@ -2019,7 +2187,7 @@ app.get('/api/atlas/proxy', rateLimit(240, 60_000), requireProxyAuth, async (req
   }
 });
 
-app.post('/api/atlas/web', rateLimit(30, 60_000), requireFirebaseAuth, async (req, res) => {
+app.post('/api/atlas/web', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaGuard, async (req, res) => {
   try {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
     const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
@@ -2142,8 +2310,12 @@ URL: <exact canonical https:// URL>`;
     }
     return res.status(502).json({ error: errMsg });
   } catch (error: any) {
-    console.error('ATLAS web endpoint error:', error);
-    return res.status(500).json({ error: error?.message || 'Failed to resolve website URL' });
+    logSecurityEvent({
+      event: 'server_error',
+      path: '/api/atlas/web',
+      detail: error?.message || 'ATLAS web endpoint error'
+    });
+    return res.status(500).json({ error: 'Failed to resolve website URL' });
   }
 });
 
@@ -2325,16 +2497,22 @@ app.get('/api/locate', rateLimit(30, 60_000), async (req, res) => {
   try {
     const clientIp = normalizeClientIp(req.ip || req.socket.remoteAddress);
     const isValidPublicIp = net.isIP(clientIp) !== 0 && !isRestrictedIp(clientIp);
-    const targetIpUrl = isValidPublicIp ? `https://ipwho.is/${encodeURIComponent(clientIp)}` : 'https://ipwho.is/';
+    // Avoid resolving the server's own datacenter IP when behind a local/private hop;
+    // let the browser perform direct IP geolocation from its own network IP instead.
+    if (!isValidPublicIp) {
+      return res.status(404).json({ success: false, error: 'Public client IP unavailable' });
+    }
 
-    const ipResp = await fetch(targetIpUrl, { signal: AbortSignal.timeout(4500) });
+    const ipResp = await fetch(`https://ipwho.is/${encodeURIComponent(clientIp)}`, { signal: AbortSignal.timeout(4500) });
     if (ipResp.ok) {
       const data = await ipResp.json();
-      if (data && (data.success !== false || data.latitude)) {
+      const lat = Number(data?.latitude);
+      const lon = Number(data?.longitude);
+      if (data && data.success !== false && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
         return res.json({
           success: true,
-          latitude: data.latitude,
-          longitude: data.longitude,
+          latitude: lat,
+          longitude: lon,
           city: data.city || '',
           region: data.region || '',
           country: data.country || '',
@@ -2343,14 +2521,16 @@ app.get('/api/locate', rateLimit(30, 60_000), async (req, res) => {
       }
     }
 
-    const altResp = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(4000) });
+    const altResp = await fetch(`https://ipapi.co/${encodeURIComponent(clientIp)}/json/`, { signal: AbortSignal.timeout(4000) });
     if (altResp.ok) {
       const altData = await altResp.json();
-      if (altData && altData.latitude && altData.longitude) {
+      const lat = Number(altData?.latitude);
+      const lon = Number(altData?.longitude);
+      if (altData && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
         return res.json({
           success: true,
-          latitude: altData.latitude,
-          longitude: altData.longitude,
+          latitude: lat,
+          longitude: lon,
           city: altData.city || '',
           region: altData.region || '',
           country: altData.country_name || '',
@@ -2361,7 +2541,12 @@ app.get('/api/locate', rateLimit(30, 60_000), async (req, res) => {
 
     return res.status(404).json({ success: false, error: 'Could not determine coordinates' });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || 'Locate failed' });
+    logSecurityEvent({
+      event: 'server_error',
+      path: '/api/locate',
+      detail: err?.message || 'Locate failed'
+    });
+    return res.status(500).json({ success: false, error: 'Unable to determine location' });
   }
 });
 
@@ -2539,6 +2724,42 @@ app.post('/api/push/notify', rateLimit(30, 60_000), requireFirebaseAuth, async (
 });
 
 // ============================================================================
+// MashOS Mail (Gmail API v1 Server Proxy)
+// ============================================================================
+
+app.use('/api/mail', (req, res, next) => {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (!acceptEnc.includes('gzip')) return next();
+  const origJson = res.json.bind(res);
+  res.json = ((body: any) => {
+    try {
+      const jsonStr = JSON.stringify(body);
+      if (jsonStr.length < 1024 || res.headersSent) {
+        return origJson(body);
+      }
+      zlib.gzip(Buffer.from(jsonStr, 'utf8'), { level: 1 }, (err, compressed) => {
+        if (err || res.headersSent) {
+          return origJson(body);
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        return res.send(compressed);
+      });
+      return res;
+    } catch {
+      return origJson(body);
+    }
+  }) as any;
+  return next();
+});
+
+registerMailRoutes(app, { requireFirebaseAuth, rateLimit });
+
+// Shared OpenRouter streaming backend for ChatGPT, Gemini, Claude, Grok, DeepSeek, and Meta AI apps
+registerOpenRouterRoutes(app, { requireFirebaseAuth, rateLimit, aiQuotaGuard });
+
+// ============================================================================
 // Health Endpoint & Vite / Production Static Mounting
 // ============================================================================
 
@@ -2546,6 +2767,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     hasGeminiKey: !!process.env.GEMINI_API_KEY?.trim(),
+    hasOpenRouterKey: !!process.env.OPENROUTER_API_KEY?.trim(),
     hasMapTilerKey: !!process.env.MAPTILER_KEY?.trim(),
     hasWebPush: !!VAPID_CONFIG,
     os: 'MashOS v1.8.0'
@@ -2642,6 +2864,25 @@ async function startServer() {
     }
   });
 
+  // Global API error handler: handles malformed JSON cleanly and never exposes stack traces
+  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof SyntaxError && (err as any).status === 400 && 'body' in err) {
+      return res.status(400).json({ error: 'Invalid JSON request payload.' });
+    }
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ error: 'Request payload is too large.' });
+    }
+    logSecurityEvent({
+      event: 'server_error',
+      ip: normalizeClientIp(req.ip || req.socket.remoteAddress),
+      method: req.method,
+      path: req.originalUrl || req.path,
+      detail: err?.message || 'Unhandled server error'
+    });
+    return res.status(500).json({ error: 'Internal server error.' });
+  });
+
   app.get('/robots.txt', (_req, res) => {
     const robotsPath = path.resolve(process.cwd(), 'public', 'robots.txt');
     if (fs.existsSync(robotsPath)) {
@@ -2697,7 +2938,26 @@ async function startServer() {
       session.lastSeen = Date.now();
     });
 
+    let msgWindowStart = Date.now();
+    let msgWindowCount = 0;
+
     ws.on('message', (raw) => {
+      const nowMs = Date.now();
+      if (nowMs - msgWindowStart > 10_000) {
+        msgWindowStart = nowMs;
+        msgWindowCount = 0;
+      }
+      msgWindowCount += 1;
+      if (msgWindowCount > 120) {
+        logSecurityEvent({
+          event: 'ws_rate_limited',
+          uid,
+          path: '/ws/wireless',
+          detail: 'Exceeded 120 messages per 10s'
+        });
+        safeWsSend(ws, { type: 'transfer_error', error: 'Rate limit exceeded. Slow down messages.' });
+        return;
+      }
       let msg: any;
       try {
         msg = JSON.parse(raw.toString('utf8'));
@@ -2705,7 +2965,7 @@ async function startServer() {
         return;
       }
       if (!msg || typeof msg.type !== 'string') return;
-      session.lastSeen = Date.now();
+      session.lastSeen = nowMs;
       session.isAlive = true;
 
       if (msg.type === 'announce') {
@@ -2872,15 +3132,11 @@ async function startServer() {
     const pushDesktopContextToSession = (ctx: any) => {
       if (!session || isClosed || !ctx) return;
       try {
-        session.sendClientContent({
-          turns: [{
-            role: 'user',
-            parts: [{ text: `[Current MashOS Context Update: ${JSON.stringify(ctx)}]` }]
-          }],
-          turnComplete: false
+        session.sendRealtimeInput({
+          text: `[Current MashOS Context Update: ${JSON.stringify(ctx)}]`
         });
       } catch (ctxErr: any) {
-        console.warn('[ATLAS LIVE] sendClientContent context warning:', ctxErr?.message || ctxErr);
+        console.warn('[ATLAS LIVE] sendRealtimeInput context warning:', ctxErr?.message || ctxErr);
       }
     };
 
@@ -2894,8 +3150,27 @@ async function startServer() {
       closeUpstreamSession();
     });
 
+    let liveWindowStart = Date.now();
+    let liveWindowCount = 0;
+
     clientWs.on('message', async (data) => {
       if (isClosed) return;
+      const nowMs = Date.now();
+      if (nowMs - liveWindowStart > 10_000) {
+        liveWindowStart = nowMs;
+        liveWindowCount = 0;
+      }
+      liveWindowCount += 1;
+      if (liveWindowCount > 250) {
+        logSecurityEvent({
+          event: 'ws_rate_limited',
+          uid,
+          path: '/ws/atlas-live',
+          detail: 'Exceeded 250 frames per 10s'
+        });
+        safeClientSend({ type: 'error', error: 'Too many live messages. Please wait a moment.' });
+        return;
+      }
       let msg: any;
       try {
         msg = JSON.parse(data.toString('utf8'));
@@ -2939,8 +3214,8 @@ async function startServer() {
       }
     });
 
-    const liveCandidateModels = ['gemini-3.8-flash', 'gemini-4-live'];
-    let connectedModel = 'gemini-3.8-flash';
+    const liveCandidateModels = ['gemini-4-live'];
+    let connectedModel = 'gemini-4-live';
     let lastLiveErr: any = null;
 
     try {
@@ -3046,7 +3321,7 @@ async function startServer() {
         return;
       }
 
-      safeClientSend({ type: 'connected', voice: 'Zephyr' });
+      safeClientSend({ type: 'connected', voice: 'Zephyr', model: connectedModel });
       if (pendingContext) {
         pushDesktopContextToSession(pendingContext);
         pendingContext = null;
@@ -3101,6 +3376,11 @@ async function startServer() {
         !isAllowedOriginValue(effectiveHost, origin) &&
         !isAllowedOriginValue(rawHost, origin)
       ) {
+        logSecurityEvent({
+          event: 'ws_rejected',
+          path: reqUrl.pathname,
+          detail: 'Rejected WebSocket upgrade with untrusted Origin'
+        });
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         socket.destroy();
         return;
@@ -3124,6 +3404,11 @@ async function startServer() {
       }
 
       if (!authUid) {
+        logSecurityEvent({
+          event: 'ws_rejected',
+          path: reqUrl.pathname,
+          detail: 'Rejected unauthenticated WebSocket upgrade'
+        });
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
@@ -3150,6 +3435,12 @@ async function startServer() {
   httpServer.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`MashOS server running on http://0.0.0.0:${PORT}`);
   });
+
+  const handleShutdown = () => {
+    httpServer.close(() => process.exit(0));
+  };
+  process.once('SIGINT', handleShutdown);
+  process.once('SIGTERM', handleShutdown);
 }
 
 startServer();

@@ -3,26 +3,10 @@ import { appChangeTracker } from '../core/appChangeTracker.ts';
 import { osPrompt } from '../core/osDialog.ts';
 import { userCloudSync } from '../core/userCloudSync.ts';
 import type { AppDefinition } from '../core/types.ts';
-import { escapeHTML, isSafeHttpUrl, refreshIcons } from '../core/utils.ts';
+import { escapeHTML, isSafeHttpUrl, refreshIcons, sanitizeRichHtml } from '../core/utils.ts';
 
 function sanitizeDocHtml(raw: string): string {
-  const doc = new DOMParser().parseFromString(raw || '', 'text/html');
-  doc.querySelectorAll('script, iframe, object, embed, link[rel="import"], base').forEach((el) => el.remove());
-  doc.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      const val = (attr.value || '').trim().toLowerCase();
-      if (name.startsWith('on')) {
-        el.removeAttribute(attr.name);
-      } else if (
-        (name === 'href' || name === 'src' || name === 'action' || name === 'formaction' || name === 'xlink:href') &&
-        (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))
-      ) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  });
-  return doc.body.innerHTML;
+  return sanitizeRichHtml(raw);
 }
 
 export const docsApp: AppDefinition = {

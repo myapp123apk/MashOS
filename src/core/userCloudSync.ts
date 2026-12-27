@@ -1,4 +1,4 @@
-import { deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 
@@ -56,6 +56,7 @@ export const CLOUD_PREFS_EVENT = 'mashos_cloud_prefs_synced';
 export const CLOUD_DESKTOP_EVENT = 'mashos_cloud_desktop_synced';
 export const CLOUD_APP_STATE_EVENT = 'mashos_cloud_app_state_synced';
 export const CLOUD_ATLAS_CHAT_EVENT = 'mashos_cloud_atlas_chat_synced';
+export const CLOUD_CRITICAL_SYNC_EVENT = 'mashos_cloud_critical_synced';
 export const SYNC_QUEUE_EVENT = 'mashos_sync_queue_changed';
 
 const PREFS_DEFAULT: Required<Omit<CloudPreferencesPayload, 'uid' | 'ownerUid'>> = {
@@ -136,6 +137,10 @@ class UserCloudSyncService {
   private isSyncingDown = false;
   private listenersBound = false;
   private syncSuspended = false;
+  private desktopMutationSeq = 0;
+  private desktopPushPromise: Promise<boolean> | null = null;
+  private appMutationSeq = new Map<string, number>();
+  private appPushPromises = new Map<string, Promise<boolean>>();
 
   constructor() {
     if (isVmSandboxMode()) return;
@@ -206,6 +211,10 @@ class UserCloudSyncService {
     this.desktopDirty = false;
     this.dirtyApps.clear();
     this.atlasChatDirty = false;
+    this.desktopMutationSeq++;
+    this.desktopPushPromise = null;
+    this.appMutationSeq.clear();
+    this.appPushPromises.clear();
   }
 
   private flushPendingTimers() {
@@ -265,6 +274,11 @@ class UserCloudSyncService {
     const entry = this.appStateCache.get(appId);
     if (!entry || entry.data === undefined || entry.data === null) return fallback;
     return entry.data as T;
+  }
+
+  public getAppStateUpdatedAt(appId: string): number {
+    const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    return Number(this.appStateCache.get(cleanId)?.updatedAt || 0);
   }
 
   public getAtlasChatMessages(): any[] {
@@ -419,6 +433,7 @@ class UserCloudSyncService {
 
   public updateDesktopState(patch: Partial<CloudDesktopStatePayload>, immediate = false) {
     const now = Date.now();
+    this.desktopMutationSeq++;
     this.desktopCache = {
       ...this.desktopCache,
       ...patch,
@@ -627,6 +642,57 @@ class UserCloudSyncService {
       }
       return out;
     }
+    if (appId === 'mail_meta') {
+      const accounts: any[] = [];
+      if (Array.isArray(clean.accounts)) {
+        for (const a of clean.accounts.slice(0, 8)) {
+          if (!a || typeof a !== 'object') continue;
+          const email = typeof a.email === 'string' ? a.email.trim().toLowerCase().slice(0, 254) : '';
+          if (!email || !email.includes('@')) continue;
+          const provider = a.provider === 'outlook' || a.provider === 'yahoo' ? a.provider : 'gmail';
+          const entry: Record<string, any> = {
+            id: `${provider}:${email}`,
+            provider,
+            email,
+            displayName: typeof a.displayName === 'string' ? a.displayName.trim().slice(0, 120) : email.split('@')[0]
+          };
+          if (typeof a.picture === 'string' && a.picture.startsWith('https://') && a.picture.length <= 1024) {
+            entry.picture = a.picture;
+          }
+          if (typeof a.historyId === 'string' && a.historyId.trim() && a.historyId.length <= 64) {
+            entry.historyId = a.historyId.trim();
+          }
+          if (typeof a.lastSyncedAt === 'number' && Number.isFinite(a.lastSyncedAt) && a.lastSyncedAt >= 0) {
+            entry.lastSyncedAt = Math.round(a.lastSyncedAt);
+          }
+          if (typeof a.messagesTotal === 'number' && Number.isFinite(a.messagesTotal) && a.messagesTotal >= 0) {
+            entry.messagesTotal = Math.round(a.messagesTotal);
+          }
+          if (typeof a.threadsTotal === 'number' && Number.isFinite(a.threadsTotal) && a.threadsTotal >= 0) {
+            entry.threadsTotal = Math.round(a.threadsTotal);
+          }
+          accounts.push(entry);
+        }
+      }
+      const signatureByAccount: Record<string, string> = {};
+      if (clean.signatureByAccount && typeof clean.signatureByAccount === 'object' && !Array.isArray(clean.signatureByAccount)) {
+        let sCount = 0;
+        for (const [sk, sv] of Object.entries(clean.signatureByAccount)) {
+          if (sCount >= 8) break;
+          if (typeof sv === 'string' && sv.trim()) {
+            signatureByAccount[sk.slice(0, 265)] = sv.slice(0, 1000);
+            sCount++;
+          }
+        }
+      }
+      return {
+        accounts,
+        activeAccountId: typeof clean.activeAccountId === 'string' ? clean.activeAccountId.slice(0, 265) : '',
+        seenMessageIds: this.sanitizeStringList(clean.seenMessageIds, 200, 128),
+        pollingEnabled: typeof clean.pollingEnabled === 'boolean' ? clean.pollingEnabled : true,
+        signatureByAccount
+      };
+    }
     return clean;
   }
 
@@ -638,40 +704,49 @@ class UserCloudSyncService {
 
   private async pushDesktopStateToCloud(uid: string): Promise<boolean> {
     if (this.syncSuspended || isVmSandboxMode() || !db || !uid) return false;
+    if (this.desktopPushPromise) {
+      return this.desktopPushPromise;
+    }
     const desktopPath = `users/${uid}/desktop_state/main`;
     const ref = doc(db, 'users', uid, 'desktop_state', 'main');
-    const payload = this.sanitizeDesktopPayload(uid);
-    try {
-      await setDoc(ref, payload);
-      this.desktopDirty = false;
-      this.emitQueueChanged();
-      return true;
-    } catch (err: any) {
-      if (this.isPermissionDeniedError(err) && this.hasLoadedDesktopFromCloud) {
-        // Self-heal legacy desktop_state docs that contain removed/unknown fields rejected by hasOnly()
+
+    const runLoop = async (): Promise<boolean> => {
+      let lastOk = true;
+      while (!this.syncSuspended && !isVmSandboxMode() && db && this.getUid() === uid && this.desktopDirty) {
+        const seqAtStart = this.desktopMutationSeq;
+        const payload = this.sanitizeDesktopPayload(uid);
+        this.desktopCache.updatedAt = payload.updatedAt;
         try {
-          await deleteDoc(ref);
           await setDoc(ref, payload);
-          this.desktopDirty = false;
-          this.emitQueueChanged();
-          return true;
-        } catch (retryErr) {
+          if (this.desktopMutationSeq === seqAtStart) {
+            this.desktopDirty = false;
+            this.emitQueueChanged();
+          }
+          lastOk = true;
+        } catch (err: any) {
+          lastOk = false;
           try {
-            handleFirestoreError(retryErr, OperationType.WRITE, desktopPath);
+            handleFirestoreError(err, OperationType.WRITE, desktopPath);
           } catch { /* logged for diagnostics */ }
-          return false;
+          break;
         }
       }
-      try {
-        handleFirestoreError(err, OperationType.WRITE, desktopPath);
-      } catch { /* logged for diagnostics */ }
-      return false;
-    }
+      return lastOk;
+    };
+
+    const promise = runLoop().finally(() => {
+      if (this.desktopPushPromise === promise) {
+        this.desktopPushPromise = null;
+      }
+    });
+    this.desktopPushPromise = promise;
+    return promise;
   }
 
   public setAppState<T = any>(appId: string, data: T, immediate = false) {
     const cleanId = appId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
     const now = Date.now();
+    this.appMutationSeq.set(cleanId, (this.appMutationSeq.get(cleanId) || 0) + 1);
     this.appStateCache.set(cleanId, { data, updatedAt: now });
     this.dirtyApps.add(cleanId);
     this.emitQueueChanged();
@@ -698,41 +773,52 @@ class UserCloudSyncService {
 
   private async pushAppStateToCloud(uid: string, appId: string): Promise<boolean> {
     if (this.syncSuspended || isVmSandboxMode() || !db || !uid) return false;
-    const entry = this.appStateCache.get(appId);
-    if (!entry) return false;
+    const inflight = this.appPushPromises.get(appId);
+    if (inflight) {
+      return inflight;
+    }
     const appPath = `users/${uid}/app_state/${appId}`;
     const ref = doc(db, 'users', uid, 'app_state', appId);
-    const payload = {
-      appId,
-      ownerUid: uid,
-      data: this.sanitizeWidgetAppState(appId, entry.data),
-      updatedAt: Date.now()
-    };
-    try {
-      await setDoc(ref, payload);
-      this.dirtyApps.delete(appId);
-      this.emitQueueChanged();
-      return true;
-    } catch (err: any) {
-      if (this.isPermissionDeniedError(err) && this.loadedApps.has(appId)) {
+
+    const runLoop = async (): Promise<boolean> => {
+      let lastOk = true;
+      while (!this.syncSuspended && !isVmSandboxMode() && db && this.getUid() === uid && this.dirtyApps.has(appId)) {
+        const entry = this.appStateCache.get(appId);
+        if (!entry) break;
+        const seqAtStart = this.appMutationSeq.get(appId) || 0;
+        const now = Date.now();
+        const payload = {
+          appId,
+          ownerUid: uid,
+          data: this.sanitizeWidgetAppState(appId, entry.data),
+          updatedAt: now
+        };
+        entry.updatedAt = now;
         try {
-          await deleteDoc(ref);
           await setDoc(ref, payload);
-          this.dirtyApps.delete(appId);
-          this.emitQueueChanged();
-          return true;
-        } catch (retryErr) {
+          if ((this.appMutationSeq.get(appId) || 0) === seqAtStart) {
+            this.dirtyApps.delete(appId);
+            this.emitQueueChanged();
+          }
+          lastOk = true;
+        } catch (err: any) {
+          lastOk = false;
           try {
-            handleFirestoreError(retryErr, OperationType.WRITE, appPath);
+            handleFirestoreError(err, OperationType.WRITE, appPath);
           } catch { /* logged for diagnostics */ }
-          return false;
+          break;
         }
       }
-      try {
-        handleFirestoreError(err, OperationType.WRITE, appPath);
-      } catch { /* logged for diagnostics */ }
-      return false;
-    }
+      return lastOk;
+    };
+
+    const promise = runLoop().finally(() => {
+      if (this.appPushPromises.get(appId) === promise) {
+        this.appPushPromises.delete(appId);
+      }
+    });
+    this.appPushPromises.set(appId, promise);
+    return promise;
   }
 
   public async fetchAppState<T = any>(appId: string, fallback: T): Promise<T> {
@@ -806,7 +892,23 @@ class UserCloudSyncService {
     this.isSyncingDown = true;
     this.activeUid = uid;
     try {
-      const appIds = [
+      // Stage 1: Critical startup docs needed immediately by Desktop, Files, Widgets, Market & Mail
+      // Load widget_defaults / widget_engine / widget_store BEFORE market_installed so Market events see hydrated widget metadata
+      const criticalAppIds = [
+        'fs_meta',
+        'app_cloud_pending',
+        'widget_defaults',
+        'widget_engine',
+        'widget_store',
+        'market_installed',
+        'workspace_layouts',
+        'mail_meta'
+      ];
+      const startDesktopSeq = this.desktopMutationSeq;
+      const startAppSeqs = new Map<string, number>();
+      criticalAppIds.forEach((id) => startAppSeqs.set(id, this.appMutationSeq.get(id) || 0));
+
+      const secondaryAppIds = [
         'maps',
         'snake',
         'notes_draft',
@@ -815,21 +917,14 @@ class UserCloudSyncService {
         'weather_cache',
         'automate_logs',
         'chat_tombstones',
-        'fs_meta',
-        'app_cloud_pending',
         'app_drafts',
-        'market_installed',
         'voice_memos',
-        'workspace_layouts',
         'clipboard_history',
         'saved_macros',
-        'widget_defaults',
         'storage_prefs',
         'file_tags',
         'market_ratings',
         'habit_journal',
-        'widget_engine',
-        'widget_store',
         'app_uninstall_journal'
       ];
 
@@ -843,11 +938,10 @@ class UserCloudSyncService {
           return null;
         });
 
-      const [prefSnap, desktopSnap, atlasChatSnap, ...appSnaps] = await Promise.all([
+      const [prefSnap, desktopSnap, ...criticalAppSnaps] = await Promise.all([
         readWithLog(`users/${uid}/settings/preferences`, doc(firestore, 'users', uid, 'settings', 'preferences')),
         readWithLog(`users/${uid}/desktop_state/main`, doc(firestore, 'users', uid, 'desktop_state', 'main')),
-        readWithLog(`users/${uid}/app_atlas/chat`, doc(firestore, 'users', uid, 'app_atlas', 'chat')),
-        ...appIds.map((id) => readWithLog(`users/${uid}/app_state/${id}`, doc(firestore, 'users', uid, 'app_state', id)))
+        ...criticalAppIds.map((id) => readWithLog(`users/${uid}/app_state/${id}`, doc(firestore, 'users', uid, 'app_state', id)))
       ]);
 
       if (this.getUid() !== uid) return false;
@@ -878,26 +972,35 @@ class UserCloudSyncService {
         }
       }
 
-      // Populate ALL app_state entries (including widget_defaults, widget_engine, widget_store, market_installed)
-      // BEFORE dispatching CLOUD_DESKTOP_EVENT so widgetManager sees consistent state without racing!
       const updatedAppEvents: Array<{ appId: string; data: any }> = [];
-      appIds.forEach((appId, idx) => {
-        const snap = appSnaps[idx];
-        if (snap) {
-          this.loadedApps.add(appId);
-          if (snap.exists()) {
-            const remote = snap.data();
-            const rTime = Number(remote?.updatedAt || 0);
-            const cur = this.appStateCache.get(appId);
-            if (!this.dirtyApps.has(appId) && (!cur || rTime >= cur.updatedAt)) {
-              const appData = remote?.data ?? {};
-              this.appStateCache.set(appId, { data: appData, updatedAt: rTime });
-              this.dirtyApps.delete(appId);
-              updatedAppEvents.push({ appId, data: appData });
+      const ingestAppSnaps = (
+        ids: string[],
+        snaps: Array<any>,
+        targetEvents: Array<{ appId: string; data: any }>,
+        expectedSeqs?: Map<string, number>
+      ) => {
+        ids.forEach((appId, idx) => {
+          const snap = snaps[idx];
+          if (snap) {
+            this.loadedApps.add(appId);
+            if (snap.exists()) {
+              const remote = snap.data();
+              const rTime = Number(remote?.updatedAt || 0);
+              const cur = this.appStateCache.get(appId);
+              const curSeq = this.appMutationSeq.get(appId) || 0;
+              const startSeq = expectedSeqs ? (expectedSeqs.get(appId) || 0) : curSeq;
+              if (!this.dirtyApps.has(appId) && curSeq === startSeq && (!cur || rTime >= cur.updatedAt)) {
+                const appData = remote?.data ?? {};
+                this.appStateCache.set(appId, { data: appData, updatedAt: rTime });
+                this.dirtyApps.delete(appId);
+                targetEvents.push({ appId, data: appData });
+              }
             }
           }
-        }
-      });
+        });
+      };
+
+      ingestAppSnaps(criticalAppIds, criticalAppSnaps, updatedAppEvents, startAppSeqs);
 
       if (desktopSnap) {
         this.hasLoadedDesktopFromCloud = true;
@@ -910,28 +1013,60 @@ class UserCloudSyncService {
             }
           }
           const rTime = Number(cleanedRemote.updatedAt || 0);
-          if (!this.desktopDirty && rTime >= Number(this.desktopCache.updatedAt || 0)) {
+          if (!this.desktopDirty && this.desktopMutationSeq === startDesktopSeq && rTime >= Number(this.desktopCache.updatedAt || 0)) {
             this.desktopCache = { ...this.desktopCache, ...cleanedRemote };
             this.desktopDirty = false;
           }
-          window.dispatchEvent(new CustomEvent(CLOUD_DESKTOP_EVENT, { detail: { desktop: this.desktopCache } }));
         }
-      }
-
-      if (atlasChatSnap && atlasChatSnap.exists()) {
-        const chatData = atlasChatSnap.data();
-        const rTime = Number(chatData?.updatedAt || 0);
-        if (!this.atlasChatDirty && Array.isArray(chatData?.messages) && rTime >= this.atlasChatUpdatedAt) {
-          this.atlasChatMessages = chatData.messages;
-          this.atlasChatUpdatedAt = rTime;
-          this.atlasChatDirty = false;
-          window.dispatchEvent(new CustomEvent(CLOUD_ATLAS_CHAT_EVENT, { detail: { messages: this.atlasChatMessages } }));
-        }
+        window.dispatchEvent(new CustomEvent(CLOUD_DESKTOP_EVENT, {
+          detail: { desktop: this.desktopCache, exists: desktopSnap.exists() }
+        }));
       }
 
       updatedAppEvents.forEach(({ appId, data }) => {
         window.dispatchEvent(new CustomEvent(CLOUD_APP_STATE_EVENT, { detail: { appId, data } }));
       });
+      window.dispatchEvent(new CustomEvent(CLOUD_CRITICAL_SYNC_EVENT, { detail: { uid } }));
+
+      // Stage 2: Defer secondary app_state & Atlas chat hydration until after critical boot settles
+      const runSecondaryHydration = async () => {
+        if (this.getUid() !== uid || this.syncSuspended || isVmSandboxMode()) return;
+        try {
+          const [atlasChatSnap, ...secondarySnaps] = await Promise.all([
+            readWithLog(`users/${uid}/app_atlas/chat`, doc(firestore, 'users', uid, 'app_atlas', 'chat')),
+            ...secondaryAppIds.map((id) => readWithLog(`users/${uid}/app_state/${id}`, doc(firestore, 'users', uid, 'app_state', id)))
+          ]);
+          if (this.getUid() !== uid) return;
+
+          if (atlasChatSnap && atlasChatSnap.exists()) {
+            const chatData = atlasChatSnap.data();
+            const rTime = Number(chatData?.updatedAt || 0);
+            if (!this.atlasChatDirty && Array.isArray(chatData?.messages) && rTime >= this.atlasChatUpdatedAt) {
+              this.atlasChatMessages = chatData.messages;
+              this.atlasChatUpdatedAt = rTime;
+              this.atlasChatDirty = false;
+              window.dispatchEvent(new CustomEvent(CLOUD_ATLAS_CHAT_EVENT, { detail: { messages: this.atlasChatMessages } }));
+            }
+          }
+
+          const deferredEvents: Array<{ appId: string; data: any }> = [];
+          ingestAppSnaps(secondaryAppIds, secondarySnaps, deferredEvents);
+          deferredEvents.forEach(({ appId, data }) => {
+            window.dispatchEvent(new CustomEvent(CLOUD_APP_STATE_EVENT, { detail: { appId, data } }));
+          });
+        } catch { /* ignore background secondary fetch errors */ }
+      };
+
+      const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => void) | undefined;
+      if (typeof ric === 'function') {
+        ric(() => {
+          void runSecondaryHydration();
+        }, { timeout: 1200 });
+      } else {
+        setTimeout(() => {
+          void runSecondaryHydration();
+        }, 650);
+      }
 
       return true;
     } catch {

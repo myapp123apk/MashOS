@@ -156,9 +156,21 @@
         "permissions": { "type": "object" }
       }
     },
+    "MailMetaData": {
+      "title": "MailMetaData",
+      "description": "Non-secret MashOS Mail sync metadata stored inside app_state/mail_meta (connected account emails, Gmail historyId, seen message IDs, polling preference, signatures). Never stores OAuth tokens or passwords.",
+      "type": "object",
+      "properties": {
+        "accounts": { "type": "array" },
+        "activeAccountId": { "type": "string", "maxLength": 265 },
+        "seenMessageIds": { "type": "array" },
+        "pollingEnabled": { "type": "boolean" },
+        "signatureByAccount": { "type": "object" }
+      }
+    },
     "AppStateDoc": {
       "title": "AppStateDoc",
-      "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, widget_defaults, widget_store, widget_engine, wireless/weather/automate caches)",
+      "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, widget_defaults, widget_store, widget_engine, mail_meta, wireless/weather/automate caches)",
       "type": "object",
       "properties": {
         "appId": { "type": "string", "maxLength": 64 },

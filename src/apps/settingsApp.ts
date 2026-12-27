@@ -16,6 +16,147 @@ import { escapeHTML, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
 import { getVmSandboxOs, isVmSandboxMode } from '../core/vmSandbox.ts';
 import { osConfirm } from '../core/osDialog.ts';
 import { marketService } from '../core/marketService.ts';
+import { MASHOS_MAIL_CHANGED_EVENT, mailService } from '../core/mail/mailService.ts';
+
+const GOOGLE_G_ICON_SVG = `<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/></svg>`;
+
+function buildGoogleAccountInlineHTML(): string {
+  const active = mailService.getActiveAccount();
+  const isConnecting = mailService.connecting;
+  const isConfigured = mailService.isOAuthConfigured();
+
+  if (active && active.connectedInSession) {
+    return `
+      <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+        <span>Google Connected: ${escapeHTML(active.email)}</span>
+      </span>
+      <button type="button" onclick="window.MashSettingsAppCtrl.openMailApp()"
+        class="px-2 py-0.5 rounded-lg bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 text-[10px] font-semibold transition cursor-pointer">
+        Open Mail
+      </button>
+      <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
+        class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-semibold transition cursor-pointer">
+        Disconnect
+      </button>
+    `;
+  }
+
+  if (active && !active.connectedInSession) {
+    return `
+      <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+        <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+        <span>${escapeHTML(active.email)}</span>
+      </span>
+      <button id="settings-connect-google-btn" type="button" onclick="window.MashSettingsAppCtrl.reconnectGoogleAccount()"
+        ${isConnecting ? 'disabled' : ''}
+        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[10px] font-semibold transition cursor-pointer">
+        <span>${isConnecting ? 'Connecting…' : 'Reconnect Google'}</span>
+      </button>
+      <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
+        class="px-2 py-0.5 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-700 text-[10px] font-semibold transition cursor-pointer">
+        Disconnect
+      </button>
+    `;
+  }
+
+  return `
+    <button id="settings-connect-google-btn" type="button" onclick="window.MashSettingsAppCtrl.connectGoogleAccount()"
+      ${isConnecting || !isConfigured ? 'disabled' : ''}
+      class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white hover:bg-gray-50 disabled:opacity-60 text-gray-800 border border-gray-300 shadow-xs text-[10px] font-semibold transition cursor-pointer">
+      ${GOOGLE_G_ICON_SVG}
+      <span>${isConnecting ? 'Connecting…' : isConfigured ? 'Connect Google Account' : 'Google OAuth Unavailable'}</span>
+    </button>
+  `;
+}
+
+function buildGoogleAccountCloudCardHTML(): string {
+  const active = mailService.getActiveAccount();
+  const isConnecting = mailService.connecting;
+  const isConfigured = mailService.isOAuthConfigured();
+  const isConnected = Boolean(active && active.connectedInSession);
+  const needsReconnect = Boolean(active && !active.connectedInSession);
+
+  const statusPill = isConnected
+    ? `<span class="inline-flex items-center space-x-1.5 text-emerald-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>Connected</span></span>`
+    : needsReconnect
+      ? `<span class="inline-flex items-center space-x-1.5 text-amber-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Reconnect Needed</span></span>`
+      : `<span class="inline-flex items-center space-x-1.5 text-gray-500 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-gray-400"></span><span>Not Connected</span></span>`;
+
+  const actionButtons = isConnected
+    ? `
+      <button type="button" onclick="window.MashSettingsAppCtrl.openMailApp()"
+        class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
+        Open Mail
+      </button>
+      <button type="button" onclick="window.MashSettingsAppCtrl.openDriveFolder()"
+        class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 rounded-lg text-xs font-semibold transition cursor-pointer">
+        Open Drive
+      </button>
+      <button type="button" onclick="window.MashSettingsAppCtrl.openMapsApp()"
+        class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 rounded-lg text-xs font-semibold transition cursor-pointer">
+        Open Maps
+      </button>
+      <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
+        class="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+        Disconnect
+      </button>
+    `
+    : needsReconnect
+      ? `
+        <button type="button" onclick="window.MashSettingsAppCtrl.reconnectGoogleAccount()" ${isConnecting ? 'disabled' : ''}
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
+          <span>${isConnecting ? 'Connecting…' : 'Reconnect Google Account'}</span>
+        </button>
+        <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
+          class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+          Disconnect
+        </button>
+      `
+      : `
+        <button type="button" onclick="window.MashSettingsAppCtrl.connectGoogleAccount()" ${isConnecting || !isConfigured ? 'disabled' : ''}
+          class="inline-flex items-center gap-2 px-3.5 py-1.5 bg-white hover:bg-gray-50 disabled:opacity-60 text-gray-800 border border-gray-300 shadow-xs rounded-lg text-xs font-semibold transition cursor-pointer">
+          ${GOOGLE_G_ICON_SVG}
+          <span>${isConnecting ? 'Connecting…' : isConfigured ? 'Connect Google Account' : 'Google OAuth Unavailable'}</span>
+        </button>
+        <button type="button" onclick="window.MashSettingsAppCtrl.openMapsApp()"
+          class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 rounded-lg text-xs font-semibold transition cursor-pointer">
+          Open Maps
+        </button>
+      `;
+
+  return `
+    <div class="font-semibold text-gray-800 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        ${GOOGLE_G_ICON_SVG}
+        <span>Connected Google Account</span>
+      </div>
+      ${statusPill}
+    </div>
+    ${active ? `
+      <div class="flex items-center gap-2.5 p-2.5 bg-white border border-gray-200 rounded-lg">
+        <div class="w-8 h-8 rounded-full bg-blue-100 text-blue-700 font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
+          ${active.picture && isSafeImageUrl(active.picture)
+            ? `<img src="${escapeHTML(active.picture)}" class="w-full h-full object-cover" alt="" />`
+            : escapeHTML((active.displayName || active.email).slice(0, 1).toUpperCase())}
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-gray-900 text-xs truncate">${escapeHTML(active.displayName || active.email)}</div>
+          <div class="text-[11px] text-gray-500 truncate">${escapeHTML(active.email)}</div>
+        </div>
+      </div>
+    ` : ''}
+    <p class="text-gray-600 text-xs leading-relaxed">
+      Connecting your Google account unlocks your real Gmail inbox and sending in <strong>Mail</strong>, plus your <strong>Drive</strong> folder in <strong>Files</strong>.
+      <strong>Maps</strong> works automatically with Google Maps Platform and does not require signing in to Google.
+      Access tokens stay strictly in memory for this session.
+    </p>
+    <div class="pt-1 flex flex-wrap items-center gap-2">
+      ${actionButtons}
+    </div>
+    <div id="settings-google-cloud-feedback" class="hidden mt-1 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border"></div>
+  `;
+}
 
 let activeCleanupTab: 'files' | 'apps' = 'files';
 
@@ -226,7 +367,6 @@ export const settingsApp: AppDefinition = {
     const isCloudActive = !inVm && Boolean(auth?.currentUser && user.uid !== 'guest');
     const authEmail = inVm ? '' : (auth?.currentUser?.email || user.email || '').trim().toLowerCase();
     const isRealEmail = !inVm && Boolean(authEmail && isStrictEmailAddress(authEmail));
-    const isEmailVerified = isCloudActive && isRealEmail && authManager.isFirebaseEmailVerified();
     const safePhoto = !inVm && user.photoURL && isSafeImageUrl(user.photoURL) ? user.photoURL : '';
     const metrics = filesystem.getTotalStorageMetrics();
 
@@ -329,33 +469,16 @@ export const settingsApp: AppDefinition = {
                     <i data-lucide="${isCloudActive ? 'shield-check' : 'hard-drive'}" class="w-3.5 h-3.5"></i>
                     <span>${isCloudActive ? 'Firebase Cloud Auth Active' : 'Local Guest Mode'}</span>
                   </span>
-                  ${isCloudActive && isRealEmail ? `
-                    <span id="settings-email-verify-controls" class="inline-flex flex-wrap items-center gap-1.5">
-                      ${isEmailVerified ? `
-                        <span id="settings-email-verify-badge" class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
-                          <i data-lucide="badge-check" class="w-3 h-3"></i>
-                          <span>✓ Email Verified</span>
-                        </span>
-                      ` : `
-                        <span id="settings-email-verify-badge" class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
-                          Unverified (Optional)
-                        </span>
-                        <button id="settings-verify-email-btn" type="button" onclick="window.MashSettingsAppCtrl.verifyEmailOnce()"
-                          class="px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold transition cursor-pointer">
-                          Verify Email
-                        </button>
-                        <button id="settings-check-verify-btn" type="button" onclick="window.MashSettingsAppCtrl.checkOptionalEmailVerification()"
-                          class="px-2 py-0.5 rounded-lg bg-gray-200 hover:bg-gray-300 text-gray-800 text-[10px] font-semibold transition cursor-pointer">
-                          Check Status
-                        </button>
-                      `}
+                  ${!inVm ? `
+                    <span id="settings-google-account-controls" class="inline-flex flex-wrap items-center gap-1.5">
+                      ${buildGoogleAccountInlineHTML()}
                     </span>
                   ` : ''}
                   ${isRealEmail
                     ? `<button type="button" onclick="window.MashSettingsAppCtrl.sendPasswordReset()" class="text-[10px] text-indigo-600 hover:underline font-semibold cursor-pointer">Reset Password</button>`
                     : ''}
                 </div>
-                <div id="settings-email-verify-feedback" class="hidden mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border"></div>
+                <div id="settings-google-account-feedback" class="hidden mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border"></div>
               </div>
             </div>
 
@@ -961,6 +1084,12 @@ export const settingsApp: AppDefinition = {
                   <span class="font-mono font-medium text-gray-800">Firebase Auth & Firestore</span>
                 </div>
               </div>
+
+              ${!inVm ? `
+                <div id="settings-google-cloud-card" class="p-4 bg-gray-50 border rounded-xl space-y-3">
+                  ${buildGoogleAccountCloudCardHTML()}
+                </div>
+              ` : ''}
             </div>
           </div>
 
@@ -1757,89 +1886,103 @@ export const settingsApp: AppDefinition = {
         reader.readAsDataURL(file);
       },
 
-      setEmailVerifyFeedback(tone: 'success' | 'info' | 'error', msg: string) {
-        const el = document.getElementById('settings-email-verify-feedback');
-        if (!el) return;
-        if (!msg) {
-          el.textContent = '';
-          el.classList.add('hidden');
-          return;
-        }
-        el.className = `mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
+      setGoogleAccountFeedback(tone: 'success' | 'info' | 'error', msg: string) {
+        const cls = `mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
           tone === 'success'
             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
             : tone === 'error'
               ? 'bg-rose-50 border-rose-200 text-rose-800'
               : 'bg-sky-50 border-sky-200 text-sky-800'
         }`;
-        el.textContent = msg;
-        el.classList.remove('hidden');
-      },
-
-      markEmailVerifiedInUI() {
-        const controls = document.getElementById('settings-email-verify-controls');
-        if (controls) {
-          controls.innerHTML = `
-            <span id="settings-email-verify-badge" class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-semibold">
-              <i data-lucide="badge-check" class="w-3 h-3"></i>
-              <span>✓ Email Verified</span>
-            </span>
-          `;
-          refreshIcons(controls);
+        for (const id of ['settings-google-account-feedback', 'settings-google-cloud-feedback']) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          if (!msg) {
+            el.textContent = '';
+            el.classList.add('hidden');
+          } else {
+            el.className = cls;
+            el.textContent = msg;
+            el.classList.remove('hidden');
+          }
         }
       },
 
-      async verifyEmailOnce() {
-        const btn = document.getElementById('settings-verify-email-btn') as HTMLButtonElement | null;
-        const email = auth?.currentUser?.email || '';
-        if (!email || !isStrictEmailAddress(email)) {
-          this.setEmailVerifyFeedback('error', 'Sign in with a valid personal email address to verify your email.');
+      refreshGoogleAccountUI() {
+        const inlineEl = document.getElementById('settings-google-account-controls');
+        if (inlineEl) {
+          inlineEl.innerHTML = buildGoogleAccountInlineHTML();
+          refreshIcons(inlineEl);
+        }
+        const cardEl = document.getElementById('settings-google-cloud-card');
+        if (cardEl) {
+          cardEl.innerHTML = buildGoogleAccountCloudCardHTML();
+          refreshIcons(cardEl);
+        }
+      },
+
+      async connectGoogleAccount() {
+        if (isVmSandboxMode()) {
+          this.setGoogleAccountFeedback('error', 'Google Account connection is disabled inside isolated Guest VM frames.');
           return;
         }
-        if (btn) btn.disabled = true;
-        try {
-          await authManager.sendOptionalVerificationEmail();
-          if (authManager.isFirebaseEmailVerified()) {
-            this.markEmailVerifiedInUI();
-            this.setEmailVerifyFeedback('success', `${email} is verified.`);
-            (window as any).MashCore?.notifications?.add('Email Verified', `${email} has been verified.`, 'success');
-            return;
-          }
-          this.setEmailVerifyFeedback(
-            'success',
-            `Verification link sent to ${email}. Open the link in your inbox, then return here or click Check Status.`
-          );
-          (window as any).MashCore?.notifications?.add(
-            'Verification Email Sent',
-            `Firebase sent a verification link to ${email}.`,
-            'success'
-          );
-        } catch (err: any) {
-          this.setEmailVerifyFeedback('error', err?.message || 'Could not send Firebase verification email.');
-        } finally {
-          if (btn) btn.disabled = false;
+        if (!mailService.isOAuthConfigured()) {
+          this.setGoogleAccountFeedback('error', 'Google OAuth is not configured for this workspace.');
+          return;
+        }
+        this.setGoogleAccountFeedback('info', 'Opening Google sign-in…');
+        const loginHint = (auth?.currentUser?.email || authManager.getCurrentUser()?.email || '').trim();
+        const ok = await mailService.connectGmailAccount(isStrictEmailAddress(loginHint) ? loginHint : undefined);
+        this.refreshGoogleAccountUI();
+        if (ok) {
+          const acc = mailService.getActiveAccount();
+          this.setGoogleAccountFeedback('success', `Connected ${acc?.email || 'Google account'}. Mail is ready to use.`);
+        } else if (mailService.error) {
+          this.setGoogleAccountFeedback('error', mailService.error);
+        } else {
+          this.setGoogleAccountFeedback('info', 'Google connection was canceled.');
         }
       },
 
-      async checkOptionalEmailVerification(silent = false) {
-        const btn = document.getElementById('settings-check-verify-btn') as HTMLButtonElement | null;
-        if (btn) btn.disabled = true;
-        try {
-          const verified = await authManager.refreshOptionalEmailVerification();
-          if (verified) {
-            this.markEmailVerifiedInUI();
-            this.setEmailVerifyFeedback('success', 'Your email address is now verified!');
-            (window as any).MashCore?.notifications?.add('Email Verified', 'Your account email is verified.', 'success');
-          } else if (!silent) {
-            this.setEmailVerifyFeedback('info', 'Still unverified — click the link in your email inbox, then click Check Status.');
-          }
-        } catch (err: any) {
-          if (!silent) {
-            this.setEmailVerifyFeedback('error', err?.message || 'Could not check verification status.');
-          }
-        } finally {
-          if (btn) btn.disabled = false;
+      async reconnectGoogleAccount() {
+        if (isVmSandboxMode()) return;
+        this.setGoogleAccountFeedback('info', 'Reconnecting your Google account…');
+        const ok = await mailService.reconnectActiveAccount();
+        this.refreshGoogleAccountUI();
+        if (ok) {
+          const acc = mailService.getActiveAccount();
+          this.setGoogleAccountFeedback('success', `Reconnected ${acc?.email || 'Google account'}.`);
+        } else if (mailService.error) {
+          this.setGoogleAccountFeedback('error', mailService.error);
         }
+      },
+
+      async disconnectGoogleAccount() {
+        const active = mailService.getActiveAccount();
+        if (!active) return;
+        const confirmed = await osConfirm({
+          title: 'Disconnect Google Account',
+          message: `Disconnect ${active.email} from MashOS? You can reconnect it anytime in Settings or Mail.`,
+          confirmText: 'Disconnect',
+          danger: true
+        });
+        if (!confirmed) return;
+        await mailService.disconnectAccount(active.id);
+        this.refreshGoogleAccountUI();
+        this.setGoogleAccountFeedback('info', `Disconnected ${active.email}.`);
+      },
+
+      openMailApp() {
+        (window as any).MashCore?.apps?.open?.('mail');
+      },
+
+      openDriveFolder() {
+        (window as any).MashCore?.apps?.open?.('files');
+        setTimeout(() => (window as any).MashFilesUI?.openDriveRoot?.(), 60);
+      },
+
+      openMapsApp() {
+        (window as any).MashCore?.apps?.open?.('maps');
       },
 
       async sendPasswordReset() {
@@ -2178,21 +2321,20 @@ export const settingsApp: AppDefinition = {
       }
     };
 
-    const existingFocusHandler = (window as any).__mashSettingsFocusVerifyHandler;
-    if (existingFocusHandler) {
-      window.removeEventListener('focus', existingFocusHandler);
+    const existingMailHandler = (window as any).__mashSettingsMailChangedHandler;
+    if (existingMailHandler) {
+      window.removeEventListener(MASHOS_MAIL_CHANGED_EVENT, existingMailHandler);
     }
-    const focusHandler = () => {
+    const mailHandler = () => {
       if (
-        document.getElementById('settings-verify-email-btn') &&
-        auth?.currentUser &&
-        !authManager.isFirebaseEmailVerified()
+        document.getElementById('settings-google-account-controls') ||
+        document.getElementById('settings-google-cloud-card')
       ) {
-        void (window as any).MashSettingsAppCtrl?.checkOptionalEmailVerification?.(true);
+        (window as any).MashSettingsAppCtrl?.refreshGoogleAccountUI?.();
       }
     };
-    (window as any).__mashSettingsFocusVerifyHandler = focusHandler;
-    window.addEventListener('focus', focusHandler);
+    (window as any).__mashSettingsMailChangedHandler = mailHandler;
+    window.addEventListener(MASHOS_MAIL_CHANGED_EVENT, mailHandler);
 
     const existingStorageHandler = (window as any).__mashSettingsStorageHandler;
     if (existingStorageHandler) {

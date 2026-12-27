@@ -7,12 +7,36 @@ import type { SystemNotification } from './types.ts';
 import { escapeHTML, refreshIcons } from './utils.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 import { appChangeTracker } from './appChangeTracker.ts';
+import { toast } from './toast.ts';
+
+export type NotificationChannel = 'auto' | 'toast' | 'notification';
 
 export interface NotificationAddOptions {
   appId?: string;
   silent?: boolean;
   persistent?: boolean;
   tag?: string;
+  channel?: NotificationChannel;
+  duration?: number;
+}
+
+const TRANSIENT_INFO_PATTERN = /\b(complete|completed|finished|done|saved|copied|deleted|removed|restored|updated|changed|applied|switched|created|uploaded|downloaded|exported|imported|installed|uninstalled|connected|disconnected|revoked|captured|empty|started|stopped|cleared|reset|synced|ready|opened|inserted|placed|drafted|blocked|turned off|install from market|shortcut|no open windows|open at least)\b/i;
+
+const PERSISTENT_ALERT_PATTERN = /\b(new message|new email|new emails|pairing request|file received|real-time notification)\b/i;
+
+function shouldRouteToToast(
+  title: string,
+  message: string,
+  type: 'info' | 'success' | 'warning' | 'error'
+): boolean {
+  if (type === 'error' || type === 'success' || type === 'warning') {
+    return true;
+  }
+  const combined = `${title} ${message}`;
+  if (PERSISTENT_ALERT_PATTERN.test(combined)) {
+    return false;
+  }
+  return TRANSIENT_INFO_PATTERN.test(combined);
 }
 
 const DEFAULT_MANAGED_APPS: Array<{ id: string; label: string }> = [
@@ -151,6 +175,16 @@ export class NotificationManager {
       return;
     }
 
+    const channel = options?.channel || 'auto';
+    if (channel === 'toast' || (channel === 'auto' && shouldRouteToToast(title, message, type))) {
+      toast.show(title, message, type, {
+        appId,
+        tag: options?.tag,
+        duration: options?.duration
+      });
+      return;
+    }
+
     // Deduplicate identical notifications or identical tags within 3 seconds
     const now = Date.now();
     if (options?.tag) {
@@ -199,12 +233,14 @@ export class NotificationManager {
     appId?: string;
     silent?: boolean;
     tag?: string;
+    channel?: NotificationChannel;
   }) {
     const t = opt.type === 'system' ? 'info' : (opt.type || 'info');
     this.add(opt.title, opt.message, t, {
       appId: opt.appId,
       silent: opt.silent,
-      tag: opt.tag
+      tag: opt.tag,
+      channel: opt.channel
     });
   }
 
@@ -490,13 +526,13 @@ export class NotificationManager {
     const title = 'MashOS Real-Time Notification';
     const body = 'Notifications are active and ready across MashOS apps.';
     if (isVmSandboxMode()) {
-      this.add(title, body, 'info', { appId: 'settings', persistent: false, tag: `test_${Date.now()}` });
+      this.add(title, body, 'info', { appId: 'settings', persistent: false, channel: 'notification', tag: `test_${Date.now()}` });
       return { deliveredWebPush: false, message: 'Sent local VM notification.' };
     }
 
     if (tauriBridge.isTauri()) {
       const perm = await this.requestDesktopPermission();
-      this.add(title, body, 'info', { appId: 'settings', tag: `test_${Date.now()}` });
+      this.add(title, body, 'info', { appId: 'settings', channel: 'notification', tag: `test_${Date.now()}` });
       return {
         deliveredWebPush: false,
         message: perm === 'granted'
@@ -505,7 +541,7 @@ export class NotificationManager {
       };
     }
 
-    this.add(title, body, 'info', { appId: 'settings', tag: `test_${Date.now()}` });
+    this.add(title, body, 'info', { appId: 'settings', channel: 'notification', tag: `test_${Date.now()}` });
 
     const user = auth?.currentUser;
     if (user) {

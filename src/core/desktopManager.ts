@@ -24,9 +24,16 @@ export const DEFAULT_SYSTEM_SHORTCUT_IDS = [
   'files',
   'maps',
   'chat',
+  'mail',
   'docs',
   'virtualos',
-  'marvelcardforge'
+  'marvelcardforge',
+  'chatgpt',
+  'gemini',
+  'claude',
+  'grok',
+  'deepseek',
+  'metaai'
 ] as const;
 
 export const DEFAULT_APP_BG_MAP: Record<string, string> = {
@@ -34,6 +41,7 @@ export const DEFAULT_APP_BG_MAP: Record<string, string> = {
   files: 'bg-amber-600/85',
   maps: 'bg-emerald-600/85',
   chat: 'bg-amber-500/90',
+  mail: 'bg-blue-600/90',
   docs: 'bg-sky-600/85',
   spreadsheets: 'bg-emerald-600/90',
   slides: 'bg-rose-600/90',
@@ -75,7 +83,13 @@ export const DEFAULT_APP_BG_MAP: Record<string, string> = {
   widgets_store: 'bg-violet-600/90',
   camera: 'bg-emerald-600/90',
   mashscript: 'bg-teal-600/90',
-  mashscriptlearn: 'bg-emerald-600/90'
+  mashscriptlearn: 'bg-emerald-600/90',
+  chatgpt: 'bg-emerald-700/95',
+  gemini: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500',
+  claude: 'bg-orange-700/95',
+  grok: 'bg-neutral-900/95',
+  deepseek: 'bg-blue-700/95',
+  metaai: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600'
 };
 
 const ICON_GALLERY_CHOICES = [

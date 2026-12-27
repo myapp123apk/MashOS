@@ -459,7 +459,7 @@ class WirelessService {
             transport: 'tab'
           });
         }
-        notifications.add('Wireless Pairing Request', `${msg.fromDeviceName} wants to pair (Code: ${msg.code}).`, 'info', { appId: 'wireless' });
+        notifications.add('Wireless Pairing Request', `${msg.fromDeviceName} wants to pair (Code: ${msg.code}).`, 'info', { appId: 'wireless', channel: 'notification' });
         this.emit();
       } else if (msg.type === 'pair_response') {
         const expected = this.pendingOutgoingTabPairs.get(msg.fromPeerId);
@@ -592,7 +592,7 @@ class WirelessService {
               transport: 'ws'
             });
           }
-          notifications.add('Wireless Pairing Request', `${msg.fromDisplayName || msg.fromDeviceName} wants to pair (Code: ${msg.code}).`, 'info', { appId: 'wireless' });
+          notifications.add('Wireless Pairing Request', `${msg.fromDisplayName || msg.fromDeviceName} wants to pair (Code: ${msg.code}).`, 'info', { appId: 'wireless', channel: 'notification' });
           this.emit();
         } else if (msg.type === 'pair_established') {
           this.outgoingCodeInfo = null;
@@ -859,7 +859,7 @@ class WirelessService {
         'Wireless Pairing Request',
         `${fromDisplayName || fromDeviceName} wants to pair (Code: ${code}).`,
         'info',
-        { appId: 'wireless' }
+        { appId: 'wireless', channel: 'notification' }
       );
       this.emit();
     } else if (type === 'pair_response') {
@@ -1298,7 +1298,7 @@ class WirelessService {
       'Wireless File Received',
       `Received "${buf.filename}" (${formatWirelessSize(buf.size)}) from ${buf.peerName}.`,
       'success',
-      { appId: 'wireless', tag: `wl_rx_${transferId}` }
+      { appId: 'wireless', tag: `wl_rx_${transferId}`, channel: 'notification' }
     );
   }
 

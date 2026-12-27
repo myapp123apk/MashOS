@@ -1032,6 +1032,10 @@ export function parseMashScript(source: string): MashScriptParseResult {
       if (t2 === 'resizable') { pushNode({ kind: 'window_resizable', line, props: { value: t3 !== 'false' } }); continue; }
       if (t2 === 'draggable') { pushNode({ kind: 'window_draggable', line, props: { value: t3 !== 'false' } }); continue; }
       if (t2 === 'fullscreen') { pushNode({ kind: 'window_fullscreen', line, props: { value: t3 !== 'false' } }); continue; }
+      if (t2 === 'padding') { pushNode({ kind: 'window_padding', line, props: { value: sanitizeNumberRange(tokens[3], 0, 80, 16) } }); continue; }
+      if (t2 === 'gap' || t2 === 'spacing') { pushNode({ kind: 'window_gap', line, props: { value: sanitizeNumberRange(tokens[3], 0, 60, 10) } }); continue; }
+      if (t2 === 'radius') { pushNode({ kind: 'window_radius', line, props: { value: sanitizeNumberRange(tokens[3], 0, 999, 8) } }); continue; }
+      if (t2 === 'font') { pushNode({ kind: 'window_font', line, props: { value: unquote(tokens.slice(3).join(' ')) } }); continue; }
     }
 
     // --- 3. Layout Blocks ---
@@ -1885,7 +1889,7 @@ export function parseMashScript(source: string): MashScriptParseResult {
       const intoIdx = lower.indexOf('into');
       const toIdx = lower.indexOf('to');
       const rawVal = tokens.slice(2, toIdx >= 0 ? toIdx : (intoIdx >= 0 ? intoIdx : 3)).join(' ');
-      pushNode({ kind: t1 === 'text' ? 'convert_number' : 'convert_text', line, props: { expr: rawVal, target: intoIdx >= 0 ? unquote(tokens[intoIdx + 1]) : 'converted' } });
+      pushNode({ kind: t1 === 'text' ? 'convert_text' : 'convert_number', line, props: { expr: rawVal, target: intoIdx >= 0 ? unquote(tokens[intoIdx + 1]) : 'converted' } });
       continue;
     }
     if (t0 === 'clear' && t1 === 'list') { pushNode({ kind: 'list_clear', line, props: { listId: unquote(tokens[2]) } }); continue; }
@@ -1923,11 +1927,25 @@ export function parseMashScript(source: string): MashScriptParseResult {
       if (t1 === 'element' && t2 === 'size') { pushNode({ kind: 'style', line, props: { target: unquote(tokens[3]), prop: 'element_size', value: `${tokens[4] || 'auto'} ${tokens[5] || 'auto'}` } }); continue; }
       if (t1 === 'element' && t2 === 'spacing') { pushNode({ kind: 'style', line, props: { target: unquote(tokens[3]), prop: 'gap', value: unquote(tokens[4] || '10') } }); continue; }
 
+      // set size W H shorthand (resizes window if before UI elements, else resizes last element)
+      if (t1 === 'size' && tokens.length === 4 && /^(\d+(?:px|%|rem|em|vw|vh)?|auto|full)$/i.test(tokens[2]) && /^(\d+(?:px|%|rem|em|vw|vh)?|auto|full)$/i.test(tokens[3])) {
+        const hasUi = rootAst.some((n) => !n.kind.startsWith('window_') && n.kind !== 'set_app_meta' && n.kind !== 'perm_op' && n.kind !== 'set_var' && n.kind !== 'set_const');
+        if (!hasUi && stack.length === 0 && /^\d+$/.test(tokens[2]) && /^\d+$/.test(tokens[3])) {
+          const w = sanitizeNumberRange(tokens[2], 260, 1280, width);
+          const h = sanitizeNumberRange(tokens[3], 180, 900, height);
+          width = w; height = h;
+          pushNode({ kind: 'window_size', line, props: { width: w, height: h } });
+        } else {
+          pushNode({ kind: 'style', line, props: { target: undefined, prop: 'element_size', value: `${tokens[2]} ${tokens[3]}` } });
+        }
+        continue;
+      }
+
       // Multi-word styling props on global or targeted element
       const joined = lower.join(' ');
       if (/^set padding\s+/.test(joined) && tokens.length === 3) { pushNode({ kind: 'window_padding', line, props: { value: sanitizeNumberRange(tokens[2], 0, 80, 16) } }); continue; }
       if (/^set gap\s+/.test(joined) && tokens.length === 3) { pushNode({ kind: 'window_gap', line, props: { value: sanitizeNumberRange(tokens[2], 0, 60, 10) } }); continue; }
-      if (/^set radius\s+/.test(joined) && tokens.length === 3) { pushNode({ kind: 'window_radius', line, props: { value: sanitizeNumberRange(tokens[2], 0, 32, 8) } }); continue; }
+      if (/^set radius\s+/.test(joined) && tokens.length === 3) { pushNode({ kind: 'window_radius', line, props: { value: sanitizeNumberRange(tokens[2], 0, 999, 8) } }); continue; }
       if (/^set font\s+/.test(joined) && t2 !== 'size' && tokens.length === 3) { pushNode({ kind: 'window_font', line, props: { value: unquote(tokens[2]) } }); continue; }
 
       // set target text "..." / set target max N
@@ -2232,13 +2250,24 @@ export function mountMashScriptInto(
         break;
       }
       case 'font': el.style.fontFamily = v.replace(/[^a-zA-Z0-9,\-\s"']/g, ''); break;
-      case 'size': el.style.fontSize = `${sanitizeNumberRange(v, 10, 64, 14)}px`; break;
+      case 'size': {
+        const parts = v.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) {
+          const [w, h] = parts;
+          const norm = (dim: string) => dim === 'full' ? '100%' : dim === 'auto' ? 'auto' : /^\d+$/.test(dim) ? `${dim}px` : dim;
+          el.style.width = norm(w);
+          el.style.height = norm(h);
+        } else {
+          el.style.fontSize = `${sanitizeNumberRange(v, 10, 128, 14)}px`;
+        }
+        break;
+      }
       case 'bold': el.style.fontWeight = v === 'false' ? '400' : '700'; break;
       case 'italic': el.style.fontStyle = v === 'false' ? 'normal' : 'italic'; break;
       case 'underline': el.style.textDecoration = v === 'false' ? 'none' : 'underline'; break;
       case 'border': el.style.border = v.replace(/[;<>]/g, ''); break;
       case 'border_color': { const c = sanitizeColor(v); if (c) el.style.borderColor = c; break; }
-      case 'radius': el.style.borderRadius = `${sanitizeNumberRange(v, 0, 40, 8)}px`; break;
+      case 'radius': el.style.borderRadius = `${sanitizeNumberRange(v, 0, 999, 8)}px`; break;
       case 'shadow': el.style.boxShadow = v.replace(/[;<>]/g, ''); break;
       case 'opacity': el.style.opacity = String(Math.max(0, Math.min(1, Number(v) || 1))); break;
       case 'transparency': el.style.opacity = String(Math.max(0, Math.min(1, 1 - (Number(v) || 0)))); break;
@@ -2253,9 +2282,10 @@ export function mountMashScriptInto(
       case 'width': el.style.width = v === 'full' ? '100%' : v === 'auto' ? 'auto' : /^\d+$/.test(v) ? `${v}px` : v; break;
       case 'height': el.style.height = v === 'full' ? '100%' : v === 'auto' ? 'auto' : /^\d+$/.test(v) ? `${v}px` : v; break;
       case 'element_size': {
-        const [w, h] = v.split(/\s+/);
-        if (w) el.style.width = /^\d+$/.test(w) ? `${w}px` : w;
-        if (h) el.style.height = /^\d+$/.test(h) ? `${h}px` : h;
+        const [w, h] = v.split(/\s+/).filter(Boolean);
+        const norm = (dim: string) => dim === 'full' ? '100%' : dim === 'auto' ? 'auto' : /^\d+$/.test(dim) ? `${dim}px` : dim;
+        if (w) el.style.width = norm(w);
+        if (h) el.style.height = norm(h);
         break;
       }
       case 'position': if (['relative', 'absolute', 'static', 'sticky'].includes(v)) el.style.position = v; break;
@@ -3067,9 +3097,11 @@ export function mountMashScriptInto(
         }
         case 'convert_text':
           assignVar(node.props.target, Number(evalExpression(String(node.props.expr), vars)) || 0);
+          refreshBindings();
           break;
         case 'convert_number':
           assignVar(node.props.target, String(evalExpression(String(node.props.expr), vars) ?? ''));
+          refreshBindings();
           break;
         case 'append_var':
           assignVar(node.props.target, `${vars[node.props.target] ?? ''}${interpolateVars(String(node.props.expr || ''), vars)}`);
@@ -3097,12 +3129,14 @@ export function mountMashScriptInto(
             : node.props.fn === 'abs' ? Math.abs(v)
             : Math.round(v);
           assignVar(node.props.target, res);
+          refreshBindings();
           break;
         }
         case 'math_pair': {
           const a = Number(evalExpression(String(node.props.a), vars)) || 0;
           const b = Number(evalExpression(String(node.props.b), vars)) || 0;
           assignVar(node.props.target, node.props.fn === 'min' ? Math.min(a, b) : Math.max(a, b));
+          refreshBindings();
           break;
         }
         case 'math_calc': {
@@ -3119,12 +3153,14 @@ export function mountMashScriptInto(
           } else if (fn === 'power') {
             assignVar(node.props.target, Math.pow(Number(evalExpression(String(node.props.a), vars)) || 0, Number(evalExpression(String(node.props.b), vars)) || 0));
           }
+          refreshBindings();
           break;
         }
         case 'random_var': {
           const lo = Number(evalExpression(String(node.props.min), vars)) || 0;
           const hi = Number(evalExpression(String(node.props.max), vars)) || 100;
           assignVar(node.props.target, Math.floor(Math.random() * (hi - lo + 1)) + lo);
+          refreshBindings();
           break;
         }
 
@@ -3268,13 +3304,16 @@ export function mountMashScriptInto(
           const b = evalExpression(String(node.props.b), vars);
           const cmp = Number(a) > Number(b) ? 1 : Number(a) < Number(b) ? -1 : (String(a) === String(b) ? 0 : 1);
           assignVar(node.props.target, cmp);
+          refreshBindings();
           break;
         }
         case 'check_condition':
           assignVar(node.props.target, Boolean(evalExpression(String(node.props.condition), vars)));
+          refreshBindings();
           break;
         case 'calc_expr':
           assignVar(node.props.target, evalExpression(String(node.props.expr), vars));
+          refreshBindings();
           break;
         case 'try_catch': {
           try {

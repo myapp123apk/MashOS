@@ -7,7 +7,7 @@
 import QRCode from 'qrcode';
 import { weatherService } from './weatherService.ts';
 import { escapeHTML, refreshIcons } from './utils.ts';
-import { CLOUD_APP_STATE_EVENT, CLOUD_DESKTOP_EVENT, userCloudSync } from './userCloudSync.ts';
+import { CLOUD_APP_STATE_EVENT, CLOUD_CRITICAL_SYNC_EVENT, CLOUD_DESKTOP_EVENT, userCloudSync } from './userCloudSync.ts';
 import { desktopManager } from './desktopManager.ts';
 import { addSyncedContact, getSyncedContactsList, syncContactsFromCloudNow } from '../apps/contactsApp.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
@@ -213,21 +213,34 @@ export class DesktopWidgetManager {
       ...(Array.isArray(defaultsState?.deletedIds) ? defaultsState.deletedIds : [])
     ]);
     this.deletedWidgetIds = Array.from(mergedDeleted).slice(-MAX_DELETED_TOMBSTONES);
-    this.systemWidgetDismissed = Boolean(
-      snap?.dismissedDefaults?.system_status ||
-        desktopState?.dismissedDefaultWidgets?.system_status ||
-        defaultsState?.systemStatusDismissed
-    );
-    this.atlasWidgetDismissed = Boolean(
-      snap?.dismissedDefaults?.atlas_quick_chat ||
-        desktopState?.dismissedDefaultWidgets?.atlas_quick_chat ||
-        defaultsState?.atlasQuickChatDismissed
-    );
-    this.layoutUpdatedAt = Math.max(
-      this.layoutUpdatedAt || 0,
-      Number(snap?.layoutUpdatedAt || 0),
+
+    const snapTime = Number(snap?.layoutUpdatedAt || 0);
+    const cloudMetaTime = Math.max(
       Number(desktopState?.widgetLayoutUpdatedAt || 0),
       Number(defaultsState?.layoutUpdatedAt || 0)
+    );
+    const cloudSystemDismissed = Boolean(
+      desktopState?.dismissedDefaultWidgets?.system_status || defaultsState?.systemStatusDismissed
+    );
+    const cloudAtlasDismissed = Boolean(
+      desktopState?.dismissedDefaultWidgets?.atlas_quick_chat || defaultsState?.atlasQuickChatDismissed
+    );
+
+    if (snap && snapTime > cloudMetaTime) {
+      this.systemWidgetDismissed = Boolean(snap.dismissedDefaults?.system_status);
+      this.atlasWidgetDismissed = Boolean(snap.dismissedDefaults?.atlas_quick_chat);
+    } else if (cloudMetaTime > 0) {
+      this.systemWidgetDismissed = cloudSystemDismissed;
+      this.atlasWidgetDismissed = cloudAtlasDismissed;
+    } else {
+      this.systemWidgetDismissed = Boolean(snap?.dismissedDefaults?.system_status || cloudSystemDismissed);
+      this.atlasWidgetDismissed = Boolean(snap?.dismissedDefaults?.atlas_quick_chat || cloudAtlasDismissed);
+    }
+
+    this.layoutUpdatedAt = Math.max(
+      this.layoutUpdatedAt || 0,
+      snapTime,
+      cloudMetaTime
     );
     if (this.systemWidgetDismissed || defaultsState?.systemStatusSeeded) {
       this.localSysWidgetSeededGuest = true;
@@ -383,12 +396,27 @@ export class DesktopWidgetManager {
         this.emitChanged();
       });
 
+      window.addEventListener(CLOUD_CRITICAL_SYNC_EVENT, () => {
+        this.hydrateMetaFromStorage();
+        this.loadEngineConfig();
+        this.loadInstalledStoreWidgets();
+        this.loadWidgetsForActiveMonitor();
+        this.syncWidgetsStoreLifecycle();
+        this.ensureDefaultSystemStatusWidget();
+        this.syncAtlasWidgetLifecycle(false);
+        this.renderAll();
+        this.setupAutoRefreshTimer();
+        this.startCpuJitterSampler();
+        this.emitChanged();
+      });
+
       window.addEventListener(CLOUD_APP_STATE_EVENT, (ev: Event) => {
         const appId = (ev as CustomEvent)?.detail?.appId;
         if (appId === DEFAULTS_CLOUD_APP_ID) {
           this.hydrateMetaFromStorage();
           this.loadWidgetsForActiveMonitor();
           this.ensureDefaultSystemStatusWidget();
+          this.syncAtlasWidgetLifecycle(false);
           this.renderAll();
         } else if (appId === ENGINE_CLOUD_APP_ID) {
           this.hydrateMetaFromStorage();
@@ -405,13 +433,13 @@ export class DesktopWidgetManager {
           this.emitChanged();
         } else if (appId === 'market_installed') {
           this.syncWidgetsStoreLifecycle();
-          this.syncAtlasWidgetLifecycle(true);
+          this.syncAtlasWidgetLifecycle(false);
         }
       });
 
       window.addEventListener(MARKET_CHANGED_EVENT, () => {
         this.syncWidgetsStoreLifecycle();
-        this.syncAtlasWidgetLifecycle(true);
+        this.syncAtlasWidgetLifecycle(false);
       });
 
       window.addEventListener('online', () => this.tickAllLiveWidgets());
@@ -527,11 +555,27 @@ export class DesktopWidgetManager {
         ? raw.activeMonitorId
         : monitors[0].id;
 
-    const rawLayouts = raw?.monitorLayouts && typeof raw.monitorLayouts === 'object' ? raw.monitorLayouts : {};
+    const localSnap = this.readLocalSnapshot();
+    const localTime = Number(localSnap?.layoutUpdatedAt || 0);
+    const engineCloudTime = userCloudSync.getAppStateUpdatedAt(ENGINE_CLOUD_APP_ID);
+    const defaultsTime = Number(
+      userCloudSync.getAppState<{ layoutUpdatedAt?: number }>(DEFAULTS_CLOUD_APP_ID, {})?.layoutUpdatedAt || 0
+    );
+    const desktopWidgetTime = Number(userCloudSync.getDesktopState()?.widgetLayoutUpdatedAt || 0);
+    const deletedSet = new Set(this.deletedWidgetIds);
+    const preferLocalLayouts =
+      Boolean(localSnap?.monitorLayouts) &&
+      localTime > Math.max(engineCloudTime, desktopWidgetTime, defaultsTime);
+
+    const rawLayouts = preferLocalLayouts
+      ? localSnap!.monitorLayouts!
+      : (raw?.monitorLayouts && typeof raw.monitorLayouts === 'object' ? raw.monitorLayouts : {});
     const monitorLayouts: Record<string, DesktopWidget[]> = {};
     for (const [mId, list] of Object.entries(rawLayouts)) {
       if (Array.isArray(list)) {
-        monitorLayouts[mId] = list.filter((w) => w && VALID_TYPES.has(w.type)).map((w) => ({ ...w }));
+        monitorLayouts[mId] = list
+          .filter((w) => w && VALID_TYPES.has(w.type) && !deletedSet.has(w.id))
+          .map((w) => ({ ...w }));
       }
     }
 
@@ -621,20 +665,19 @@ export class DesktopWidgetManager {
     const localSnap = this.readLocalSnapshot();
     const savedMonitorList = this.engineConfig.monitorLayouts[activeId];
     const defaultsState = userCloudSync.getAppState<{ layoutUpdatedAt?: number }>(DEFAULTS_CLOUD_APP_ID, {});
-    const cloudWidgetTime = Number(defaultsState?.layoutUpdatedAt || 0);
+    const defaultsTime = Number(defaultsState?.layoutUpdatedAt || 0);
+    const engineTime = userCloudSync.getAppStateUpdatedAt(ENGINE_CLOUD_APP_ID);
     const localTime = Number(localSnap?.layoutUpdatedAt || 0);
+    const isSignedIn = Boolean(userCloudSync.getUid()) && !isVmSandboxMode();
+    const cloudReady =
+      !isSignedIn ||
+      (userCloudSync.hasLoadedDesktop() && userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID));
 
     if (activeId === 'display-1') {
       const desktopState = userCloudSync.getDesktopState();
       const hasDesktopWidgets = Array.isArray(desktopState.widgets);
-      const isSignedIn = Boolean(userCloudSync.getUid()) && !isVmSandboxMode();
-      const cloudReady =
-        !isSignedIn ||
-        (userCloudSync.hasLoadedDesktop() && userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID));
-      const effectiveCloudWidgetTime = Math.max(
-        Number(desktopState.widgetLayoutUpdatedAt || 0),
-        cloudWidgetTime
-      );
+      const desktopWidgetTime = Number(desktopState.widgetLayoutUpdatedAt || 0);
+      const effectiveCloudWidgetTime = Math.max(desktopWidgetTime, defaultsTime);
 
       // Before cloud finishes loading, display the local snapshot immediately so nothing jumps or disappears
       if (!cloudReady && localSnap) {
@@ -644,8 +687,9 @@ export class DesktopWidgetManager {
         return;
       }
 
-      // Compare dedicated widget-only timestamps (never desktop_state.updatedAt, which changes when icons move!)
-      if (cloudReady && localSnap && localTime > effectiveCloudWidgetTime) {
+      // Compare local snapshot timestamp specifically against desktop_state's widget timestamp
+      // so partial/aborted writes across desktop_state / widget_defaults / widget_engine always heal.
+      if (cloudReady && localSnap && localTime > desktopWidgetTime) {
         this.widgets = this.filterValidWidgets(localSnap.widgets);
         this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
         this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, localTime);
@@ -654,17 +698,38 @@ export class DesktopWidgetManager {
             this.getAtomicDesktopWidgetPatch(this.widgets.map((w) => ({ ...w }))),
             true
           );
-          this.persistDefaultsMeta();
+          if (localTime > defaultsTime) {
+            this.persistDefaultsMeta();
+          }
+          if (localTime > engineTime) {
+            this.saveEngineConfig();
+          }
         }
         return;
       }
 
       if (hasDesktopWidgets) {
-        this.widgets = this.filterValidWidgets(desktopState.widgets as DesktopWidget[]);
-        this.engineConfig.monitorLayouts['display-1'] = this.widgets.map((w) => ({ ...w }));
-        this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, effectiveCloudWidgetTime);
+        const rawDesktopWidgets = desktopState.widgets as DesktopWidget[];
+        const filtered = this.filterValidWidgets(rawDesktopWidgets);
+        this.widgets = filtered;
+        this.engineConfig.monitorLayouts['display-1'] = filtered.map((w) => ({ ...w }));
+        this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, effectiveCloudWidgetTime, localTime);
         if (cloudReady) {
           this.writeLocalSnapshot();
+          if (isSignedIn) {
+            if (filtered.length < rawDesktopWidgets.length) {
+              userCloudSync.updateDesktopState(
+                this.getAtomicDesktopWidgetPatch(filtered.map((w) => ({ ...w }))),
+                true
+              );
+              this.saveEngineConfig();
+            } else if (localSnap && localTime > engineTime) {
+              this.saveEngineConfig();
+            }
+            if (localSnap && localTime > defaultsTime) {
+              this.persistDefaultsMeta();
+            }
+          }
         }
         return;
       }
@@ -676,7 +741,22 @@ export class DesktopWidgetManager {
       }
     }
 
-    if (Array.isArray(savedMonitorList)) {
+    if (
+      cloudReady &&
+      localSnap?.monitorLayouts &&
+      Array.isArray(localSnap.monitorLayouts[activeId]) &&
+      localTime > engineTime
+    ) {
+      this.widgets = this.filterValidWidgets(localSnap.monitorLayouts[activeId]);
+      this.engineConfig.monitorLayouts[activeId] = this.widgets.map((w) => ({ ...w }));
+      this.layoutUpdatedAt = Math.max(this.layoutUpdatedAt, localTime);
+      if (isSignedIn) {
+        this.saveEngineConfig();
+        if (localTime > defaultsTime) {
+          this.persistDefaultsMeta();
+        }
+      }
+    } else if (Array.isArray(savedMonitorList)) {
       this.widgets = this.filterValidWidgets(savedMonitorList);
     } else if (localSnap?.monitorLayouts && Array.isArray(localSnap.monitorLayouts[activeId])) {
       this.widgets = this.filterValidWidgets(localSnap.monitorLayouts[activeId]);
@@ -767,6 +847,7 @@ export class DesktopWidgetManager {
   private ensureDefaultSystemStatusWidget() {
     if (this.engineConfig.activeMonitorId !== 'display-1') return;
     if (this.systemWidgetDismissed) return;
+    if (this.deletedWidgetIds.includes('widget_sys_status_default')) return;
     if (this.widgets.some((w) => w.type === 'system_status')) return;
     if (!this.engineConfig.startupRestore && this.startupClearApplied) return;
     if (!this.isWorkspaceReadyForLayout()) return;
@@ -776,9 +857,16 @@ export class DesktopWidgetManager {
       if (this.localSysWidgetSeededGuest) return;
       this.localSysWidgetSeededGuest = true;
     } else {
-      if (!userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+      if (!userCloudSync.hasLoadedDesktop() || !userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+      const desktopState = userCloudSync.getDesktopState();
       const defaultsState = userCloudSync.getAppState<{ systemStatusSeeded?: boolean; systemStatusDismissed?: boolean }>(DEFAULTS_CLOUD_APP_ID, {});
-      if (defaultsState?.systemStatusSeeded || defaultsState?.systemStatusDismissed) return;
+      if (
+        desktopState?.dismissedDefaultWidgets?.system_status ||
+        defaultsState?.systemStatusSeeded ||
+        defaultsState?.systemStatusDismissed
+      ) {
+        return;
+      }
       const isUnlocked = sessionStorage.getItem('mashos_session_unlocked') === 'true';
       if (!isUnlocked) return;
       this.persistDefaultsMeta({ systemStatusSeeded: true });
@@ -808,7 +896,7 @@ export class DesktopWidgetManager {
     this.renderWidget(widget);
   }
 
-  public syncAtlasWidgetLifecycle(isMarketEvent: boolean) {
+  public syncAtlasWidgetLifecycle(_isMarketEvent: boolean) {
     if (!this.isMarketStateAuthoritative()) return;
     const atlasInstalled = marketService.isInstalled('atlas');
     const existing = this.widgets.filter((w) => w.type === 'atlas_quick_chat');
@@ -831,18 +919,27 @@ export class DesktopWidgetManager {
       }
       if (dirty) this.saveEngineConfig();
       this.atlasWidgetDismissed = false;
+      this.deletedWidgetIds = this.deletedWidgetIds.filter((id) => id !== 'widget_atlas_quick_chat');
       return;
     }
 
-    // ATLAS AI is installed -> ensure ATLAS Quick Chat appears on desktop automatically if not dismissed
-    if (existing.length === 0 && !this.atlasWidgetDismissed) {
+    // ATLAS AI is installed -> ensure ATLAS Quick Chat appears on desktop automatically if not previously seeded or dismissed
+    if (existing.length === 0 && !this.atlasWidgetDismissed && !this.deletedWidgetIds.includes('widget_atlas_quick_chat')) {
       if (!this.isWorkspaceReadyForLayout()) return;
-      if (!isMarketEvent) {
-        if (userCloudSync.getUid() && !isVmSandboxMode() && !userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+      const uid = userCloudSync.getUid();
+      if (uid && !isVmSandboxMode()) {
+        if (!userCloudSync.hasLoadedDesktop() || !userCloudSync.hasLoadedApp(DEFAULTS_CLOUD_APP_ID)) return;
+        const desktopState = userCloudSync.getDesktopState();
         const defaultsState = userCloudSync.getAppState<{ atlasQuickChatSeeded?: boolean; atlasQuickChatDismissed?: boolean }>(DEFAULTS_CLOUD_APP_ID, {});
-        if (defaultsState?.atlasQuickChatSeeded || defaultsState?.atlasQuickChatDismissed) return;
+        if (
+          desktopState?.dismissedDefaultWidgets?.atlas_quick_chat ||
+          defaultsState?.atlasQuickChatSeeded ||
+          defaultsState?.atlasQuickChatDismissed
+        ) {
+          return;
+        }
         const isUnlocked = sessionStorage.getItem('mashos_session_unlocked') === 'true';
-        if (!isUnlocked && userCloudSync.getUid() && !isVmSandboxMode()) return;
+        if (!isUnlocked) return;
       }
       this.persistDefaultsMeta({ atlasQuickChatSeeded: true });
 
@@ -994,9 +1091,23 @@ export class DesktopWidgetManager {
   }
 
   public resetAllLayouts() {
+    const activeId = this.engineConfig.activeMonitorId;
+    this.widgets.forEach((w) => {
+      if (w.type === 'system_status') this.systemWidgetDismissed = true;
+      if (w.type === 'atlas_quick_chat') this.atlasWidgetDismissed = true;
+      if (!this.deletedWidgetIds.includes(w.id)) {
+        this.deletedWidgetIds.push(w.id);
+      }
+    });
+    if (activeId === 'display-1') {
+      this.systemWidgetDismissed = true;
+      this.atlasWidgetDismissed = true;
+    }
+    if (this.deletedWidgetIds.length > MAX_DELETED_TOMBSTONES) {
+      this.deletedWidgetIds = this.deletedWidgetIds.slice(-MAX_DELETED_TOMBSTONES);
+    }
     this.widgets = [];
-    this.atlasWidgetDismissed = false;
-    this.engineConfig.monitorLayouts[this.engineConfig.activeMonitorId] = [];
+    this.engineConfig.monitorLayouts[activeId] = [];
     this.saveWidgets();
     this.renderAll();
   }

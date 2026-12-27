@@ -11,6 +11,23 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname || '.', '.'),
       },
     },
+    build: {
+      sourcemap: false,
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('/node_modules/firebase/') || id.includes('/node_modules/@firebase/')) return 'vendor-firebase';
+            if (id.includes('/node_modules/three/')) return 'vendor-three';
+            if (id.includes('/node_modules/@codemirror/') || id.includes('/node_modules/codemirror/')) return 'vendor-codemirror';
+            if (id.includes('/node_modules/jspdf/') || id.includes('/node_modules/jszip/') || id.includes('/node_modules/gifenc/')) return 'vendor-media-export';
+            if (id.includes('/node_modules/@googlemaps/')) return 'vendor-google-maps';
+            if (id.includes('/node_modules/lucide')) return 'vendor-icons';
+            if (id.includes('/node_modules/react') || id.includes('/node_modules/motion/')) return 'vendor-react';
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

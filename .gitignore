@@ -7,4 +7,5 @@ coverage/
 .env*
 !.env.example
 .mash_session_secret
+.mash_vapid_keys.json
 

@@ -42,6 +42,8 @@ function mountWithWindowControls(
   };
 
   const updateWindowSize = (w: number, h: number) => {
+    winEl.style.minWidth = '0px';
+    winEl.style.minHeight = '0px';
     winEl.style.width = `${Math.max(260, Math.min(1280, w))}px`;
     winEl.style.height = `${Math.max(180, Math.min(900, h))}px`;
   };
@@ -103,6 +105,10 @@ function mountWithWindowControls(
     onSizeChange: updateWindowSize,
     onPositionChange: updateWindowPosition,
     onIconChange: updateIcon,
+    onBackgroundChange: (bg) => {
+      winEl.style.backgroundColor = bg;
+      canvasEl.style.backgroundColor = bg;
+    },
     onOpacityChange: (op) => { winEl.style.opacity = String(op); },
     onResizableChange: (resizable) => {
       winEl.querySelectorAll('.resizer, .window-resizer, [class*="resize"]').forEach((r) => {
