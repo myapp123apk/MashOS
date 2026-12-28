@@ -37,6 +37,10 @@ function getVirtualOsDisplayName(): string {
 }
 
 // Heavy apps loaded lazily on open so startup bundle stays fast
+const atlasApp = createLazyApp(
+  { id: 'atlas', name: 'ATLAS AI', icon: 'sparkles', width: '1040px', height: '660px' },
+  () => import('../apps/atlasApp.ts').then((m) => m.atlasApp)
+);
 const mailApp = createLazyApp(
   { id: 'mail', name: 'Mail', icon: 'mail', width: '1120px', height: '700px' },
   () => import('../apps/mailApp.ts').then((m) => m.mailApp)
@@ -113,6 +117,10 @@ const textViewerApp = createLazyApp(
   { id: 'textviewer', name: 'Code & Document Viewer', icon: 'file-code', width: '680px', height: '460px' },
   () => import('../apps/viewersApp.ts').then((m) => m.textViewerApp)
 );
+const unknownViewerApp = createLazyApp(
+  { id: 'unknownviewer', name: 'File Inspector', icon: 'file-question', width: '520px', height: '400px' },
+  () => import('../apps/viewersApp.ts').then((m) => m.unknownViewerApp)
+);
 import { spotlightSearch } from '../apps/spotlightApp.ts';
 import { desktopManager } from './desktopManager.ts';
 import { soundSystem } from './soundSystem.ts';
@@ -131,10 +139,10 @@ export class MashCoreEngine {
     unregister(id: string) {
       delete this.registry[id];
     },
-    open(id: string) {
+    open(id: string, options?: { reload?: boolean }) {
       const app = this.registry[id];
       if (app) {
-        windowManager.createWindow(app);
+        windowManager.createWindow(app, options);
         return;
       }
       if (marketService.isMarketApp(id)) {
@@ -461,6 +469,7 @@ export class MashCoreEngine {
     this.apps.register(cameraApp);
     this.apps.register(mashScriptApp);
     this.apps.register(mashScriptLearnApp);
+    this.apps.register(atlasApp);
     (window as any).MashScriptRuntime = {
       launch: async (source: string, meta?: { filePath?: string; fileName?: string }) => {
         const mod = await import('../apps/mashScriptApp.ts');
@@ -482,6 +491,7 @@ export class MashCoreEngine {
     this.apps.register(videoPlayerApp);
     this.apps.register(pdfViewerApp);
     this.apps.register(textViewerApp);
+    this.apps.register(unknownViewerApp);
   }
 }
 
@@ -648,12 +658,12 @@ export const mashUI = {
 
     // Filter out internal viewers; installed apps always remain in the Start Menu
     let launchableApps = Object.values(mashCore.apps.registry).filter(a =>
-      !['imageviewer', 'audioplayer', 'videoplayer', 'pdfviewer', 'textviewer'].includes(a.id)
+      !['imageviewer', 'audioplayer', 'videoplayer', 'pdfviewer', 'textviewer', 'unknownviewer'].includes(a.id)
     );
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
-    const prodIds = ['mail', 'docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
-    const utilIds = ['market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
+    const prodIds = ['atlas', 'mail', 'docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
+    const utilIds = ['atlas', 'market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
 
     if (this.startMenuCategory === 'games') {
       launchableApps = launchableApps.filter(a => gameIds.includes(a.id));
@@ -763,6 +773,7 @@ export const mashUI = {
     const pinnedDesktopApps = desktopManager.getPinnedDesktopApps();
 
     const defaultSystemShortcuts = [
+      { id: 'atlas', fallbackName: 'ATLAS AI', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-sky-500 via-indigo-600 to-violet-600' },
       { id: 'market', fallbackName: 'Market', defaultIcon: 'shopping-bag', defaultBg: 'bg-sky-600/90' },
       { id: 'files', fallbackName: 'Files', defaultIcon: 'folder-open', defaultBg: 'bg-amber-600/80' },
       { id: 'maps', fallbackName: 'Maps', defaultIcon: 'map', defaultBg: 'bg-emerald-600/80' },
@@ -771,9 +782,6 @@ export const mashUI = {
       { id: 'docs', fallbackName: 'Docs', defaultIcon: 'file-text', defaultBg: 'bg-sky-600/80' },
       { id: 'virtualos', fallbackName: getVirtualOsDisplayName(), defaultIcon: 'layers', defaultBg: 'bg-indigo-600/90' },
       { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' },
-      { id: 'chatgpt', fallbackName: 'ChatGPT', defaultIcon: 'message-circle', defaultBg: 'bg-emerald-700/95' },
-      { id: 'gemini', fallbackName: 'Gemini', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500' },
-      { id: 'claude', fallbackName: 'Claude', defaultIcon: 'feather', defaultBg: 'bg-orange-700/95' },
       { id: 'grok', fallbackName: 'Grok', defaultIcon: 'zap', defaultBg: 'bg-neutral-900/95' },
       { id: 'deepseek', fallbackName: 'DeepSeek', defaultIcon: 'brain', defaultBg: 'bg-blue-700/95' },
       { id: 'metaai', fallbackName: 'Meta AI', defaultIcon: 'circle-dot', defaultBg: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600' }

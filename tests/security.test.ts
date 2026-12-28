@@ -80,7 +80,7 @@ async function run() {
   // 5. Authentication required on protected API endpoints (no auth + invalid Bearer token)
   const protectedEndpoints: Array<{ method: string; path: string; body?: object }> = [
     { method: 'POST', path: '/api/auth/session' },
-    { method: 'POST', path: '/api/openrouter/chat', body: { app: 'chatgpt', model: 'openai/gpt-4.1', messages: [{ role: 'user', content: 'hi' }] } },
+    { method: 'POST', path: '/api/openrouter/chat', body: { app: 'grok', model: 'x-ai/grok-3', messages: [{ role: 'user', content: 'hi' }] } },
     { method: 'POST', path: '/api/atlas/chat', body: { message: 'hello' } },
     { method: 'POST', path: '/api/atlas/web', body: { url: 'https://example.com' } },
     { method: 'GET', path: '/api/mail/profile' },
@@ -104,7 +104,7 @@ async function run() {
         'Content-Type': 'application/json',
         Authorization: 'Bearer invalid.fake.token'
       },
-      body: JSON.stringify({ app: 'chatgpt', model: 'openai/gpt-4.1', messages: [{ role: 'user', content: 'hi' }] })
+      body: JSON.stringify({ app: 'grok', model: 'x-ai/grok-3', messages: [{ role: 'user', content: 'hi' }] })
     });
     record('Invalid Bearer token rejected', res.status === 401, `status=${res.status}`);
   }

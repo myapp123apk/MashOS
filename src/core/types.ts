@@ -84,6 +84,7 @@ export interface AppDefinition {
   left?: string;
   render: () => string;
   onMount?: (winEl: HTMLElement) => void;
+  onReload?: (winEl: HTMLElement) => void;
   onClose?: () => void;
 }
 

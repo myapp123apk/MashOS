@@ -1,20 +1,37 @@
 // MashOS Mail — Central Mailbox State, Sync Engine & Notification Manager
-// Access tokens stay strictly in memory (via mailAuth.ts).
-// Only non-secret sync metadata (connected account addresses, historyId, seen IDs, preferences)
-// is stored in Firestore under users/{uid}/app_state/mail_meta.
+// Encrypted Google connection sessions are persisted per authenticated user in Firestore
+// (/users/{uid}/google_connections/{accountId}) via googleConnectionStore.ts.
+// Non-secret sync metadata (historyId, seen IDs, preferences) lives in users/{uid}/app_state/mail_meta.
 
-import { auth } from '../firebase.ts';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, authPersistenceReady } from '../firebase.ts';
 import { notifications } from '../notifications.ts';
 import { CLOUD_APP_STATE_EVENT, userCloudSync } from '../userCloudSync.ts';
 import { isVmSandboxMode } from '../vmSandbox.ts';
 import {
+  clearGoogleConnectionCryptoCache,
+  deleteGoogleConnectionFromFirestore,
+  loadGoogleConnectionsFromFirestore,
+  saveGoogleConnectionToFirestore,
+  updateGoogleConnectionMetaInFirestore
+} from './googleConnectionStore.ts';
+import {
   clearAllGmailTokens,
   clearGmailToken,
+  ensureFreshGmailToken,
+  getAnyCachedDriveSession,
+  getCachedDriveToken,
+  getCachedGmailEntry,
   getCachedGmailToken,
+  hasDriveScope,
   isGmailOAuthConfigured,
+  isGmailTokenExpiringSoon,
+  onGmailTokenUpdated,
+  refreshGmailTokenSilently,
   requestGmailAccessToken,
   revokeGmailToken,
-  storeGmailToken
+  storeGmailToken,
+  storeGmailTokenAt
 } from './mailAuth.ts';
 import { MAIL_PROVIDERS, MAIL_PROVIDER_CAPABILITIES } from './providers/futureProviders.ts';
 import { gmailProvider, MailApiError } from './providers/gmailProvider.ts';
@@ -113,6 +130,8 @@ class MashMailService {
   public loadingThread = false;
   public syncing = false;
   public connecting = false;
+  public hydrating = false;
+  public restoringSession = false;
   public lastSyncedAt = 0;
   public error: string | null = null;
   public syncNotice: string | null = null;
@@ -125,9 +144,12 @@ class MashMailService {
   private seenSet = new Set<string>();
   private initialized = false;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   private listRequestSeq = 0;
   private threadRequestSeq = 0;
   private lastUserUid: string | null = null;
+  private hydratedUid: string | null = null;
+  private hydratingPromise: Promise<void> | null = null;
 
   // Strictly in-memory session caches (zero persistent storage; wiped on sign-out / account removal)
   private folderCache = new Map<string, { messages: MailMessageSummary[]; nextPageToken: string | null; cachedAt: number }>();
@@ -144,18 +166,84 @@ class MashMailService {
     this.lastUserUid = auth?.currentUser?.uid || null;
     this.loadMetaFromCloud();
 
+    onGmailTokenUpdated((email, entry) => {
+      const account = this.accounts.find((a) => a.provider === 'gmail' && a.email === email);
+      if (account) {
+        account.connectedInSession = true;
+        account.needsReconnect = false;
+        if (account.id === this.activeAccountId) {
+          this.needsReconnect = false;
+          this.restoringSession = false;
+          if (this.error && /session.*expired|reconnect/i.test(this.error)) {
+            this.error = null;
+          }
+        }
+        void saveGoogleConnectionToFirestore({
+          provider: 'gmail',
+          email: account.email,
+          displayName: account.displayName,
+          picture: account.picture,
+          scope: entry.scope,
+          accessToken: entry.accessToken,
+          expiresAt: entry.expiresAt,
+          historyId: account.historyId,
+          lastSyncedAt: account.lastSyncedAt,
+          messagesTotal: account.messagesTotal,
+          threadsTotal: account.threadsTotal,
+          needsUserAction: false
+        }).catch(() => {});
+        this.scheduleProactiveRefresh();
+        this.emitChange();
+      }
+    });
+
+    if (auth) {
+      onAuthStateChanged(auth, (user) => {
+        const nextUid = user?.uid || null;
+        if (nextUid !== this.lastUserUid) {
+          this.lastUserUid = nextUid;
+          clearAllGmailTokens();
+          clearGoogleConnectionCryptoCache();
+          this.resetSessionState();
+          this.loadMetaFromCloud();
+        }
+        if (nextUid) {
+          void this.hydrateConnectionsFromFirestore();
+        }
+        this.emitChange();
+      });
+    }
+
+    void authPersistenceReady.then(() => {
+      if (auth?.currentUser?.uid) {
+        void this.hydrateConnectionsFromFirestore();
+      }
+    });
+
     window.addEventListener('mashos_user_changed', () => {
       const nextUid = auth?.currentUser?.uid || null;
       if (nextUid !== this.lastUserUid) {
         this.lastUserUid = nextUid;
+        clearAllGmailTokens();
+        clearGoogleConnectionCryptoCache();
         this.resetSessionState();
       }
       this.loadMetaFromCloud();
+      if (nextUid) {
+        void this.hydrateConnectionsFromFirestore();
+      }
       this.emitChange();
+    });
+
+    window.addEventListener('mashos_user_unlocked', () => {
+      if (auth?.currentUser?.uid) {
+        void this.hydrateConnectionsFromFirestore();
+      }
     });
 
     window.addEventListener('mashos_before_logout', () => {
       clearAllGmailTokens();
+      clearGoogleConnectionCryptoCache();
       this.resetSessionState();
       this.emitChange();
     });
@@ -170,12 +258,12 @@ class MashMailService {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        void this.runBackgroundPoll();
+        void this.ensureProactiveActiveSession().then(() => this.runBackgroundPoll());
       }
     });
 
     window.addEventListener('online', () => {
-      void this.runBackgroundPoll();
+      void this.ensureProactiveActiveSession().then(() => this.runBackgroundPoll());
     });
 
     if (this.pollTimer) clearInterval(this.pollTimer);
@@ -201,6 +289,8 @@ class MashMailService {
     this.loadingThread = false;
     this.syncing = false;
     this.connecting = false;
+    this.hydrating = false;
+    this.restoringSession = false;
     this.lastSyncedAt = 0;
     this.error = null;
     this.syncNotice = null;
@@ -215,6 +305,12 @@ class MashMailService {
     this.inflightThreadRequests.clear();
     this.inflightFolderRequests.clear();
     this.lastSavedMetaSignature = '';
+    this.hydratedUid = null;
+    this.hydratingPromise = null;
+    if (this.proactiveRefreshTimer) {
+      clearTimeout(this.proactiveRefreshTimer);
+      this.proactiveRefreshTimer = null;
+    }
   }
 
   private getFolderCacheKey(accountId: string, folder: MailFolderId, searchQuery: string): string {
@@ -356,10 +452,245 @@ class MashMailService {
     }
 
     const active = this.getActiveAccount();
-    this.needsReconnect = Boolean(active && !active.connectedInSession);
+    this.needsReconnect = Boolean(active && !active.connectedInSession && !this.hydrating && !this.restoringSession);
     if (active?.lastSyncedAt) {
       this.lastSyncedAt = Math.max(this.lastSyncedAt, active.lastSyncedAt);
     }
+  }
+
+  public async waitForInitialHydration(): Promise<void> {
+    if (isVmSandboxMode()) return;
+    await authPersistenceReady;
+    const uid = auth?.currentUser?.uid || null;
+    if (!uid) return;
+    if (this.hydratedUid === uid) return;
+    if (this.hydratingPromise) {
+      await this.hydratingPromise;
+      return;
+    }
+    await this.hydrateConnectionsFromFirestore();
+  }
+
+  public async hydrateConnectionsFromFirestore(force = false): Promise<void> {
+    if (typeof window === 'undefined' || isVmSandboxMode()) return;
+    await authPersistenceReady;
+    const uid = auth?.currentUser?.uid || null;
+    if (!uid) return;
+
+    if (!force && this.hydratedUid === uid) {
+      return;
+    }
+    if (this.hydratingPromise) {
+      await this.hydratingPromise;
+      return;
+    }
+
+    this.hydrating = true;
+    this.emitChange();
+
+    const run = (async () => {
+      try {
+        const persisted = await loadGoogleConnectionsFromFirestore();
+        if (auth?.currentUser?.uid !== uid) return;
+
+        const now = Date.now();
+        const accountsToRefreshSilently: MailAccount[] = [];
+        let activeRestoredFresh = false;
+
+        for (const conn of persisted) {
+          const existing = this.accounts.find((a) => a.id === conn.accountId);
+          let restoredValid = false;
+
+          if (conn.tokenDecrypted && conn.accessToken && conn.expiresAt > now + 30_000) {
+            const stored = storeGmailTokenAt(conn.email, conn.accessToken, conn.expiresAt, conn.scope);
+            restoredValid = Boolean(stored);
+          } else if (getCachedGmailToken(conn.email)) {
+            restoredValid = true;
+          }
+
+          const merged: MailAccount = {
+            id: conn.accountId,
+            provider: conn.provider,
+            email: conn.email,
+            displayName: conn.displayName || existing?.displayName || conn.email.split('@')[0],
+            picture: conn.picture || existing?.picture || '',
+            historyId: existing?.historyId || conn.historyId || '',
+            lastSyncedAt: Math.max(existing?.lastSyncedAt || 0, conn.lastSyncedAt || 0) || undefined,
+            messagesTotal: conn.messagesTotal ?? existing?.messagesTotal,
+            threadsTotal: conn.threadsTotal ?? existing?.threadsTotal,
+            connectedInSession: restoredValid,
+            needsReconnect: false
+          };
+
+          if (existing) {
+            const idx = this.accounts.indexOf(existing);
+            this.accounts[idx] = merged;
+          } else {
+            this.accounts.push(merged);
+          }
+
+          if (!restoredValid || isGmailTokenExpiringSoon(conn.email, 300_000)) {
+            accountsToRefreshSilently.push(merged);
+          }
+          if (merged.id === this.activeAccountId && restoredValid) {
+            activeRestoredFresh = true;
+          }
+        }
+
+        if (!this.activeAccountId || !this.accounts.some((a) => a.id === this.activeAccountId)) {
+          this.activeAccountId = this.accounts[0]?.id || '';
+        }
+
+        this.hydratedUid = uid;
+
+        const active = this.getActiveAccount();
+        if (active && active.connectedInSession) {
+          this.needsReconnect = false;
+          this.restoringSession = false;
+          if (active.lastSyncedAt) {
+            this.lastSyncedAt = Math.max(this.lastSyncedAt, active.lastSyncedAt);
+          }
+          this.scheduleProactiveRefresh();
+          if (activeRestoredFresh && this.messages.length === 0) {
+            void this.refreshMailbox(true);
+          }
+        } else if (active && !active.connectedInSession) {
+          this.restoringSession = true;
+          this.needsReconnect = false;
+        }
+
+        this.hydrating = false;
+        this.emitChange();
+
+        if (accountsToRefreshSilently.length > 0 && navigator.onLine) {
+          for (const acc of accountsToRefreshSilently) {
+            if (auth?.currentUser?.uid !== uid) break;
+            const refreshed = await refreshGmailTokenSilently(acc.email);
+            if (refreshed) {
+              acc.connectedInSession = true;
+              acc.needsReconnect = false;
+              if (acc.id === this.activeAccountId) {
+                this.needsReconnect = false;
+                this.restoringSession = false;
+                this.scheduleProactiveRefresh();
+                if (this.messages.length === 0) {
+                  void this.refreshMailbox(true);
+                }
+              }
+            } else if (!getCachedGmailToken(acc.email)) {
+              acc.connectedInSession = false;
+              acc.needsReconnect = true;
+              if (acc.id === this.activeAccountId) {
+                this.restoringSession = false;
+                this.needsReconnect = true;
+              }
+              void updateGoogleConnectionMetaInFirestore('gmail', acc.email, {
+                needsUserAction: true
+              }).catch(() => {});
+            }
+            this.emitChange();
+          }
+        } else {
+          this.restoringSession = false;
+          if (active && !active.connectedInSession) {
+            active.needsReconnect = true;
+            this.needsReconnect = true;
+          }
+          this.emitChange();
+        }
+      } catch (err) {
+        console.warn('Google connection hydration warning:', err);
+        this.hydrating = false;
+        this.restoringSession = false;
+        const active = this.getActiveAccount();
+        if (active && !active.connectedInSession) {
+          active.needsReconnect = true;
+          this.needsReconnect = true;
+        }
+        this.emitChange();
+      } finally {
+        this.hydratingPromise = null;
+      }
+    })();
+
+    this.hydratingPromise = run;
+    await run;
+  }
+
+  private scheduleProactiveRefresh() {
+    if (this.proactiveRefreshTimer) {
+      clearTimeout(this.proactiveRefreshTimer);
+      this.proactiveRefreshTimer = null;
+    }
+    if (typeof window === 'undefined' || isVmSandboxMode()) return;
+    const active = this.getActiveAccount();
+    if (!active || active.provider !== 'gmail') return;
+    const entry = getCachedGmailEntry(active.email);
+    if (!entry) return;
+
+    const refreshInMs = Math.max(10_000, entry.expiresAt - Date.now() - 240_000);
+    this.proactiveRefreshTimer = setTimeout(() => {
+      this.proactiveRefreshTimer = null;
+      void this.ensureProactiveActiveSession();
+    }, refreshInMs);
+  }
+
+  private async ensureProactiveActiveSession(): Promise<void> {
+    if (this.connecting || isVmSandboxMode()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const active = this.getActiveAccount();
+    if (!active || active.provider !== 'gmail') return;
+    if (!isGmailTokenExpiringSoon(active.email, 300_000)) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+
+    const refreshed = await refreshGmailTokenSilently(active.email);
+    if (refreshed) {
+      active.connectedInSession = true;
+      active.needsReconnect = false;
+      if (active.id === this.activeAccountId) {
+        this.needsReconnect = false;
+      }
+      this.scheduleProactiveRefresh();
+      this.emitChange();
+    }
+  }
+
+  public async ensureValidSessionForDrive(interactive = false): Promise<{ email: string; accessToken: string } | null> {
+    await this.waitForInitialHydration();
+
+    const active = this.getActiveAccount();
+    if (active && active.provider === 'gmail') {
+      const existingDrive = getCachedDriveToken(active.email);
+      if (existingDrive && !isGmailTokenExpiringSoon(active.email, 60_000)) {
+        return { email: active.email, accessToken: existingDrive };
+      }
+      const refreshed = await ensureFreshGmailToken(active.email, {
+        ignoreCooldown: interactive,
+        minRemainingMs: 60_000
+      });
+      if (refreshed && hasDriveScope(refreshed.scope)) {
+        return { email: active.email, accessToken: refreshed.accessToken };
+      }
+      if (existingDrive) {
+        return { email: active.email, accessToken: existingDrive };
+      }
+    }
+
+    const anyDrive = getAnyCachedDriveSession();
+    if (anyDrive) return anyDrive;
+
+    for (const acc of this.accounts) {
+      if (acc.provider !== 'gmail') continue;
+      const refreshed = await ensureFreshGmailToken(acc.email, {
+        ignoreCooldown: interactive,
+        minRemainingMs: 60_000
+      });
+      if (refreshed && hasDriveScope(refreshed.scope)) {
+        return { email: acc.email, accessToken: refreshed.accessToken };
+      }
+    }
+
+    return null;
   }
 
   private saveMetaToCloud(force = false) {
@@ -468,7 +799,8 @@ class MashMailService {
     return inbox?.messagesUnread || 0;
   }
 
-  private getActiveTokenOrThrow(): { account: MailAccount; accessToken: string } {
+  private async getFreshActiveTokenOrThrow(allowSilentRefresh = true): Promise<{ account: MailAccount; accessToken: string }> {
+    await this.waitForInitialHydration();
     const account = this.getActiveAccount();
     if (!account) {
       throw new MailApiError(401, 'No email account connected. Sign in with Google to connect Gmail.', 'NO_ACCOUNT');
@@ -476,15 +808,52 @@ class MashMailService {
     if (account.provider !== 'gmail') {
       throw new Error(`${MAIL_PROVIDERS[account.provider].name} is not available yet.`);
     }
-    const token = getCachedGmailToken(account.email);
+
+    let token = getCachedGmailToken(account.email);
+    if (token && isGmailTokenExpiringSoon(account.email, 60_000) && allowSilentRefresh) {
+      const refreshed = await refreshGmailTokenSilently(account.email);
+      if (refreshed) token = refreshed.accessToken;
+    }
+
+    if (!token && allowSilentRefresh) {
+      const refreshed = await refreshGmailTokenSilently(account.email, { ignoreCooldown: true });
+      if (refreshed) token = refreshed.accessToken;
+    }
+
     if (!token) {
       account.connectedInSession = false;
       account.needsReconnect = true;
       this.needsReconnect = true;
+      this.restoringSession = false;
       this.emitChange();
       throw new MailApiError(401, `Your session for ${account.email} has expired. Reconnect Gmail to continue.`, 'GMAIL_TOKEN_EXPIRED');
     }
+
+    account.connectedInSession = true;
+    account.needsReconnect = false;
+    this.needsReconnect = false;
     return { account, accessToken: token };
+  }
+
+  private async runWithActiveToken<T>(
+    op: (ctx: { account: MailAccount; accessToken: string }) => Promise<T>
+  ): Promise<{ ctx: { account: MailAccount; accessToken: string }; result: T }> {
+    const ctx = await this.getFreshActiveTokenOrThrow(true);
+    try {
+      const result = await op(ctx);
+      return { ctx, result };
+    } catch (err) {
+      if (err instanceof MailApiError && err.status === 401 && err.code !== 'NO_ACCOUNT') {
+        clearGmailToken(ctx.account.email);
+        const refreshed = await refreshGmailTokenSilently(ctx.account.email, { ignoreCooldown: true });
+        if (refreshed?.accessToken) {
+          const retryCtx = { account: ctx.account, accessToken: refreshed.accessToken };
+          const result = await op(retryCtx);
+          return { ctx: retryCtx, result };
+        }
+      }
+      throw err;
+    }
   }
 
   private handleApiError(err: unknown, account?: MailAccount, silent = false): string {
@@ -495,10 +864,16 @@ class MashMailService {
         this.invalidateAccountCaches(account.id);
         account.connectedInSession = false;
         account.needsReconnect = true;
+        void updateGoogleConnectionMetaInFirestore('gmail', account.email, {
+          needsUserAction: true
+        }).catch(() => {});
       }
       if (!account || account.id === this.activeAccountId) {
+        this.restoringSession = false;
         this.needsReconnect = true;
-        this.error = `Your Gmail session expired. Click Reconnect to sign in again.`;
+        if (!silent) {
+          this.error = `Your Gmail session expired. Click Reconnect to sign in again.`;
+        }
       }
       this.emitChange();
       return msg;
@@ -524,17 +899,30 @@ class MashMailService {
     this.emitChange();
 
     try {
-      const tokenRes = await requestGmailAccessToken({ loginHint });
+      let tokenRes;
+      try {
+        tokenRes = await requestGmailAccessToken({ loginHint });
+      } catch (firstErr: any) {
+        const errMsg = String(firstErr?.message || '');
+        if (/consent_required|interaction_required|login_required/i.test(errMsg)) {
+          tokenRes = await requestGmailAccessToken({ loginHint, forceConsent: true });
+        } else {
+          throw firstErr;
+        }
+      }
+
       const profile = await gmailProvider.getProfile(tokenRes.accessToken);
       const email = String(profile.email || '').trim().toLowerCase();
       if (!email) {
         throw new Error('Could not determine your Gmail address from Google.');
       }
 
-      storeGmailToken(email, tokenRes.accessToken, tokenRes.expiresIn, tokenRes.scope);
+      const stored = storeGmailToken(email, tokenRes.accessToken, tokenRes.expiresIn, tokenRes.scope);
+      const expiresAt = stored?.expiresAt || Date.now() + Math.max(60, tokenRes.expiresIn) * 1000;
 
       const id = `gmail:${email}`;
       const existing = this.accounts.find((a) => a.id === id);
+      const now = Date.now();
       const account: MailAccount = {
         id,
         provider: 'gmail',
@@ -542,7 +930,7 @@ class MashMailService {
         displayName: profile.displayName || existing?.displayName || email.split('@')[0],
         picture: profile.picture || existing?.picture || '',
         historyId: existing?.historyId || profile.historyId || '',
-        lastSyncedAt: Date.now(),
+        lastSyncedAt: now,
         messagesTotal: profile.messagesTotal || 0,
         threadsTotal: profile.threadsTotal || 0,
         connectedInSession: true,
@@ -558,12 +946,28 @@ class MashMailService {
 
       this.activeAccountId = account.id;
       this.needsReconnect = false;
-      this.lastSyncedAt = account.lastSyncedAt || Date.now();
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('mashos_google_connected_email', email);
-      }
+      this.restoringSession = false;
+      this.lastSyncedAt = now;
+
+      await saveGoogleConnectionToFirestore({
+        provider: 'gmail',
+        email,
+        displayName: account.displayName,
+        picture: account.picture,
+        scope: tokenRes.scope,
+        accessToken: tokenRes.accessToken,
+        expiresAt,
+        historyId: account.historyId,
+        lastSyncedAt: now,
+        messagesTotal: account.messagesTotal,
+        threadsTotal: account.threadsTotal,
+        needsUserAction: false
+      }).catch((err) => {
+        console.warn('Unable to persist Google connection to Firestore:', err);
+      });
 
       this.saveMetaToCloud(true);
+      this.scheduleProactiveRefresh();
       this.connecting = false;
       this.emitChange();
 
@@ -593,9 +997,7 @@ class MashMailService {
     this.invalidateAccountCaches(accountId);
     if (target.provider === 'gmail') {
       await revokeGmailToken(target.email);
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('mashos_google_connected_email');
-      }
+      await deleteGoogleConnectionFromFirestore('gmail', target.email).catch(() => {});
     }
 
     this.accounts = this.accounts.filter((a) => a.id !== accountId);
@@ -616,6 +1018,7 @@ class MashMailService {
       this.error = null;
       this.syncNotice = null;
       if (next?.connectedInSession) {
+        this.scheduleProactiveRefresh();
         this.saveMetaToCloud(true);
         this.emitChange();
         await this.refreshMailbox(false);
@@ -649,7 +1052,11 @@ class MashMailService {
     this.labels = cachedLabels ? [...cachedLabels.labels] : [];
     this.draftCount = cachedLabels ? cachedLabels.draftCount : 0;
 
-    const hasToken = target.provider === 'gmail' ? Boolean(getCachedGmailToken(target.email)) : false;
+    let hasToken = target.provider === 'gmail' ? Boolean(getCachedGmailToken(target.email)) : false;
+    if (!hasToken && target.provider === 'gmail') {
+      const refreshed = await refreshGmailTokenSilently(target.email, { ignoreCooldown: true });
+      hasToken = Boolean(refreshed?.accessToken);
+    }
     target.connectedInSession = hasToken;
     target.needsReconnect = !hasToken;
     this.needsReconnect = !hasToken;
@@ -658,6 +1065,7 @@ class MashMailService {
     this.emitChange();
 
     if (hasToken) {
+      this.scheduleProactiveRefresh();
       await this.refreshMailbox(Boolean(cachedFolder));
     }
   }
@@ -721,9 +1129,9 @@ class MashMailService {
   }
 
   public async refreshMailbox(silent = false): Promise<void> {
-    let ctx: { account: MailAccount; accessToken: string };
+    let initialCtx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      initialCtx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -737,6 +1145,7 @@ class MashMailService {
     }
     this.emitChange();
 
+    let activeAccount = initialCtx.account;
     try {
       const forceRefresh = !silent;
       const folderPromise = this.loadMessages({
@@ -745,12 +1154,17 @@ class MashMailService {
         forceRefresh
       });
 
-      const [labelsResult, syncResult] = await Promise.all([
-        gmailProvider.listLabels(ctx.accessToken, forceRefresh),
-        gmailProvider.syncHistory(ctx.accessToken, ctx.account.historyId),
-        folderPromise
-      ]);
+      const { ctx, result } = await this.runWithActiveToken(async (c) => {
+        activeAccount = c.account;
+        const [labelsResult, syncResult] = await Promise.all([
+          gmailProvider.listLabels(c.accessToken, forceRefresh),
+          gmailProvider.syncHistory(c.accessToken, c.account.historyId)
+        ]);
+        return { labelsResult, syncResult };
+      });
+      await folderPromise;
 
+      const { labelsResult, syncResult } = result;
       this.labels = labelsResult;
       this.updateDraftCountFromLabels(labelsResult);
       this.labelsCache.set(ctx.account.id, {
@@ -759,6 +1173,7 @@ class MashMailService {
         cachedAt: Date.now()
       });
 
+      const prevHistoryId = ctx.account.historyId || '';
       if (syncResult.historyId) {
         ctx.account.historyId = syncResult.historyId;
       }
@@ -779,9 +1194,16 @@ class MashMailService {
         void this.loadMessages({ append: false, silent: true, forceRefresh: true });
       }
 
+      if (syncResult.historyId && syncResult.historyId !== prevHistoryId) {
+        void updateGoogleConnectionMetaInFirestore('gmail', ctx.account.email, {
+          historyId: ctx.account.historyId,
+          lastSyncedAt: ctx.account.lastSyncedAt
+        }).catch(() => {});
+      }
+
       this.saveMetaToCloud();
     } catch (err) {
-      this.handleApiError(err, ctx.account, silent);
+      this.handleApiError(err, activeAccount, silent);
     } finally {
       this.syncing = false;
       this.emitChange();
@@ -814,18 +1236,29 @@ class MashMailService {
   }
 
   public async runBackgroundPoll(): Promise<void> {
-    if (!this.pollingEnabled || this.syncing || this.connecting) return;
+    if (!this.pollingEnabled || this.syncing || this.connecting || this.hydrating) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
     const account = this.getActiveAccount();
     if (!account || account.provider !== 'gmail') return;
-    const accessToken = getCachedGmailToken(account.email);
+
+    let accessToken = getCachedGmailToken(account.email);
+    if (!accessToken || isGmailTokenExpiringSoon(account.email, 300_000)) {
+      const refreshed = await refreshGmailTokenSilently(account.email);
+      if (refreshed?.accessToken) {
+        accessToken = refreshed.accessToken;
+      }
+    }
+
     if (!accessToken) {
       if (account.connectedInSession) {
         account.connectedInSession = false;
         account.needsReconnect = true;
         this.needsReconnect = true;
+        void updateGoogleConnectionMetaInFirestore('gmail', account.email, {
+          needsUserAction: true
+        }).catch(() => {});
         this.emitChange();
       }
       return;
@@ -833,7 +1266,24 @@ class MashMailService {
 
     try {
       const prevHistoryId = account.historyId || '';
-      const syncResult = await gmailProvider.syncHistory(accessToken, account.historyId);
+      let syncResult;
+      try {
+        syncResult = await gmailProvider.syncHistory(accessToken, account.historyId);
+      } catch (err) {
+        if (err instanceof MailApiError && err.status === 401) {
+          clearGmailToken(account.email);
+          const refreshed = await refreshGmailTokenSilently(account.email, { ignoreCooldown: true });
+          if (refreshed?.accessToken) {
+            accessToken = refreshed.accessToken;
+            syncResult = await gmailProvider.syncHistory(accessToken, account.historyId);
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+
       const historyChanged = Boolean(syncResult.historyId && syncResult.historyId !== prevHistoryId);
       if (syncResult.historyId) account.historyId = syncResult.historyId;
       account.lastSyncedAt = Date.now();
@@ -866,6 +1316,12 @@ class MashMailService {
       }
       if (stateChanged || historyChanged) {
         this.saveMetaToCloud();
+        if (historyChanged) {
+          void updateGoogleConnectionMetaInFirestore('gmail', account.email, {
+            historyId: account.historyId,
+            lastSyncedAt: account.lastSyncedAt
+          }).catch(() => {});
+        }
       }
       if (stateChanged) {
         this.emitChange();
@@ -878,7 +1334,7 @@ class MashMailService {
   public async loadMessages(opts?: { append?: boolean; silent?: boolean; forceRefresh?: boolean }): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -903,9 +1359,11 @@ class MashMailService {
         const key = this.getFolderCacheKey(ctx.account.id, 'drafts', '');
         let inflight = !forceRefresh ? this.inflightFolderRequests.get(key) : undefined;
         if (!inflight) {
-          inflight = gmailProvider.listDrafts(ctx.accessToken, forceRefresh).finally(() => {
-            this.inflightFolderRequests.delete(key);
-          });
+          inflight = this.runWithActiveToken((c) => gmailProvider.listDrafts(c.accessToken, forceRefresh))
+            .then((r) => r.result)
+            .finally(() => {
+              this.inflightFolderRequests.delete(key);
+            });
           this.inflightFolderRequests.set(key, inflight);
         }
         const drafts = (await inflight) as MailMessageSummary[];
@@ -922,13 +1380,15 @@ class MashMailService {
         if (!append && !forceRefresh && inflightKey && this.inflightFolderRequests.has(inflightKey)) {
           res = (await this.inflightFolderRequests.get(inflightKey)!) as MailListResult;
         } else {
-          const p = gmailProvider.listMessages(ctx.accessToken, {
-            folder,
-            q: searchQ || undefined,
-            pageToken: append ? this.nextPageToken : null,
-            maxResults: 25,
-            refresh: forceRefresh
-          });
+          const p = this.runWithActiveToken((c) =>
+            gmailProvider.listMessages(c.accessToken, {
+              folder,
+              q: searchQ || undefined,
+              pageToken: append ? this.nextPageToken : null,
+              maxResults: 25,
+              refresh: forceRefresh
+            })
+          ).then((r) => r.result);
           if (inflightKey) {
             this.inflightFolderRequests.set(
               inflightKey,
@@ -981,7 +1441,7 @@ class MashMailService {
     if (!summary?.threadId || summary.isDraft) return;
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(false);
     } catch {
       return;
     }
@@ -1045,7 +1505,7 @@ class MashMailService {
   public async openThread(summary: MailMessageSummary): Promise<MailMessageDetail | null> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return null;
     }
@@ -1059,7 +1519,7 @@ class MashMailService {
       this.loadingThread = true;
       this.emitChange();
       try {
-        const draft = await gmailProvider.getDraft(ctx.accessToken, summary.draftId);
+        const { result: draft } = await this.runWithActiveToken((c) => gmailProvider.getDraft(c.accessToken, summary.draftId!));
         if (reqSeq !== this.threadRequestSeq) return null;
         this.selectedThread = {
           id: draft.threadId || draft.id,
@@ -1180,8 +1640,7 @@ class MashMailService {
 
   private async refreshLabelsQuietly() {
     try {
-      const ctx = this.getActiveTokenOrThrow();
-      const labels = await gmailProvider.listLabels(ctx.accessToken, true);
+      const { ctx, result: labels } = await this.runWithActiveToken((c) => gmailProvider.listLabels(c.accessToken, true));
       this.labels = labels;
       this.updateDraftCountFromLabels(labels);
       this.labelsCache.set(ctx.account.id, {
@@ -1196,7 +1655,7 @@ class MashMailService {
   public async toggleStar(messageId: string, currentlyStarred: boolean): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1234,7 +1693,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, add, remove);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, add, remove));
     } catch (err) {
       if (prevMessages) this.messages = prevMessages;
       applyStarLocal(currentlyStarred);
@@ -1246,7 +1705,7 @@ class MashMailService {
   public async toggleRead(messageId: string, currentlyUnread: boolean): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1283,7 +1742,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, add, remove);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, add, remove));
     } catch (err) {
       if (inboxLabel && isInboxMsg) {
         inboxLabel.messagesUnread = Math.max(0, inboxLabel.messagesUnread + (currentlyUnread ? 1 : -1));
@@ -1297,7 +1756,7 @@ class MashMailService {
   public async archiveMessage(messageId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1313,7 +1772,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, [], ['INBOX']);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, [], ['INBOX']));
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1324,7 +1783,7 @@ class MashMailService {
   public async moveToInbox(messageId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1340,7 +1799,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, ['INBOX'], ['SPAM']);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, ['INBOX'], ['SPAM']));
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1351,7 +1810,7 @@ class MashMailService {
   public async reportSpam(messageId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1367,7 +1826,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, ['SPAM'], ['INBOX']);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, ['SPAM'], ['INBOX']));
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1378,7 +1837,7 @@ class MashMailService {
   public async trashMessage(messageId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1395,7 +1854,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.trashMessage(ctx.accessToken, messageId);
+      await this.runWithActiveToken((c) => gmailProvider.trashMessage(c.accessToken, messageId));
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1406,7 +1865,7 @@ class MashMailService {
   public async untrashMessage(messageId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1422,7 +1881,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.untrashMessage(ctx.accessToken, messageId);
+      await this.runWithActiveToken((c) => gmailProvider.untrashMessage(c.accessToken, messageId));
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1436,7 +1895,7 @@ class MashMailService {
 
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1484,19 +1943,20 @@ class MashMailService {
     this.emitChange();
 
     try {
-      if (action === 'trash') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, ['TRASH'], ['INBOX']);
-      } else if (action === 'read') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, [], ['UNREAD']);
-      } else if (action === 'unread') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, ['UNREAD'], []);
-      } else if (action === 'star') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, ['STARRED'], []);
-      } else if (action === 'archive') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, [], ['INBOX']);
-      } else if (action === 'spam') {
-        await gmailProvider.batchModify(ctx.accessToken, ids, ['SPAM'], ['INBOX']);
-      }
+      await this.runWithActiveToken((c) => {
+        if (action === 'trash') {
+          return gmailProvider.batchModify(c.accessToken, ids, ['TRASH'], ['INBOX']);
+        } else if (action === 'read') {
+          return gmailProvider.batchModify(c.accessToken, ids, [], ['UNREAD']);
+        } else if (action === 'unread') {
+          return gmailProvider.batchModify(c.accessToken, ids, ['UNREAD'], []);
+        } else if (action === 'star') {
+          return gmailProvider.batchModify(c.accessToken, ids, ['STARRED'], []);
+        } else if (action === 'archive') {
+          return gmailProvider.batchModify(c.accessToken, ids, [], ['INBOX']);
+        }
+        return gmailProvider.batchModify(c.accessToken, ids, ['SPAM'], ['INBOX']);
+      });
       void this.refreshLabelsQuietly();
     } catch (err) {
       this.messages = prevMessages;
@@ -1507,7 +1967,7 @@ class MashMailService {
   public async applyLabel(messageId: string, labelId: string, add: boolean): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
@@ -1526,7 +1986,7 @@ class MashMailService {
     this.emitChange();
 
     try {
-      await gmailProvider.modifyMessage(ctx.accessToken, messageId, add ? [labelId] : [], add ? [] : [labelId]);
+      await this.runWithActiveToken((c) => gmailProvider.modifyMessage(c.accessToken, messageId, add ? [labelId] : [], add ? [] : [labelId]));
       this.invalidateAccountCaches(ctx.account.id, { keepThreads: true });
       void this.refreshLabelsQuietly();
     } catch (err) {
@@ -1539,12 +1999,12 @@ class MashMailService {
     if (!clean) return null;
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return null;
     }
     try {
-      const label = await gmailProvider.createLabel(ctx.accessToken, clean);
+      const { result: label } = await this.runWithActiveToken((c) => gmailProvider.createLabel(c.accessToken, clean));
       this.labels = [...this.labels, label].sort((a, b) => a.name.localeCompare(b.name));
       this.emitChange();
       return label;
@@ -1557,12 +2017,12 @@ class MashMailService {
   public async deleteLabel(labelId: string): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
     try {
-      await gmailProvider.deleteLabel(ctx.accessToken, labelId);
+      await this.runWithActiveToken((c) => gmailProvider.deleteLabel(c.accessToken, labelId));
       this.labels = this.labels.filter((l) => l.id !== labelId);
       this.invalidateAccountCaches(ctx.account.id);
       if (this.currentFolder === `label:${labelId}`) {
@@ -1576,12 +2036,14 @@ class MashMailService {
   }
 
   public async sendMessage(payload: MailComposePayload): Promise<{ id: string; threadId: string; from: string }> {
-    const ctx = this.getActiveTokenOrThrow();
+    const initialCtx = await this.getFreshActiveTokenOrThrow(true);
     try {
-      const res = await gmailProvider.sendMessage(ctx.accessToken, {
-        ...payload,
-        senderName: payload.senderName || ctx.account.displayName
-      });
+      const { ctx, result: res } = await this.runWithActiveToken((c) =>
+        gmailProvider.sendMessage(c.accessToken, {
+          ...payload,
+          senderName: payload.senderName || c.account.displayName
+        })
+      );
       if (payload.draftId) {
         void gmailProvider.deleteDraft(ctx.accessToken, payload.draftId).catch(() => {});
       }
@@ -1600,18 +2062,20 @@ class MashMailService {
       }
       return res;
     } catch (err) {
-      this.handleApiError(err, ctx.account, false);
+      this.handleApiError(err, initialCtx.account, false);
       throw err;
     }
   }
 
   public async saveDraft(payload: MailComposePayload): Promise<{ draftId: string; messageId: string; threadId: string }> {
-    const ctx = this.getActiveTokenOrThrow();
+    const initialCtx = await this.getFreshActiveTokenOrThrow(true);
     try {
-      const res = await gmailProvider.saveDraft(ctx.accessToken, {
-        ...payload,
-        senderName: payload.senderName || ctx.account.displayName
-      });
+      const { ctx, result: res } = await this.runWithActiveToken((c) =>
+        gmailProvider.saveDraft(c.accessToken, {
+          ...payload,
+          senderName: payload.senderName || c.account.displayName
+        })
+      );
       this.invalidateAccountCaches(ctx.account.id, {
         keepThreads: true,
         onlyFolders: ['drafts']
@@ -1624,18 +2088,18 @@ class MashMailService {
       }
       return res;
     } catch (err) {
-      this.handleApiError(err, ctx.account, false);
+      this.handleApiError(err, initialCtx.account, false);
       throw err;
     }
   }
 
   public async deleteDraft(draftId: string): Promise<void> {
-    const ctx = this.getActiveTokenOrThrow();
+    const initialCtx = await this.getFreshActiveTokenOrThrow(true);
     try {
-      await gmailProvider.deleteDraft(ctx.accessToken, draftId);
+      await this.runWithActiveToken((c) => gmailProvider.deleteDraft(c.accessToken, draftId));
       this.messages = this.messages.filter((m) => m.draftId !== draftId);
       if (this.selectedDraftId === draftId) this.closeReader();
-      this.invalidateAccountCaches(ctx.account.id, {
+      this.invalidateAccountCaches(initialCtx.account.id, {
         keepThreads: true,
         onlyFolders: ['drafts']
       });
@@ -1643,29 +2107,31 @@ class MashMailService {
       this.emitChange();
       void this.refreshLabelsQuietly();
     } catch (err) {
-      this.handleApiError(err, ctx.account, false);
+      this.handleApiError(err, initialCtx.account, false);
     }
   }
 
   public async getDraft(draftId: string): Promise<MailMessageDetail> {
-    const ctx = this.getActiveTokenOrThrow();
-    return gmailProvider.getDraft(ctx.accessToken, draftId);
+    const { result } = await this.runWithActiveToken((c) => gmailProvider.getDraft(c.accessToken, draftId));
+    return result;
   }
 
   public async downloadAttachment(messageId: string, attachment: MailAttachmentMeta): Promise<void> {
     let ctx: { account: MailAccount; accessToken: string };
     try {
-      ctx = this.getActiveTokenOrThrow();
+      ctx = await this.getFreshActiveTokenOrThrow(true);
     } catch {
       return;
     }
     try {
-      const blob = await gmailProvider.downloadAttachment(
-        ctx.accessToken,
-        messageId,
-        attachment.attachmentId,
-        attachment.filename,
-        attachment.mimeType
+      const { result: blob } = await this.runWithActiveToken((c) =>
+        gmailProvider.downloadAttachment(
+          c.accessToken,
+          messageId,
+          attachment.attachmentId,
+          attachment.filename,
+          attachment.mimeType
+        )
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

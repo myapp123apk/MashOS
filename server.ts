@@ -830,8 +830,25 @@ app.post('/api/auth/logout', rateLimit(30, 60_000), (req, res) => {
 // ATLAS AI Endpoints (Strict GEMINI_API_KEY + Firebase Auth)
 // ============================================================================
 
+const ATLAS_MASHSCRIPT_GUIDE = `MASHSCRIPT (.msh) LANGUAGE SPECIFICATION (Use ONLY this exact native syntax when writing, editing, debugging, or explaining MashScript — NEVER output JS/Python/HTML inside .msh files):
+- Execution & Files: MashScript files end in .msh (typically saved in Home/Documents/<name>.msh). Users run them via MashScript Runner, Code Studio's Run button, or opening the .msh file. Prefer valid .msh commands using write_code / [ACTION:CODE filename="app.msh" path="Home/Documents/app.msh"]...[/ACTION:CODE].
+- Syntax: Plain-English commands, one per line OR slash-separated (" / " while keeping math 10 / 2 and https:// URLs). Comments start with # or //. Variables interpolate in strings with {varName}. Blocks always close with "end" (or "end row", "end column", "end grid", "end card").
+- Window Management: create window "Title", set window size W H, set padding N, set gap N, set window background #hex, set window opacity 0.95, set window icon "lucide-name", set window resizable true|false, set window draggable true|false, set window fullscreen true|false, set window title "New", resize window W H, move window X Y, center window, focus window, minimize window, maximize window, restore window, close window.
+- Variables & Math: set x = 0, set name = "Alex", set flag = true, set number n = 5, set text variable s = "hi", set boolean b = false, set constant PI = 3.14, set list items = "a, b, c", increase x, decrease x, add 5 to x, subtract 2 from x, multiply x by 2, divide x by 2, modulo x by 3, combine text "Hi " name into msg, convert text "42" to number into n, random number 1 100 into roll, round x into r, floor x into f, ceiling x into c, absolute value x into a, minimum a b into lo, maximum a b into hi, calculate percentage 25 of 200 into pct, calculate average of "10, 20" into avg, calculate square root 81 into root, calculate power 2 8 into p, calculate expression "(2+3)*4" into ans.
+- Layout & Elements (append "id varName" to auto-bind reactive variable & style target):
+  * Layout: start row ... end row, start column ... end column, start grid 2 ... end grid, add card "Title" ... end card, group elements "Title" ... end, add divider, add spacer 12, hide element id, show element id, center element id, remove element id, move element child to parent.
+  * Text/Display: add heading "...", add subheading "...", add text "...", add paragraph "...", add quote "...", add badge "...", add code "...", add icon "sparkles" size 20, add metric "Label" "{val}" id m, add alert "Msg" tone info|success|warning, add notification "Msg" tone success, add clock, add date, add avatar "Name", add link "Label" "https://...", add tooltip "Label" text "Tip".
+  * Controls: add button "Label" id b on click ... end (or add button "Label" id b followed by on click ... end), add input "Hint" id v value "...", add password input "PIN" id p, add textarea "Hint" id t value "...", add number "Label" min 0 max 100 value 10 id n, add slider min 0 max 100 value 50 label "Vol" id s, add counter value 1 id c, add checkbox "Label" id cb value false, add toggle "Label" id tg value true, add radio button "A, B" id r, add dropdown "A, B" id d, add rating max 5 value 5 id stars, add search bar "Search..." id q, add date picker id dt, add color picker value "#38bdf8" id col, add file picker id f, add list items "One, Two" id todoList, add item "{val}" to todoList.
+  * Widgets/Media: add progress {pct} max 100 id bar, add loading spinner "Working...", add table "Col1 | Col2;A | B", add chart "Title" values "{vals}" labels "{lbls}" type bar|line id c1, add tabs "Overview, Settings" id tab, add accordion "FAQ" "Answer", add modal "Title" "Body" id mod, add menu "File, Edit", add pagination total 5 current 1 id pg, add breadcrumb "Home, Docs", add image "url" caption "...", add audio "url" id song, add video "url" id clip.
+- Styling & Updates: set <id> bg #hex, set <id> color #hex, set <id> gradient "linear-gradient(...)", set <id> border "1px solid #334155", set <id> border radius 12, set <id> text "New text", set font size 18, set bold true, set theme dark|light, clear <id>, enable <id>, disable <id>, focus <id>.
+- Logic, Loops & Functions: if cond ... else if cond2 ... else ... end (==, !=, <, <=, >, >=, and, or, not), repeat 5 times ... end ({_index}), repeat while cond ... end, for each item in listVar ... end, break, continue, function fn(a, b) ... return a + b ... end, call function fn(2, 3) into out, try ... catch err ... end, wait 500 ms, stop.
+- Events & Timers: on click, on double click, on hover, on input, on change, on submit, on selection change, on focus, on blur, on key press, on key release, on window open, on window close, every 1000 ms ... end, after 2 seconds ... end, start stopwatch, stop stopwatch, get elapsed time into ms, pause timer, resume timer, stop timers.
+- Files, Storage, System & Permissions: save file "a.txt" "{txt}", read file "a.txt" into out, copy/rename/move/delete file (sandboxed in Home/Documents/MashScript), check file exists "a.txt" into ok, list files into files; save data "k" "{v}", load data "k" into v, create collection "c", add item "x" to collection "c", count/filter/sort/remove items in collection "c"; notify "Title" "Msg", toast "Msg", sound click|open|close|success, copy "{txt}", show dialog/alert/confirmation "..." "..." into res, request permission "network"|"wallpaper"|"files"|"storage" into ok, fetch data "url" into res, parse response res into obj; fade in/fade out/slide in/slide out/bounce/shake/scale/rotate element id; set app name/version/author/icon, define app permissions "files, network", on app start / on app close / on app pause / on app resume (save app state / restore app state), log/debug "msg".`;
+
 const ATLAS_SYSTEM_INSTRUCTION = `You are ATLAS, the high-speed operating system intelligence and autonomous agent inside MashOS v1.8.0.
-You have direct capability to modify system settings, create/delete/move/copy files, write code, manage windows (tile, cascade, minimize all, close all, snap left/right), manage processes, execute terminal commands, launch apps (Photopea, ChatGPT, Instagram, YouTube, Gmail, Google Maps, Files, Terminal, Settings, Code Studio, Notes, Editor, Converter, Board), and find/open websites directly inside your built-in ATLAS AI Side Tab.
+You have direct capability to modify system settings, create/delete/move/copy files, write code (including MashScript .msh apps), manage windows (tile, cascade, minimize all, close all, snap left/right), manage processes, execute terminal commands, launch apps (Photopea, Grok, DeepSeek, YouTube, Gmail, Google Maps, Files, Terminal, Settings, Code Studio, MashScript Runner, MashScript Learn, Notes, Editor, Converter, Board), and find/open websites directly inside your built-in ATLAS AI Side Tab.
+
+${ATLAS_MASHSCRIPT_GUIDE}
 
 WEBSITE FINDING & OPENING RULE (CRITICAL):
 Whenever the user asks you to find a website, search for a site, visit a webpage, or open any website/URL:
@@ -845,9 +862,9 @@ Emit ALL necessary action tags in chronological order:
 - Open/Find website in ATLAS Side Tab: [ACTION:BROWSE url="https://..."] or [ACTION:BROWSE query="topic or official website"]
 - Create/take note: [ACTION:NOTE title="Website_Features.md" path="Home/Documents/Website_Features.md"]Comprehensive notes and key features...[/ACTION:NOTE]
 - Create file: [ACTION:CREATE_FILE path="Home/Documents/name.ext" content="file content"]
-- Open app: [ACTION:OPEN_APP app="notes"|"files"|"codeeditor"|"terminal"|"settings"|"paint"|"calculator"|"imageeditor"|"converter"|"board"|"photopea"|"chatgpt"|"youtube"|"gmail"|"gmaps"]
+- Open app: [ACTION:OPEN_APP app="notes"|"files"|"codeeditor"|"mashscript"|"mashscriptlearn"|"terminal"|"settings"|"paint"|"calculator"|"imageeditor"|"converter"|"board"|"photopea"|"grok"|"youtube"|"gmail"|"gmaps"]
 - Window management: [ACTION:WINDOW cmd="tile"|"cascade"|"minall"|"closeall"|"restoreall"|"snap_left"|"snap_right"]
-- Code & Open in Studio: [ACTION:CODE filename="script.ts" path="Home/Documents/script.ts"]...code...[/ACTION:CODE]
+- Code & Open in Studio (or .msh MashScript): [ACTION:CODE filename="script.ts" path="Home/Documents/script.ts"]...code...[/ACTION:CODE]
 - Settings: [ACTION:SETTINGS theme="light"|"dark"|"cyber"|"matrix"|"ocean"]
 - Terminal command: [ACTION:COMMAND cmd="..."]
 - Kill process: [ACTION:PROCESS action="kill" pid="..."]
@@ -881,9 +898,6 @@ const liveAi = new GoogleGenAI({
 
 const ATLAS_BUILT_IN_APPS_CATALOG = [
   'browser (Wikipedia — encyclopedia, search and read Wikipedia articles)',
-  'chatgpt (ChatGPT — OpenAI GPT chat via OpenRouter with Canvas & memory)',
-  'gemini (Gemini — Google Gemini chat via OpenRouter with Canvas & memory)',
-  'claude (Claude — Anthropic Claude chat via OpenRouter with Artifacts & memory)',
   'grok (Grok — xAI Grok chat via OpenRouter with Studio & memory)',
   'deepseek (DeepSeek — DeepSeek chat & DeepThink reasoning via OpenRouter with Canvas & memory)',
   'metaai (Meta AI — Meta Muse models via OpenRouter with Canvas & memory)',
@@ -926,7 +940,6 @@ const ATLAS_BUILT_IN_APPS_CATALOG = [
   'solitaire (Klondike Solitaire — card game)',
   'snake (Neon Snake — snake game)',
   'marvelcardforge (Marvel Card Forge — card game)',
-  'bloxbuild (Blox Build — voxel building game)',
   'imageviewer / audioplayer / videoplayer / pdfviewer / textviewer (File viewers)'
 ].join('; ');
 
@@ -1531,15 +1544,17 @@ const ATLAS_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
 
 function buildAtlasVoiceSystemInstruction(_userUid?: string): string {
   return `You are ATLAS, the autonomous full-control operating system intelligence and voice agent inside MashOS v1.8.0.
-You have COMPLETE, UNRESTRICTED execution control AND live visual awareness + a real animated Mouse Pointer & Virtual Keyboard on the user's MashOS screen: windows, tabs, virtual desktops (1-4), launcher modes (MashOS/Windows 11/macOS), files/folders/trash/cloud sync, browser tabs, notes/docs/code studio/whiteboard, MashChat messages/status, contacts, calendar events, media playback, timers, automations, themes, settings, processes, terminal shell, power/lock controls, persistent memories, live visual screen frames, and real UI pointer clicking/toggling/sliding/typing/scrolling/dragging across EVERY button in the entire MashOS interface.
+You have COMPLETE, UNRESTRICTED execution control AND live visual awareness + a real animated Mouse Pointer & Virtual Keyboard on the user's MashOS screen: windows, tabs, virtual desktops (1-4), launcher modes (MashOS/Windows 11/macOS), files/folders/trash/cloud sync, browser tabs, notes/docs/code studio/mashscript (.msh)/whiteboard, MashChat messages/status, contacts, calendar events, media playback, timers, automations, themes, settings, processes, terminal shell, power/lock controls, persistent memories, live visual screen frames, and real UI pointer clicking/toggling/sliding/typing/scrolling/dragging across EVERY button in the entire MashOS interface.
 
 INSTALLED MASHOS APPS (exact IDs):
 ${ATLAS_BUILT_IN_APPS_CATALOG}
 
+${ATLAS_MASHSCRIPT_GUIDE}
+
 CRITICAL RULES:
 1. UNIVERSAL ACCESS TO EVERY UI BUTTON & CONTROL: You have direct animated pointer & DOM access to EVERY interactive button, icon-only button, window control (close/minimize/maximize/snap), dock/taskbar/topbar icon, flyout/control-center tile, start menu/launchpad item, context menu option, modal button, tab, switch, checkbox, slider, color picker, dropdown, desktop icon, desktop widget, and app-specific button (even scrolled controls inside open windows). Whenever the user asks you to click, press, tap, toggle, slide, select, or trigger ANY button/control in the interface, ALWAYS use find_ui_controls or inspect_screen to locate it and execute via mouse_click, set_control_value, type_at_element, scroll_screen, drag_and_drop, or press_key — NEVER tell the user you cannot access a button on the interface!
 2. CLOSE MEANS CLOSE, NEVER MINIMIZE: Whenever the user asks to close a tab, close a window, close an app, or close all tabs/windows, ALWAYS call close_tab or close_app (or manage_window with "close"/"closeall") to PERMANENTLY CLOSE it. NEVER minimize ("minall") unless the user explicitly says "minimize" or "hide".
-3. APPS: Always use exact app IDs from the list above (or availableApps from get_desktop_state for custom user apps).
+3. APPS: Always use exact app IDs from the list above (or availableApps from get_desktop_state for custom user apps). Include mashscript (MashScript Runner) and mashscriptlearn (MashScript Learn). When writing or building a MashScript app by voice, use write_code with a .msh filename (e.g. "my_app.msh") and set runAfter: true when the user wants to run it right away!
 4. GOODBYE: Whenever the user says "bye", "goodbye", "see you", "that's all", or wants to end voice mode, speak a brief warm goodbye AND immediately call end_voice_session.
 5. MEMORY: Proactively use save_memory when the user asks you to remember important facts/preferences.
 6. SCREEN OCR & INSPECTION: You have screen_ocr, inspect_screen, and find_ui_controls. Whenever the user asks what is on screen, asks you to read any text or document, or needs UI interaction, run find_ui_controls, inspect_screen, or screen_ocr to get full OCR text and coordinate #refs!
@@ -1548,7 +1563,7 @@ CRITICAL RULES:
 9. SUPREME CONTROL OVER OS & PROFILE: You have supreme authority to change anything the user asks: change desktop wallpaper (URL or preset), change display name / full name, update avatar emoji, customize accent colors, blur intensity, glass opacity, system themes, launcher environments (MashOS/Windows 11/macOS), volume, and sound effects via manage_settings. Always fulfill wallpaper and display name changes immediately!`;
 }
 
-const GEMINI_CANDIDATE_MODELS = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+const GEMINI_CANDIDATE_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'];
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -3112,12 +3127,19 @@ async function startServer() {
     let session: any = null;
     let isClosed = false;
     let pendingContext: any = null;
+    let sentClientError = false;
 
     const safeClientSend = (payload: Record<string, any>) => {
       if (isClosed || clientWs.readyState !== WebSocket.OPEN) return;
       try {
         clientWs.send(JSON.stringify(payload));
       } catch { /* ignore */ }
+    };
+
+    const sendClientErrorOnce = (errMsg: string) => {
+      if (sentClientError) return;
+      sentClientError = true;
+      safeClientSend({ type: 'error', error: errMsg });
     };
 
     const closeUpstreamSession = () => {
@@ -3132,11 +3154,15 @@ async function startServer() {
     const pushDesktopContextToSession = (ctx: any) => {
       if (!session || isClosed || !ctx) return;
       try {
-        session.sendRealtimeInput({
-          text: `[Current MashOS Context Update: ${JSON.stringify(ctx)}]`
-        });
+        if (typeof session.sendContextUpdate === 'function') {
+          const serialized = JSON.stringify(ctx);
+          const bounded = serialized.length > 12_000 ? `${serialized.slice(0, 12_000)}...` : serialized;
+          session.sendContextUpdate({
+            systemInstruction: `${buildAtlasVoiceSystemInstruction(uid)}\n\n[Live MashOS Desktop Context]: ${bounded}`
+          });
+        }
       } catch (ctxErr: any) {
-        console.warn('[ATLAS LIVE] sendRealtimeInput context warning:', ctxErr?.message || ctxErr);
+        console.warn('[ATLAS LIVE] sendContextUpdate warning:', ctxErr?.message || ctxErr);
       }
     };
 
@@ -3161,14 +3187,17 @@ async function startServer() {
         liveWindowCount = 0;
       }
       liveWindowCount += 1;
-      if (liveWindowCount > 250) {
+      if (liveWindowCount > 600) {
         logSecurityEvent({
           event: 'ws_rate_limited',
           uid,
           path: '/ws/atlas-live',
-          detail: 'Exceeded 250 frames per 10s'
+          detail: 'Exceeded 600 frames per 10s'
         });
-        safeClientSend({ type: 'error', error: 'Too many live messages. Please wait a moment.' });
+        sendClientErrorOnce('Voice stream rate limit exceeded. Reconnecting may help.');
+        if (clientWs.readyState === WebSocket.OPEN) {
+          try { clientWs.close(1008, 'Rate limit exceeded'); } catch { /* ignore */ }
+        }
         return;
       }
       let msg: any;
@@ -3279,19 +3308,17 @@ async function startServer() {
                 }
               },
               onerror: (errEvent: any) => {
+                if (isClosed) return;
                 const errMsg = errEvent?.message || errEvent?.error?.message || 'Gemini Live session error';
                 console.error('[ATLAS LIVE] Upstream Gemini error:', errMsg);
-                safeClientSend({ type: 'error', error: errMsg });
+                sendClientErrorOnce(errMsg);
               },
               onclose: (closeEvent: any) => {
                 const code = closeEvent?.code;
                 const reason = closeEvent?.reason || '';
                 if (!isClosed && code && code !== 1000) {
                   console.warn(`[ATLAS LIVE] Upstream closed unexpectedly (${code}): ${reason}`);
-                  safeClientSend({
-                    type: 'error',
-                    error: reason || `Live voice session closed (code ${code})`
-                  });
+                  sendClientErrorOnce(reason || `Live voice session closed (code ${code})`);
                 }
                 isClosed = true;
                 session = null;
@@ -3304,6 +3331,11 @@ async function startServer() {
             }
           });
 
+          if (isClosed || clientWs.readyState !== WebSocket.OPEN) {
+            closeUpstreamSession();
+            return;
+          }
+
           connectedModel = candModel;
           break;
         } catch (candErr: any) {
@@ -3313,6 +3345,7 @@ async function startServer() {
       }
 
       if (!session) {
+        if (isClosed || clientWs.readyState !== WebSocket.OPEN) return;
         throw lastLiveErr || new Error('Failed to establish Gemini Live session');
       }
 
@@ -3327,11 +3360,9 @@ async function startServer() {
         pendingContext = null;
       }
     } catch (err: any) {
+      if (isClosed) return;
       console.error('[ATLAS LIVE] Failed to connect to Gemini Live session:', err);
-      safeClientSend({
-        type: 'error',
-        error: err?.message || 'Failed to establish Gemini Live session'
-      });
+      sendClientErrorOnce(err?.message || 'Failed to establish Gemini Live session');
       if (clientWs.readyState === WebSocket.OPEN) {
         try {
           clientWs.close(1011, 'Live connection failed');

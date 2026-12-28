@@ -12,6 +12,7 @@ import {
   type MashScriptSession
 } from '../core/mashScriptEngine.ts';
 import { launchMashScriptWindow } from './mashScriptApp.ts';
+import { mountMashProfilerPanel } from '../core/mashscript/profilerUi.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
 
@@ -243,12 +244,15 @@ export const codeEditorApp: AppDefinition = {
       tabs: [] as EditorTab[],
       activeTabId: '',
       showPreview: false,
-      mashPreviewMode: 'preview' as 'preview' | 'compiled' | 'ast',
+      mashPreviewMode: 'preview' as 'preview' | 'compiled' | 'ast' | 'profiler',
       showTestDrawer: false,
       testLogs: [] as TestLog[],
       _activeSandboxCleanup: null as (() => void) | null,
       _activeWorkerTimer: null as ReturnType<typeof setTimeout> | null,
       _activeMashPreviewSession: null as MashScriptSession | null,
+      _activeMashCanvasHost: null as HTMLElement | null,
+      _activeMashSourceKey: '' as string,
+      _activeProfilerCleanup: null as (() => void) | null,
 
       async init() {
         if ((window as any).MashCodePending) {
@@ -577,7 +581,7 @@ export const codeEditorApp: AppDefinition = {
         }
       },
 
-      setMashPreviewMode(mode: 'preview' | 'compiled' | 'ast') {
+      setMashPreviewMode(mode: 'preview' | 'compiled' | 'ast' | 'profiler') {
         this.mashPreviewMode = mode;
         if (!this.showPreview) {
           this.togglePreview();
@@ -826,6 +830,7 @@ if __name__ == '__main__':
                   <div class="text-[11px] text-slate-300 font-mono tabular-nums">${parsed.commandCount} commands · ${parsed.width}×${parsed.height} · ${errors.length} errors · ${warnings.length} warnings</div>
                 </div>
                 <div class="flex items-center gap-2">
+                  <button type="button" onclick="window.MashCodeCtrl.setMashPreviewMode('profiler')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-amber-300 cursor-pointer">Profiler</button>
                   <button type="button" onclick="window.MashCodeCtrl.setMashPreviewMode('compiled')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-sky-300 cursor-pointer">View Compiled</button>
                   <button type="button" onclick="window.MashCodeCtrl.openMashScriptLearn()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">Learn MashScript</button>
                   <button type="button" onclick="window.MashCodeCtrl.launchActiveMashScript()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-semibold text-white cursor-pointer">Open Window</button>
@@ -1440,17 +1445,40 @@ if __name__ == '__main__':
         });
       },
 
+      disposeMashRuntime() {
+        if (this._activeProfilerCleanup) {
+          this._activeProfilerCleanup();
+          this._activeProfilerCleanup = null;
+        }
+        if (this._activeMashPreviewSession) {
+          this._activeMashPreviewSession.dispose();
+          this._activeMashPreviewSession = null;
+        }
+        this._activeMashCanvasHost = null;
+        this._activeMashSourceKey = '';
+      },
+
       renderPreview() {
         const tab = this.getActiveTab();
         const pane = document.getElementById('code-preview-pane');
         if (!pane || !tab) return;
 
-        if (this._activeMashPreviewSession) {
-          this._activeMashPreviewSession.dispose();
-          this._activeMashPreviewSession = null;
+        if (this._activeProfilerCleanup) {
+          this._activeProfilerCleanup();
+          this._activeProfilerCleanup = null;
         }
 
-        if (tab.language === 'mashscript' || tab.name.toLowerCase().endsWith('.msh')) {
+        const isMash = tab.language === 'mashscript' || tab.name.toLowerCase().endsWith('.msh');
+        if (!isMash) {
+          this.disposeMashRuntime();
+        } else {
+          const sourceKey = `${tab.id}\u0000${tab.content}`;
+          if (this._activeMashSourceKey !== sourceKey && this._activeMashPreviewSession) {
+            this.disposeMashRuntime();
+          }
+        }
+
+        if (isMash) {
           pane.className = 'w-1/2 bg-slate-950 border-l border-slate-800 overflow-hidden flex flex-col';
           pane.innerHTML = '';
 
@@ -1459,10 +1487,11 @@ if __name__ == '__main__':
 
           const modeGroup = document.createElement('div');
           modeGroup.className = 'flex items-center gap-1 p-0.5 rounded bg-slate-900 border border-slate-800';
-          const modes: Array<{ key: 'preview' | 'compiled' | 'ast'; label: string }> = [
+          const modes: Array<{ key: 'preview' | 'profiler' | 'compiled' | 'ast'; label: string }> = [
             { key: 'preview', label: 'Live Preview' },
-            { key: 'compiled', label: 'Compiled Code' },
-            { key: 'ast', label: 'AST JSON' }
+            { key: 'profiler', label: 'Profiler' },
+            { key: 'compiled', label: 'Compiled' },
+            { key: 'ast', label: 'AST' }
           ];
           modes.forEach((m) => {
             const b = document.createElement('button');
@@ -1486,7 +1515,28 @@ if __name__ == '__main__':
           bar.appendChild(popBtn);
           pane.appendChild(bar);
 
+          const sourceKey = `${tab.id}\u0000${tab.content}`;
+          const ensureLiveRuntime = () => {
+            if (!this._activeMashPreviewSession || !this._activeMashCanvasHost || this._activeMashSourceKey !== sourceKey) {
+              if (this._activeMashPreviewSession) {
+                this._activeMashPreviewSession.dispose();
+              }
+              const host = document.createElement('div');
+              host.className = 'flex-1 overflow-hidden';
+              const { session } = mountMashScriptInto(host, tab.content, {
+                onLog: (entry) => this.addLog(entry.level, entry.text)
+              });
+              this._activeMashCanvasHost = host;
+              this._activeMashPreviewSession = session;
+              this._activeMashSourceKey = sourceKey;
+            }
+          };
+
           if (this.mashPreviewMode === 'compiled' || this.mashPreviewMode === 'ast') {
+            if (this._activeMashCanvasHost) {
+              this._activeMashCanvasHost.className = 'hidden';
+              pane.appendChild(this._activeMashCanvasHost);
+            }
             const compiled = compileMashScript(tab.content);
             const meta = document.createElement('div');
             meta.className = 'px-3 py-1.5 border-b border-slate-800/80 bg-slate-900/50 text-[10px] font-mono tabular-nums text-slate-400 flex items-center justify-between gap-2 shrink-0';
@@ -1522,12 +1572,27 @@ if __name__ == '__main__':
             return;
           }
 
-          const canvas = document.createElement('div');
-          canvas.className = 'flex-1 overflow-hidden';
-          pane.appendChild(canvas);
+          ensureLiveRuntime();
 
-          const { session } = mountMashScriptInto(canvas, tab.content);
-          this._activeMashPreviewSession = session;
+          if (this.mashPreviewMode === 'profiler') {
+            if (this._activeMashCanvasHost) {
+              this._activeMashCanvasHost.className = 'hidden';
+              pane.appendChild(this._activeMashCanvasHost);
+            }
+            const profilerHost = document.createElement('div');
+            pane.appendChild(profilerHost);
+            this._activeProfilerCleanup = mountMashProfilerPanel(
+              profilerHost,
+              () => this._activeMashPreviewSession,
+              { onOpenPreview: () => this.setMashPreviewMode('preview') }
+            );
+            return;
+          }
+
+          if (this._activeMashCanvasHost) {
+            this._activeMashCanvasHost.className = 'flex-1 overflow-hidden';
+            pane.appendChild(this._activeMashCanvasHost);
+          }
           return;
         }
 
@@ -1548,10 +1613,7 @@ if __name__ == '__main__':
   onClose() {
     terminateAllPythonWorkers();
     const ctrl = (window as any).MashCodeCtrl;
-    if (ctrl?._activeMashPreviewSession) {
-      ctrl._activeMashPreviewSession.dispose();
-      ctrl._activeMashPreviewSession = null;
-    }
+    ctrl?.disposeMashRuntime?.();
     if (ctrl?._activeWorkerTimer) {
       clearTimeout(ctrl._activeWorkerTimer);
       ctrl._activeWorkerTimer = null;

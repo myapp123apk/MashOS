@@ -312,19 +312,17 @@ class WidgetsStoreController {
   }
 
   private renderSystemTab(): string {
-    const atlasInstalled = marketService.isInstalled('atlas');
     const activeWidgets = desktopWidgetManager.getWidgets();
 
     return `
       <div class="pb-3 border-b border-white/10">
         <h2 class="text-base font-bold text-white">MashOS System Widgets</h2>
-        <p class="text-xs text-slate-400">Built-in desktop widgets. ATLAS AI Quick Chat appears automatically when ATLAS AI is installed.</p>
+        <p class="text-xs text-slate-400">Built-in desktop widgets available on your MashOS desktop.</p>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
         ${SYSTEM_WIDGET_CATALOG.map((item) => {
           const isAtlas = item.type === 'atlas_quick_chat';
-          const unlocked = !isAtlas || atlasInstalled;
           const activeCount = activeWidgets.filter((w) => w.type === item.type).length;
           return `
             <div class="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-col justify-between gap-3">
@@ -337,7 +335,7 @@ class WidgetsStoreController {
                     <div class="min-w-0">
                       <h3 class="text-sm font-semibold text-white truncate">${escapeHTML(item.name)}</h3>
                       <div class="text-[11px] text-slate-400 tabular-nums">
-                        ${isAtlas ? 'Dynamic System Widget · ATLAS AI' : 'Core System Widget'}
+                        ${isAtlas ? 'Built-in System Widget · ATLAS AI' : 'Core System Widget'}
                         ${activeCount > 0 ? ` · <span class="text-emerald-400">${activeCount} active</span>` : ''}
                       </div>
                     </div>
@@ -347,23 +345,11 @@ class WidgetsStoreController {
               </div>
 
               <div class="pt-2 border-t border-white/10 flex items-center gap-2">
-                ${
-                  unlocked
-                    ? `
-                  <button type="button" onclick="window.DesktopWidgetMgr.addWidget('${escapeHTML(item.type)}')"
-                    class="flex-1 py-1.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5">
-                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                    <span>Add to Desktop</span>
-                  </button>
-                `
-                    : `
-                  <button type="button" onclick="window.MarketService.openInMarket('atlas')"
-                    class="flex-1 py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5">
-                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
-                    <span>Install ATLAS AI in Market</span>
-                  </button>
-                `
-                }
+                <button type="button" onclick="window.DesktopWidgetMgr.addWidget('${escapeHTML(item.type)}')"
+                  class="flex-1 py-1.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5">
+                  <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                  <span>Add to Desktop</span>
+                </button>
               </div>
             </div>
           `;

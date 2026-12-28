@@ -4,11 +4,11 @@ const PERMISSIONS_POLICY = [
   'camera=(self)',
   'microphone=(self)',
   'geolocation=(self)',
-  'fullscreen=(self "https://minecraftdarsh.edgeone.app" "https://tinyurl.com" "https://ai.studio" "https://aistudio.google.com")',
+  'fullscreen=(self "https://minecraftdarsh.edgeone.app")',
   'clipboard-read=(self)',
   'clipboard-write=(self)',
-  'autoplay=(self "https://minecraftdarsh.edgeone.app" "https://tinyurl.com" "https://ai.studio" "https://aistudio.google.com")',
-  'gamepad=(self "https://minecraftdarsh.edgeone.app" "https://tinyurl.com" "https://ai.studio" "https://aistudio.google.com")',
+  'autoplay=(self "https://minecraftdarsh.edgeone.app")',
+  'gamepad=(self "https://minecraftdarsh.edgeone.app")',
   'display-capture=()',
   'payment=()',
   'usb=()',
@@ -62,7 +62,7 @@ const SHARED_CSP_DIRECTIVES = [
     'https://*.tile.openstreetmap.org',
     'https://*.basemaps.cartocdn.com'
   ].join(' '),
-  "frame-src 'self' blob: data: https://minecraftdarsh.edgeone.app https://tinyurl.com https://ai.studio https://aistudio.google.com https://accounts.google.com https://*.firebaseapp.com https://*.scf.usercontent.goog https://*.googleusercontent.com"
+  "frame-src 'self' blob: data: https://minecraftdarsh.edgeone.app https://accounts.google.com https://*.firebaseapp.com"
 ];
 
 const CSP_NO_FRAMING = [...SHARED_CSP_DIRECTIVES, "frame-ancestors 'none'"].join('; ');

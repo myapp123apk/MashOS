@@ -168,6 +168,31 @@
         "signatureByAccount": { "type": "object" }
       }
     },
+    "GoogleConnection": {
+      "title": "GoogleConnection",
+      "description": "Owner-isolated AES-GCM encrypted Google Workspace session state stored per authenticated MashOS user so Gmail and Drive remain seamlessly connected across reloads and sessions without plaintext tokens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["gmail", "google"] },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "picture": { "type": "string", "maxLength": 1024 },
+        "scope": { "type": "string", "maxLength": 2048 },
+        "ciphertext": { "type": "string", "minLength": 16, "maxLength": 16384 },
+        "iv": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "expiresAt": { "type": "number" },
+        "historyId": { "type": "string", "maxLength": 64 },
+        "lastSyncedAt": { "type": "number" },
+        "messagesTotal": { "type": "number" },
+        "threadsTotal": { "type": "number" },
+        "needsUserAction": { "type": "boolean" },
+        "connectedAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "ownerUid", "provider", "email", "scope", "ciphertext", "iv", "expiresAt", "connectedAt", "updatedAt"]
+    },
     "AppStateDoc": {
       "title": "AppStateDoc",
       "description": "Synchronized per-app state container (drafts, maps state, snake high score, chat tombstones, widget_defaults, widget_store, widget_engine, mail_meta, wireless/weather/automate caches)",
@@ -599,6 +624,10 @@
     "/users/{userId}/app_state/{appId}": {
       "schema": "AppStateDoc",
       "description": "Synchronized per-app state records and drafts per user"
+    },
+    "/users/{userId}/google_connections/{accountId}": {
+      "schema": "GoogleConnection",
+      "description": "Owner-only AES-GCM encrypted Google OAuth session state for persistent Mail and Drive connections"
     },
     "/users/{userId}/app_calendar/{docId}": {
       "schema": "CalendarCollectionDoc",

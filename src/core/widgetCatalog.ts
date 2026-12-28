@@ -193,9 +193,8 @@ export const SYSTEM_WIDGET_CATALOG: WidgetCatalogEntry[] = [
     icon: 'sparkles',
     accentColor: '#a78bfa',
     description: 'Compact desktop assistant synced with ATLAS AI for fast answers and OS commands.',
-    highlights: ['Instant prompt', 'Executes OS actions', 'Requires ATLAS AI app'],
+    highlights: ['Instant prompt', 'Executes OS actions', 'Built-in system AI'],
     isSystem: true,
-    requiresAppInstalled: 'atlas',
     requiredPermission: 'aiAccess',
     defaultWidth: 320,
     defaultHeight: 330

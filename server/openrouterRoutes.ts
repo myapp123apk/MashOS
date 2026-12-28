@@ -11,7 +11,7 @@ interface RegisterOpenRouterDeps {
   aiQuotaGuard?: (req: AuthenticatedRequest, res: Response, next: NextFunction) => unknown;
 }
 
-export type AIAppId = 'chatgpt' | 'gemini' | 'claude' | 'grok' | 'deepseek' | 'metaai';
+export type AIAppId = 'grok' | 'deepseek' | 'metaai';
 
 interface ProviderSpec {
   id: AIAppId;
@@ -23,45 +23,6 @@ interface ProviderSpec {
 }
 
 const PROVIDER_SPECS: Record<AIAppId, ProviderSpec> = {
-  chatgpt: {
-    id: 'chatgpt',
-    appName: 'ChatGPT',
-    displayName: 'OpenAI',
-    prefix: 'openai/',
-    defaultModel: 'openai/gpt-4.1',
-    fallbackModels: [
-      { id: 'openai/gpt-4.1', name: 'GPT-4.1', contextLength: 1047576, description: 'Flagship GPT model for coding and reasoning' },
-      { id: 'openai/gpt-4.1-mini', name: 'GPT-4.1 mini', contextLength: 1047576, description: 'Fast, balanced everyday GPT model' },
-      { id: 'openai/gpt-4.1-nano', name: 'GPT-4.1 nano', contextLength: 1047576, description: 'Ultra-fast lightweight GPT model' },
-      { id: 'openai/gpt-4o', name: 'GPT-4o', contextLength: 128000, description: 'Versatile multimodal GPT model' },
-      { id: 'openai/o4-mini', name: 'o4-mini', contextLength: 200000, description: 'Fast reasoning model for math and code' }
-    ]
-  },
-  gemini: {
-    id: 'gemini',
-    appName: 'Gemini',
-    displayName: 'Google',
-    prefix: 'google/',
-    defaultModel: 'google/gemini-2.5-flash',
-    fallbackModels: [
-      { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash', contextLength: 1048576, description: 'Fast next-gen Gemini model with large context' },
-      { id: 'google/gemini-2.5-pro', name: 'Gemini 2.5 Pro', contextLength: 1048576, description: 'Deep reasoning and complex coding' },
-      { id: 'google/gemini-2.0-flash-001', name: 'Gemini 2.0 Flash', contextLength: 1048576, description: 'Low-latency general-purpose Gemini model' }
-    ]
-  },
-  claude: {
-    id: 'claude',
-    appName: 'Claude',
-    displayName: 'Anthropic',
-    prefix: 'anthropic/',
-    defaultModel: 'anthropic/claude-sonnet-4.5',
-    fallbackModels: [
-      { id: 'anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5', contextLength: 200000, description: 'Balanced intelligence for writing and code' },
-      { id: 'anthropic/claude-haiku-4.5', name: 'Claude Haiku 4.5', contextLength: 200000, description: 'Fast, responsive Claude model' },
-      { id: 'anthropic/claude-opus-4', name: 'Claude Opus 4', contextLength: 200000, description: 'High-capability model for complex work' },
-      { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', contextLength: 200000, description: 'Reliable coding and analysis model' }
-    ]
-  },
   grok: {
     id: 'grok',
     appName: 'Grok',

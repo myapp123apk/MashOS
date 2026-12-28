@@ -1,7 +1,7 @@
 import { getFirebaseIdToken } from '../../core/firebase.ts';
 import { escapeHTML, isSafeHttpUrl } from '../../core/utils.ts';
 
-export type AIAppId = 'chatgpt' | 'gemini' | 'claude' | 'grok' | 'deepseek' | 'metaai';
+export type AIAppId = 'grok' | 'deepseek' | 'metaai';
 
 export interface AIModelOption {
   id: string;

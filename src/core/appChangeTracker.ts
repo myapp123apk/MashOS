@@ -621,58 +621,6 @@ class AppChangeTrackerService {
   }
 
   private async cleanupAppSpecificData(appId: string, entry: AppChangeJournalEntry) {
-    if (appId === 'atlas') {
-      try {
-        userCloudSync.setAtlasChatMessages([], true);
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('mashos_atlas_reset'));
-        }
-      } catch { /* ignore */ }
-
-      try {
-        const { atlasMemory } = await import('./atlasVoice.ts');
-        atlasMemory.clearAll?.();
-      } catch { /* ignore */ }
-
-      try {
-        const uid = auth?.currentUser?.uid;
-        if (db && uid && !isVmSandboxMode()) {
-          await setDoc(doc(db, 'users', uid, 'app_atlas', 'memories'), {
-            ownerUid: uid,
-            memories: [],
-            updatedAt: Date.now()
-          });
-        }
-      } catch { /* ignore */ }
-
-      try {
-        const curDefs = userCloudSync.getAppState<Record<string, any>>('widget_defaults', {});
-        const nextDeleted = Array.isArray(curDefs?.deletedIds)
-          ? curDefs.deletedIds.filter((id: any) => id !== 'widget_atlas_quick_chat')
-          : [];
-        userCloudSync.setAppState(
-          'widget_defaults',
-          {
-            ...curDefs,
-            atlasQuickChatSeeded: false,
-            atlasQuickChatDismissed: false,
-            deletedIds: nextDeleted
-          },
-          true
-        );
-      } catch { /* ignore */ }
-
-      try {
-        userCloudSync.updatePreferences({ atlasVoiceEnabled: true }, true);
-      } catch { /* ignore */ }
-
-      try {
-        const { desktopWidgetManager } = await import('./widgetManager.ts');
-        desktopWidgetManager.syncAtlasWidgetLifecycle(false);
-      } catch { /* ignore */ }
-      return;
-    }
-
     if (appId === 'widgets_store') {
       try {
         const { desktopWidgetManager } = await import('./widgetManager.ts');

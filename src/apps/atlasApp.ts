@@ -59,12 +59,26 @@ I have direct, real-time operating system execution powers:
 - 🎨 **OS Settings**: *"Switch theme to light/dark/cyber/matrix"*, *"Change wallpaper"*
 - 💻 **Code Studio**: *"Write a TypeScript REST client and open in Code Studio"*
 - 📄 **File Operations**: *"Create ProjectPlan.md in Documents"*, *"Copy Quarterly_Budget.csv to Desktop"*
-- 🚀 **Apps & Built-in Web Side Tab**: Find & open any website inside ATLAS Side Tab, or launch Photopea, ChatGPT, YouTube, Gmail, Maps, Code Studio, Terminal, Files
+- 🚀 **Apps & Built-in Web Side Tab**: Find & open any website inside ATLAS Side Tab, write/run **MashScript (.msh)** apps, or launch Photopea, Grok, DeepSeek, YouTube, Gmail, Maps, Code Studio, Terminal, Files
 
 Tell me what you'd like to do or click **Complex Task (+Steps)** to run multi-step workflows!`,
     timestamp: Date.now()
   };
 }
+
+const ATLAS_MASHSCRIPT_GUIDE = `MASHSCRIPT (.msh) LANGUAGE SPECIFICATION (Use ONLY this exact native syntax when writing, editing, explaining, or debugging MashScript — NEVER output JS/Python/HTML inside .msh files):
+- Execution & Files: MashScript files end in .msh (e.g. Home/Documents/my_app.msh). Emit [ACTION:CODE filename="my_app.msh" path="Home/Documents/my_app.msh"]...[/ACTION:CODE] (and optionally [ACTION:OPEN_FILE path="Home/Documents/my_app.msh"] to launch it directly in a MashOS window).
+- Core Syntax: Plain-English commands, one per line OR slash-separated (" / " preserving 10 / 2 math & https:// URLs). Comments use # or //. Variables interpolate in text with {varName}. Blocks close with "end" (or "end row", "end column", "end grid", "end card").
+- Window: create window "Title", set window size W H, set padding N, set gap N, set window background #hex, set window opacity 0.95, set window icon "lucide-name", set window resizable true|false, set window fullscreen true|false, set window title "Title", resize window W H, move window X Y, center window, focus window, minimize window, maximize window, restore window, close window.
+- Variables & Math: set x = 0, set name = "Alex", set flag = true, set number n = 5, set text variable s = "hi", set boolean b = false, set constant PI = 3.14, set list items = "a, b, c", increase x, decrease x, add 5 to x, subtract 2 from x, multiply x by 2, divide x by 2, modulo x by 3, combine text "Hi " name into msg, convert text "42" to number into n, random number 1 100 into roll, round/floor/ceiling/absolute value x into res, minimum/maximum a b into res, calculate percentage 25 of 200 into pct, calculate average of "10, 20" into avg, calculate square root 81 into r, calculate power 2 8 into p, calculate expression "(2+3)*4" into ans.
+- Layout & UI Elements (append "id varName" to bind reactive variable & style target):
+  * Layout: start row ... end row, start column ... end column, start grid 2 ... end grid, add card "Title" ... end card, group elements "Title" ... end, add divider, add spacer 12, hide element id, show element id, center element id, remove element id, move element child to parent.
+  * Display: add heading "...", add subheading "...", add text "...", add paragraph "...", add quote "...", add badge "...", add code "...", add icon "sparkles" size 20, add metric "Label" "{val}" id m, add alert "Msg" tone info|success|warning, add notification "Msg" tone success, add clock, add date, add avatar "Name", add link "Label" "https://...", add tooltip "Label" text "Tip".
+  * Controls: add button "Label" id b on click ... end, add input "Hint" id v value "...", add password input "PIN" id p, add textarea "Hint" id t value "...", add number "Label" min 0 max 100 value 10 id n, add slider min 0 max 100 value 50 label "Vol" id s, add counter value 1 id c, add checkbox "Label" id cb value false, add toggle "Label" id tg value true, add radio button "A, B" id r, add dropdown "A, B" id d, add rating max 5 value 5 id stars, add search bar "Search..." id q, add date picker id dt, add color picker value "#38bdf8" id col, add file picker id f, add list items "One, Two" id todoList, add item "{val}" to todoList.
+  * Widgets/Media: add progress {pct} max 100 id bar, add loading spinner "Working...", add table "Col1 | Col2;A | B", add chart "Title" values "{vals}" labels "{lbls}" type bar|line id c1, add tabs "Overview, Settings" id tab, add accordion "FAQ" "Answer", add modal "Title" "Body" id mod, add menu "File, Edit", add pagination total 5 current 1 id pg, add breadcrumb "Home, Docs", add image "url" caption "...", add audio "url" id song, add video "url" id clip.
+- Styling & Updates: set <id> bg #hex, set <id> color #hex, set <id> gradient "linear-gradient(...)", set <id> border "1px solid #334155", set <id> border radius 12, set <id> text "New text", set font size 18, set bold true, set theme dark|light, clear <id>, enable <id>, disable <id>, focus <id>.
+- Logic, Loops & Functions: if cond ... else if cond2 ... else ... end (==, !=, <, <=, >, >=, and, or, not), repeat 5 times ... end ({_index}), repeat while cond ... end, for each item in listVar ... end, break, continue, function fn(a, b) ... return a + b ... end, call function fn(2, 3) into out, try ... catch err ... end, wait 500 ms, stop.
+- Events, Timers, Files, Storage & System: on click, on double click, on hover, on input, on change, on submit, on selection change, on key press, on key release, on window open, on window close, every 1000 ms ... end, after 2 seconds ... end, start/stop stopwatch, get elapsed time into ms, save file "a.txt" "{txt}", read file "a.txt" into out (Home/Documents/MashScript sandbox), save data "k" "{v}", load data "k" into v, create collection "c", add item "x" to collection "c", notify "Title" "Msg", toast "Msg", sound click|open|close|success, copy "{txt}", show dialog/alert/confirmation "..." "..." into res, request permission "network"|"wallpaper" into ok, fetch data "url" into res, fade in/fade out/slide in/bounce/shake/scale/rotate element id, set app name/version/author/icon, on app start/close/pause/resume (save app state / restore app state).`;
 
 // In-memory conversation state for ATLAS (cloud synchronized per UID)
 let atlasMessages: ExtendedAtlasMessage[] = [createDefaultAtlasWelcome()];
@@ -125,8 +139,6 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   // Cloud Apps
   'photopea': { id: 'app_photopea', name: 'Photopea' },
   'app_photopea': { id: 'app_photopea', name: 'Photopea' },
-  'chatgpt': { id: 'app_chatgpt', name: 'ChatGPT' },
-  'app_chatgpt': { id: 'app_chatgpt', name: 'ChatGPT' },
   'instagram': { id: 'app_instagram', name: 'Instagram' },
   'app_instagram': { id: 'app_instagram', name: 'Instagram' },
   'youtube': { id: 'app_youtube', name: 'YouTube' },
@@ -147,8 +159,6 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   'snake': { id: 'snake', name: 'Neon Snake' },
   'marvel card forge': { id: 'marvelcardforge', name: 'Marvel Card Forge' },
   'marvelcardforge': { id: 'marvelcardforge', name: 'Marvel Card Forge' },
-  'blox build': { id: 'bloxbuild', name: 'Blox Build' },
-  'bloxbuild': { id: 'bloxbuild', name: 'Blox Build' },
   // Virtualization
   'virtualos': { id: 'virtualos', name: 'VirtualOS' },
   'virtual box': { id: 'virtualos', name: 'Virtual Box' },
@@ -2595,9 +2605,11 @@ Emit all necessary action tags:
 - System Controls: [ACTION:SYSTEM action="lock"|"night_light"|"spotlight"|"start_menu"|"task_view"|"show_desktop"]
 - Terminal command: [ACTION:COMMAND cmd="ps"|"top"|"uptime"]
 - Settings: [ACTION:SETTINGS theme="dark"|"light"|"matrix"|"cyber"|"ocean"]
-- Code: [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE]
-- Open existing file: [ACTION:OPEN_FILE path="Home/Documents/file.ext"]
-- Open app: [ACTION:OPEN_APP app="market"|"atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"|"about"]
+- Code: [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE] (or .msh MashScript apps: [ACTION:CODE filename="app.msh" path="Home/Documents/app.msh"]...[/ACTION:CODE])
+- Open existing file (or run .msh MashScript file): [ACTION:OPEN_FILE path="Home/Documents/file.ext"]
+- Open app: [ACTION:OPEN_APP app="market"|"atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"mashscript"|"mashscriptlearn"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"|"about"]
+
+${ATLAS_MASHSCRIPT_GUIDE}
 Present a clear checklist of every step completed with checkmarks.`;
         const promptForGemini = openedWebContext ? `${fullPrompt}\n${openedWebContext}` : fullPrompt;
 
@@ -2833,7 +2845,9 @@ Present a clear checklist of every step completed with checkmarks.`;
 Open windows: ${openWinNames} | Focused: ${focusedWinId} | Desktop Workspace: ${activeWs}/4
 ${filesSummary}
 ${liveChatScreen.textSummary}
-Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, imageeditor, converter, widgets_store, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, about, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
+Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, mashscript, mashscriptlearn, imageeditor, converter, widgets_store, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, about, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
+
+${ATLAS_MASHSCRIPT_GUIDE}
 
 CRITICAL RULES:
 - LIVE VISUAL SCREEN & MOUSE POINTER: An up-to-date screenshot of the desktop AND the numbered clickable screen elements list are attached. When the user asks how the screen looks, what is open/visible, or asks you to click, hover, type into, scroll, drag, or interact with screen elements, inspect the attached screen image + Interactive Screen Elements list and emit pointer tags!
@@ -2849,7 +2863,7 @@ FULL OS CONTROL ACTION TAGS:
 - Media & Volume: [ACTION:MEDIA action="play"|"pause"|"next"|"prev"|"mute"|"unmute"|"volume" volume="70"]
 - System Controls: [ACTION:SYSTEM action="lock"|"night_light"|"spotlight"|"start_menu"|"task_view"|"show_desktop"]
 - Create/take note: [ACTION:NOTE title="Filename.md" path="Home/Documents/Filename.md"]Comprehensive notes...[/ACTION:NOTE]
-- Code: [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE]
+- Code (or MashScript .msh): [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE]
 - File ops: [ACTION:CREATE_FILE path="Home/Documents/file.ext" content="..."], [ACTION:OPEN_FILE path="Home/Documents/file.ext"], [ACTION:DELETE_FILE path="..."], [ACTION:MOVE_FILE source="..." destination="..."], [ACTION:COPY_FILE source="..." destination="..."]
 - Terminal & Process: [ACTION:COMMAND cmd="ps"|"top"|"uptime"], [ACTION:PROCESS action="kill" pid="..."]
 - Settings & Wallpaper: [ACTION:SETTINGS theme="dark"|"light"|"matrix"|"cyber"|"ocean" iconSize="small"|"medium"|"large"], [ACTION:WALLPAPER url="..."]

@@ -28,9 +28,6 @@ export const DEFAULT_SYSTEM_SHORTCUT_IDS = [
   'docs',
   'virtualos',
   'marvelcardforge',
-  'chatgpt',
-  'gemini',
-  'claude',
   'grok',
   'deepseek',
   'metaai'
@@ -84,9 +81,6 @@ export const DEFAULT_APP_BG_MAP: Record<string, string> = {
   camera: 'bg-emerald-600/90',
   mashscript: 'bg-teal-600/90',
   mashscriptlearn: 'bg-emerald-600/90',
-  chatgpt: 'bg-emerald-700/95',
-  gemini: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500',
-  claude: 'bg-orange-700/95',
   grok: 'bg-neutral-900/95',
   deepseek: 'bg-blue-700/95',
   metaai: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600'
@@ -528,7 +522,6 @@ export class DesktopManager {
     submenu.innerHTML = '';
 
     const systemWidgetsList = desktopWidgetManager.getAvailableSystemWidgets();
-    const isAtlasInstalled = Boolean((window as any).MarketService?.isInstalled?.('atlas'));
     const widgetsStoreInstalled = Boolean((window as any).MarketService?.isInstalled?.('widgets_store'));
 
     interface ContextMenuBlock {
@@ -588,7 +581,7 @@ export class DesktopManager {
           <button onclick="window.DesktopWidgetMgr.addWidget('contact', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="user-plus" class="w-3 h-3 text-emerald-400 shrink-0"></i><span class="truncate">Quick Contact</span></button>
           <button onclick="window.DesktopWidgetMgr.addWidget('calendar', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="calendar" class="w-3 h-3 text-rose-400 shrink-0"></i><span class="truncate">Calendar</span></button>
           <button onclick="window.DesktopWidgetMgr.addWidget('system_status', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-white/5 hover:bg-white/15 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer"><i data-lucide="activity" class="w-3 h-3 text-cyan-400 shrink-0"></i><span class="truncate">System Status</span></button>
-          ${isAtlasInstalled ? `<button onclick="window.DesktopWidgetMgr.addWidget('atlas_quick_chat', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/25 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer text-indigo-200"><i data-lucide="sparkles" class="w-3 h-3 text-indigo-400 shrink-0"></i><span class="truncate">ATLAS Chat</span></button>` : ''}
+          <button onclick="window.DesktopWidgetMgr.addWidget('atlas_quick_chat', ${Math.round(x)}, ${Math.round(y)}); window.DesktopMgr.hideContextMenu();" class="px-2 py-1.5 bg-indigo-500/15 hover:bg-indigo-500/30 border border-indigo-400/25 rounded-xl text-[10px] text-left transition truncate flex items-center space-x-1.5 cursor-pointer text-indigo-200"><i data-lucide="sparkles" class="w-3 h-3 text-indigo-400 shrink-0"></i><span class="truncate">ATLAS Chat</span></button>
         </div>`
       },
       { kind: 'divider', html: `<div class="my-1 border-t border-white/10"></div>` },

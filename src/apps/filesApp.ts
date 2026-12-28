@@ -37,6 +37,20 @@ let driveSearchTimer: ReturnType<typeof setTimeout> | null = null;
 let navHistory: FilesNavEntry[] = [{ kind: 'local', path: filesystem.currentPath || 'Home' }];
 let navIndex = 0;
 
+interface TransferPickerState {
+  direction: 'local_to_drive' | 'drive_to_local';
+  mode: 'copy' | 'move';
+  localPaths: string[];
+  driveItems: DriveFileItem[];
+  driveStack: DriveBreadcrumb[];
+  driveFolders: DriveFileItem[];
+  driveLoading: boolean;
+  driveError: string | null;
+  localPath: string;
+  submitting: boolean;
+}
+let transferPicker: TransferPickerState | null = null;
+
 function pushNavEntry(entry: FilesNavEntry) {
   const current = navHistory[navIndex];
   const isSame =
@@ -183,6 +197,24 @@ function renderDriveContentHTML(): { contentHtml: string; count: number; pathLab
   const connectedEmail = driveService.getConnectedEmail();
 
   if (!hasAccess) {
+    if (driveService.isRestoring()) {
+      return {
+        count: 0,
+        pathLabel,
+        contentHtml: `
+          <div class="flex flex-col items-center justify-center min-h-full p-6 text-center select-none">
+            <div class="max-w-sm w-full bg-white rounded-2xl border border-gray-200/90 shadow-sm p-6 space-y-3">
+              <div class="w-12 h-12 rounded-2xl bg-sky-50 border border-sky-200/70 text-sky-600 flex items-center justify-center mx-auto">
+                <i data-lucide="loader-2" class="w-6 h-6 animate-spin"></i>
+              </div>
+              <h3 class="text-sm font-bold text-gray-900">Restoring Google Drive…</h3>
+              <p class="text-xs text-gray-500">Loading your saved Google session securely.</p>
+            </div>
+          </div>
+        `
+      };
+    }
+
     return {
       count: 0,
       pathLabel,
@@ -217,7 +249,7 @@ function renderDriveContentHTML(): { contentHtml: string; count: number; pathLab
               </button>
             </div>
             <p class="text-[11px] text-gray-400">
-              Secure Google Drive sync · Credentials stay in memory only
+              Encrypted Google Drive connection · Persists across sessions
             </p>
           </div>
         </div>
@@ -727,8 +759,9 @@ export const filesApp: AppDefinition = {
     const selectedDriveItem = isDriveMode && driveService.selectedId
       ? driveService.getItemById(driveService.selectedId)
       : undefined;
-    const selectedVirtualDrive = !isDriveMode && filesystem.selectedPaths.size === 1 && filesystem.selectedPaths.has(DRIVE_VIRTUAL_PATH);
-    const showLocalQuickBar = !isDriveMode && filesystem.selectedPaths.size > 0 && !selectedVirtualDrive;
+    const showLocalQuickBar = !isDriveMode && Array.from(filesystem.selectedPaths).some(
+      (p) => p !== DRIVE_VIRTUAL_PATH && !filesystem.isProtectedPath(p)
+    );
     const displayItemCount = driveViewData ? driveViewData.count : entries.length;
     const displayPath = driveViewData ? driveViewData.pathLabel : currentPath;
 
@@ -868,6 +901,10 @@ export const filesApp: AppDefinition = {
               <i data-lucide="copy-plus" class="w-3.5 h-3.5 text-amber-600"></i>
               <span class="hidden sm:inline">Duplicate</span>
             </button>
+            <button onclick="window.MashFilesUI.openLocalToDrivePicker('copy')" title="Copy or Move to Google Drive" class="px-2.5 py-1 bg-white hover:bg-sky-50 text-sky-700 rounded-lg border border-sky-200 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+              <i data-lucide="cloud-upload" class="w-3.5 h-3.5 text-sky-600"></i>
+              <span class="hidden sm:inline">To Drive</span>
+            </button>
             <button onclick="window.MashFilesUI.quickActionShare()" title="Share / Copy Link" class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
               <i data-lucide="share-2" class="w-3.5 h-3.5 text-emerald-600"></i>
               <span class="hidden sm:inline">Share</span>
@@ -902,12 +939,17 @@ export const filesApp: AppDefinition = {
                   <i data-lucide="download" class="w-3.5 h-3.5 text-blue-600"></i>
                   <span class="hidden sm:inline">Download</span>
                 </button>
-                <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.saveDriveItemToMashOS(this.dataset.driveId)"
-                  class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
-                  <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
-                  <span class="hidden sm:inline">Save Copy</span>
-                </button>
               ` : ''}
+              <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.openDriveToLocalPicker(this.dataset.driveId, 'copy')"
+                class="px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-700 rounded-lg border border-emerald-200 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+                <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
+                <span class="hidden sm:inline">Copy to MashOS</span>
+              </button>
+              <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.openDriveToLocalPicker(this.dataset.driveId, 'move')"
+                class="px-2.5 py-1 bg-white hover:bg-amber-50 text-amber-700 rounded-lg border border-amber-200 flex items-center space-x-1 transition cursor-pointer shadow-xs">
+                <i data-lucide="folder-output" class="w-3.5 h-3.5 text-amber-600"></i>
+                <span class="hidden sm:inline">Move to MashOS</span>
+              </button>
               <button data-drive-id="${escapeHTML(selectedDriveItem.id)}" onclick="window.MashFilesUI.showDriveProperties(this.dataset.driveId)"
                 class="px-2.5 py-1 bg-white hover:bg-gray-100 text-gray-700 rounded-lg border border-gray-300 flex items-center space-x-1 transition cursor-pointer shadow-xs">
                 <i data-lucide="info" class="w-3.5 h-3.5 text-gray-600"></i>
@@ -927,6 +969,25 @@ export const filesApp: AppDefinition = {
             class="flex-1 bg-transparent text-xs text-gray-800 outline-none">
           <button onclick="window.MashFilesUI.toggleSearch()" class="text-xs text-gray-500 hover:text-gray-800 cursor-pointer">Close</button>
         </div>
+
+        <!-- Live Drive <-> MashOS Transfer Progress Banner -->
+        ${driveService.transferState?.active ? (() => {
+          const ts = driveService.transferState;
+          const pct = Math.min(100, Math.round((ts.completed / Math.max(1, ts.total)) * 100));
+          return `
+        <div id="files-transfer-progress-banner" class="px-3 py-2 bg-sky-50 border-b border-sky-200 text-xs text-sky-900 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1.5 font-medium truncate">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-sky-600 animate-spin shrink-0"></i>
+              <span class="truncate">${escapeHTML(ts.label)}</span>
+            </span>
+            <span class="font-mono text-[11px] tabular-nums text-sky-700 shrink-0">${ts.completed}/${ts.total} (${pct}%)</span>
+          </div>
+          <div class="h-1.5 bg-sky-100 rounded-full overflow-hidden">
+            <div class="h-full bg-sky-500 rounded-full transition-all" style="width:${pct}%"></div>
+          </div>
+        </div>`;
+        })() : ''}
 
         <!-- Storage Warning Banner (>= 9 GB or >= 10 GB) -->
         ${(() => {
@@ -1008,6 +1069,9 @@ export const filesApp: AppDefinition = {
 
         <!-- Properties Modal Container -->
         <div id="files-properties-modal" class="hidden fixed inset-0 z-[1000] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"></div>
+
+        <!-- Copy / Move Transfer Destination Picker Modal -->
+        <div id="files-transfer-modal" class="hidden fixed inset-0 z-[1010] bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"></div>
       </div>
     `;
   },
@@ -1050,8 +1114,12 @@ export const filesApp: AppDefinition = {
     }
     if (!driveListenerBound) {
       driveListenerBound = true;
+      let wasTransferActive = false;
       window.addEventListener(DRIVE_CHANGED_EVENT, () => {
-        if (document.getElementById('win-body-files') && (activeSmartFolder === 'drive' || filesystem.currentPath === 'Home')) {
+        const isTransferActive = Boolean(driveService.transferState?.active);
+        const shouldRefresh = activeSmartFolder === 'drive' || filesystem.currentPath === 'Home' || isTransferActive || wasTransferActive;
+        wasTransferActive = isTransferActive;
+        if (document.getElementById('win-body-files') && shouldRefresh) {
           (window as any).MashFilesUI?.refresh();
         }
       });
@@ -1121,7 +1189,7 @@ export const filesApp: AppDefinition = {
     driveService.searchQuery = '';
     pushNavEntry({ kind: 'drive', stack: [{ id: 'root', name: 'Drive' }] });
     this.refresh();
-    if (driveService.hasAccess()) {
+    if (driveService.hasAccess() || driveService.isRestoring()) {
       void driveService.openRoot(false);
     }
   },
@@ -1645,12 +1713,17 @@ export const filesApp: AppDefinition = {
           <i data-lucide="download" class="w-3.5 h-3.5 text-blue-600"></i>
           <span>Download</span>
         </button>
-        <button data-drive-id="${safeId}" onclick="window.MashFilesUI.saveDriveItemToMashOS(this.dataset.driveId); document.getElementById('files-context-menu')?.classList.add('hidden');"
-          class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 hover:text-emerald-700 transition flex items-center space-x-2 cursor-pointer">
-          <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
-          <span>Save Copy to Downloads</span>
-        </button>
       ` : ''}
+      <button data-drive-id="${safeId}" onclick="window.MashFilesUI.openDriveToLocalPicker(this.dataset.driveId, 'copy'); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-emerald-50 hover:text-emerald-700 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="folder-down" class="w-3.5 h-3.5 text-emerald-600"></i>
+        <span>Copy to MashOS...</span>
+      </button>
+      <button data-drive-id="${safeId}" onclick="window.MashFilesUI.openDriveToLocalPicker(this.dataset.driveId, 'move'); document.getElementById('files-context-menu')?.classList.add('hidden');"
+        class="w-full text-left px-3 py-1.5 hover:bg-amber-50 hover:text-amber-700 transition flex items-center space-x-2 cursor-pointer">
+        <i data-lucide="folder-output" class="w-3.5 h-3.5 text-amber-600"></i>
+        <span>Move to MashOS...</span>
+      </button>
       <div class="border-t border-gray-100 my-1"></div>
       <button onclick="window.MashFilesUI.refreshDrive(); document.getElementById('files-context-menu')?.classList.add('hidden');"
         class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
@@ -1813,6 +1886,19 @@ export const filesApp: AppDefinition = {
           <i data-lucide="copy-plus" class="w-3.5 h-3.5"></i>
           <span>Duplicate</span>
         </button>
+        <div class="border-t border-gray-100 my-1"></div>
+        <button data-path="${safePath}" onclick="window.MashFilesUI.openLocalToDrivePicker('copy', this.dataset.path); document.getElementById('files-context-menu')?.classList.add('hidden');"
+          class="w-full text-left px-3 py-1.5 hover:bg-sky-50 hover:text-sky-700 transition flex items-center space-x-2 cursor-pointer">
+          <i data-lucide="cloud-upload" class="w-3.5 h-3.5 text-sky-600"></i>
+          <span>Copy to Google Drive...</span>
+        </button>
+        ${!filesystem.isProtectedPath(path) ? `
+          <button data-path="${safePath}" onclick="window.MashFilesUI.openLocalToDrivePicker('move', this.dataset.path); document.getElementById('files-context-menu')?.classList.add('hidden');"
+            class="w-full text-left px-3 py-1.5 hover:bg-amber-50 hover:text-amber-700 transition flex items-center space-x-2 cursor-pointer">
+            <i data-lucide="folder-input" class="w-3.5 h-3.5 text-amber-600"></i>
+            <span>Move to Google Drive...</span>
+          </button>
+        ` : ''}
         ${!isDir ? `
           <button data-path="${safePath}" onclick="window.MashFilesUI.downloadFile(this.dataset.path)"
             class="w-full text-left px-3 py-1.5 hover:bg-blue-50 transition flex items-center space-x-2 cursor-pointer">
@@ -2286,6 +2372,391 @@ export const filesApp: AppDefinition = {
           <button onclick="document.getElementById('files-properties-modal').classList.add('hidden')"
             class="px-4 py-1.5 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition cursor-pointer">
             Close
+          </button>
+        </div>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
+    refreshIcons(modal);
+  },
+
+  async openLocalToDrivePicker(mode: 'copy' | 'move' = 'copy', singlePath?: string) {
+    const rawPaths = singlePath
+      ? [singlePath]
+      : Array.from(filesystem.selectedPaths).filter((p) => p !== DRIVE_VIRTUAL_PATH);
+    if (rawPaths.length === 0) return;
+
+    const hasProtected = rawPaths.some((p) => filesystem.isProtectedPath(p));
+    const effectiveMode: 'copy' | 'move' = hasProtected ? 'copy' : mode;
+    const startStack: DriveBreadcrumb[] = driveService.breadcrumbs?.length
+      ? [...driveService.breadcrumbs]
+      : [{ id: 'root', name: 'Drive' }];
+
+    transferPicker = {
+      direction: 'local_to_drive',
+      mode: effectiveMode,
+      localPaths: rawPaths,
+      driveItems: [],
+      driveStack: startStack,
+      driveFolders: [],
+      driveLoading: driveService.hasAccess(),
+      driveError: null,
+      localPath: 'Home',
+      submitting: false
+    };
+    this.renderTransferModal();
+    if (driveService.hasAccess()) {
+      await this.loadTransferDriveFolders();
+    }
+  },
+
+  openDriveToLocalPicker(driveId: string, mode: 'copy' | 'move' = 'copy') {
+    const item = driveService.getItemById(driveId);
+    if (!item) return;
+
+    transferPicker = {
+      direction: 'drive_to_local',
+      mode,
+      localPaths: [],
+      driveItems: [item],
+      driveStack: [{ id: 'root', name: 'Drive' }],
+      driveFolders: [],
+      driveLoading: false,
+      driveError: null,
+      localPath: filesystem.currentPath && activeSmartFolder === 'browse' && !filesystem.currentPath.startsWith('Home/Trash')
+        ? filesystem.currentPath
+        : 'Home/Downloads',
+      submitting: false
+    };
+    this.renderTransferModal();
+  },
+
+  closeTransferModal() {
+    transferPicker = null;
+    const modal = document.getElementById('files-transfer-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.innerHTML = '';
+    }
+  },
+
+  setTransferMode(mode: 'copy' | 'move') {
+    if (!transferPicker) return;
+    if (transferPicker.direction === 'local_to_drive' && mode === 'move') {
+      if (transferPicker.localPaths.some((p) => filesystem.isProtectedPath(p))) return;
+    }
+    transferPicker.mode = mode;
+    this.renderTransferModal();
+  },
+
+  async connectDriveInPicker() {
+    if (!transferPicker) return;
+    transferPicker.driveLoading = true;
+    transferPicker.driveError = null;
+    this.renderTransferModal();
+    const ok = await driveService.connectGoogleDrive();
+    if (!transferPicker) return;
+    if (!ok) {
+      transferPicker.driveLoading = false;
+      transferPicker.driveError = driveService.error || 'Could not connect to Google Drive.';
+      this.renderTransferModal();
+      return;
+    }
+    await this.loadTransferDriveFolders();
+  },
+
+  async loadTransferDriveFolders() {
+    if (!transferPicker || transferPicker.direction !== 'local_to_drive') return;
+    const targetId = transferPicker.driveStack[transferPicker.driveStack.length - 1]?.id || 'root';
+    transferPicker.driveLoading = true;
+    transferPicker.driveError = null;
+    this.renderTransferModal();
+    try {
+      const folders = await driveService.listFoldersForPicker(targetId);
+      if (!transferPicker) return;
+      transferPicker.driveFolders = folders;
+      transferPicker.driveLoading = false;
+    } catch (err: any) {
+      if (!transferPicker) return;
+      transferPicker.driveLoading = false;
+      transferPicker.driveError = err?.message || 'Unable to load Drive folders.';
+    }
+    this.renderTransferModal();
+  },
+
+  enterTransferDriveFolder(id: string, name: string) {
+    if (!transferPicker) return;
+    transferPicker.driveStack.push({ id, name: name || 'Folder' });
+    void this.loadTransferDriveFolders();
+  },
+
+  jumpTransferDriveBreadcrumb(idx: number) {
+    if (!transferPicker || idx < 0 || idx >= transferPicker.driveStack.length) return;
+    transferPicker.driveStack = transferPicker.driveStack.slice(0, idx + 1);
+    void this.loadTransferDriveFolders();
+  },
+
+  enterTransferLocalFolder(path: string) {
+    if (!transferPicker) return;
+    if (path.startsWith('Home/Trash')) return;
+    const node = filesystem.getNode(path);
+    if (!node || node.type !== 'dir') return;
+    transferPicker.localPath = path;
+    this.renderTransferModal();
+  },
+
+  jumpTransferLocalUp() {
+    if (!transferPicker) return;
+    const parts = transferPicker.localPath.split('/').filter(Boolean);
+    if (parts.length > 1) {
+      parts.pop();
+      transferPicker.localPath = parts.join('/');
+      this.renderTransferModal();
+    }
+  },
+
+  async createTransferNewFolder() {
+    if (!transferPicker) return;
+    const name = await osPrompt({
+      title: 'New Destination Folder',
+      message: 'Enter folder name:',
+      defaultValue: 'New Folder',
+      confirmText: 'Create'
+    });
+    if (!name || !name.trim() || !transferPicker) return;
+    if (transferPicker.direction === 'local_to_drive') {
+      const parentId = transferPicker.driveStack[transferPicker.driveStack.length - 1]?.id || 'root';
+      try {
+        const newId = await driveService.createDriveFolderIn(name.trim(), parentId);
+        if (transferPicker) {
+          transferPicker.driveStack.push({ id: newId, name: name.trim() });
+          await this.loadTransferDriveFolders();
+        }
+      } catch (err: any) {
+        if (transferPicker) {
+          transferPicker.driveError = err?.message || 'Failed to create Drive folder.';
+          this.renderTransferModal();
+        }
+      }
+    } else {
+      const createdName = filesystem.createFolder(`${transferPicker.localPath}/${name.trim()}`);
+      if (createdName && transferPicker) {
+        transferPicker.localPath = `${transferPicker.localPath}/${createdName}`;
+        this.renderTransferModal();
+      }
+    }
+  },
+
+  async confirmTransferModal() {
+    if (!transferPicker || transferPicker.submitting) return;
+    const state = transferPicker;
+    state.submitting = true;
+    this.renderTransferModal();
+
+    if (state.direction === 'local_to_drive') {
+      const destId = state.driveStack[state.driveStack.length - 1]?.id || 'root';
+      this.closeTransferModal();
+      await driveService.transferLocalToDrive(state.localPaths, destId, state.mode);
+    } else {
+      const destPath = state.localPath || 'Home/Downloads';
+      this.closeTransferModal();
+      await driveService.transferDriveToMashOS(state.driveItems, destPath, state.mode);
+    }
+    this.refresh();
+  },
+
+  renderTransferModal() {
+    const modal = document.getElementById('files-transfer-modal');
+    if (!modal || !transferPicker) return;
+
+    const tp = transferPicker;
+    const isToDrive = tp.direction === 'local_to_drive';
+    const hasProtectedSource = isToDrive && tp.localPaths.some((p) => filesystem.isProtectedPath(p));
+    const itemCount = isToDrive ? tp.localPaths.length : tp.driveItems.length;
+    const firstLabel = isToDrive
+      ? (tp.localPaths[0]?.split('/').pop() || 'item')
+      : (tp.driveItems[0]?.name || 'item');
+    const sourceSummary = itemCount === 1 ? `"${firstLabel}"` : `${itemCount} items`;
+
+    let browserHtml = '';
+    let destLabel = '';
+    let canConfirm = !tp.submitting;
+
+    if (isToDrive) {
+      destLabel = tp.driveStack.map((b) => b.name).join(' / ');
+      if (!driveService.hasAccess()) {
+        canConfirm = false;
+        browserHtml = `
+          <div class="py-8 px-4 text-center space-y-3">
+            <div class="w-11 h-11 rounded-2xl bg-sky-100 text-sky-600 flex items-center justify-center mx-auto">
+              <i data-lucide="cloud" class="w-5 h-5"></i>
+            </div>
+            <div class="space-y-1">
+              <p class="text-xs font-semibold text-gray-800">Connect Google Drive</p>
+              <p class="text-[11px] text-gray-500">Sign in to choose a destination folder in your Google Drive.</p>
+            </div>
+            <button type="button" onclick="window.MashFilesUI.connectDriveInPicker()"
+              class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 shadow-xs text-xs font-semibold cursor-pointer">
+              ${GOOGLE_G_ICON_SVG}
+              <span>Connect Google Drive</span>
+            </button>
+            ${tp.driveError ? `<p class="text-[11px] text-rose-600">${escapeHTML(tp.driveError)}</p>` : ''}
+          </div>
+        `;
+      } else {
+        const crumbsHtml = tp.driveStack.map((b, idx) => `
+          <button type="button" onclick="window.MashFilesUI.jumpTransferDriveBreadcrumb(${idx})"
+            class="px-1.5 py-0.5 rounded hover:bg-black/5 ${idx === tp.driveStack.length - 1 ? 'font-semibold text-gray-900' : 'text-gray-500'} cursor-pointer">
+            ${escapeHTML(b.name)}
+          </button>
+          ${idx < tp.driveStack.length - 1 ? '<span class="text-gray-400">/</span>' : ''}
+        `).join('');
+
+        browserHtml = `
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px]">
+            <div class="flex items-center gap-0.5 overflow-x-auto whitespace-nowrap">${crumbsHtml}</div>
+            <button type="button" onclick="window.MashFilesUI.createTransferNewFolder()"
+              class="px-2 py-1 rounded-lg bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer">
+              <i data-lucide="folder-plus" class="w-3 h-3"></i>
+              <span>New</span>
+            </button>
+          </div>
+          <div class="max-h-52 overflow-y-auto divide-y divide-gray-100">
+            ${tp.driveLoading ? `
+              <div class="py-8 text-center text-[11px] text-gray-500 flex items-center justify-center gap-2">
+                <i data-lucide="loader-2" class="w-4 h-4 animate-spin text-sky-600"></i>
+                <span>Loading Drive folders...</span>
+              </div>
+            ` : tp.driveError ? `
+              <div class="py-6 px-3 text-center text-[11px] text-rose-600">${escapeHTML(tp.driveError)}</div>
+            ` : tp.driveFolders.length === 0 ? `
+              <div class="py-8 text-center text-[11px] text-gray-400">No subfolders here — items will be saved directly inside "${escapeHTML(tp.driveStack[tp.driveStack.length - 1]?.name || 'Drive')}".</div>
+            ` : tp.driveFolders.map((f) => `
+              <button type="button" data-drive-id="${escapeHTML(f.id)}" data-drive-name="${escapeHTML(f.name)}"
+                onclick="window.MashFilesUI.enterTransferDriveFolder(this.dataset.driveId, this.dataset.driveName)"
+                class="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-sky-50/70 transition text-left cursor-pointer">
+                <span class="flex items-center gap-2 min-w-0">
+                  <i data-lucide="folder" class="w-4 h-4 text-sky-600 shrink-0"></i>
+                  <span class="truncate text-xs text-gray-800">${escapeHTML(f.name)}</span>
+                </span>
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
+              </button>
+            `).join('')}
+          </div>
+        `;
+      }
+    } else {
+      destLabel = tp.localPath;
+      const curNode = filesystem.getNode(tp.localPath);
+      const subFolders = curNode && curNode.type === 'dir'
+        ? Object.entries(curNode.children)
+            .filter(([name, node]) => node.type === 'dir' && !(tp.localPath === 'Home' && name === 'Trash'))
+            .sort(([a], [b]) => a.localeCompare(b))
+        : [];
+      const parts = tp.localPath.split('/').filter(Boolean);
+      const crumbsHtml = parts.map((part, idx) => {
+        const subPath = parts.slice(0, idx + 1).join('/');
+        return `
+          <button type="button" data-path="${escapeHTML(subPath)}"
+            onclick="window.MashFilesUI.enterTransferLocalFolder(this.dataset.path)"
+            class="px-1.5 py-0.5 rounded hover:bg-black/5 ${idx === parts.length - 1 ? 'font-semibold text-gray-900' : 'text-gray-500'} cursor-pointer">
+            ${escapeHTML(part)}
+          </button>
+          ${idx < parts.length - 1 ? '<span class="text-gray-400">/</span>' : ''}
+        `;
+      }).join('');
+
+      browserHtml = `
+        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px]">
+          <div class="flex items-center gap-0.5 overflow-x-auto whitespace-nowrap">
+            ${parts.length > 1 ? `
+              <button type="button" onclick="window.MashFilesUI.jumpTransferLocalUp()" title="Up"
+                class="p-1 rounded hover:bg-black/5 text-gray-600 cursor-pointer mr-0.5">
+                <i data-lucide="arrow-up" class="w-3 h-3"></i>
+              </button>
+            ` : ''}
+            ${crumbsHtml}
+          </div>
+          <button type="button" onclick="window.MashFilesUI.createTransferNewFolder()"
+            class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer">
+            <i data-lucide="folder-plus" class="w-3 h-3"></i>
+            <span>New</span>
+          </button>
+        </div>
+        <div class="max-h-52 overflow-y-auto divide-y divide-gray-100">
+          ${subFolders.length === 0 ? `
+            <div class="py-8 text-center text-[11px] text-gray-400">No subfolders here — items will be saved directly inside "${escapeHTML(tp.localPath)}".</div>
+          ` : subFolders.map(([name]) => {
+            const fullPath = `${tp.localPath}/${name}`;
+            return `
+              <button type="button" data-path="${escapeHTML(fullPath)}"
+                onclick="window.MashFilesUI.enterTransferLocalFolder(this.dataset.path)"
+                class="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-emerald-50/60 transition text-left cursor-pointer">
+                <span class="flex items-center gap-2 min-w-0">
+                  <i data-lucide="folder" class="w-4 h-4 text-amber-500 shrink-0"></i>
+                  <span class="truncate text-xs text-gray-800">${escapeHTML(name)}</span>
+                </span>
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    const actionVerb = tp.mode === 'move' ? 'Move' : 'Copy';
+    const destService = isToDrive ? 'Google Drive' : 'MashOS';
+
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-md overflow-hidden text-xs">
+        <div class="px-4 py-3 border-b border-gray-200 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h4 class="text-sm font-bold text-gray-900 truncate">${actionVerb} to ${destService}</h4>
+            <p class="text-[11px] text-gray-500 truncate">${escapeHTML(sourceSummary)} → ${escapeHTML(destLabel)}</p>
+          </div>
+          <button type="button" onclick="window.MashFilesUI.closeTransferModal()"
+            class="p-1 rounded-lg hover:bg-gray-100 text-gray-500 cursor-pointer shrink-0">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+          <div class="inline-flex rounded-lg bg-gray-100 p-0.5 border border-gray-200">
+            <button type="button" onclick="window.MashFilesUI.setTransferMode('copy')"
+              class="px-3 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${tp.mode === 'copy' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800'}">
+              Copy
+            </button>
+            <button type="button" ${hasProtectedSource ? 'disabled title="Default folders cannot be moved"' : ''} onclick="window.MashFilesUI.setTransferMode('move')"
+              class="px-3 py-1 rounded-md text-[11px] font-semibold transition ${hasProtectedSource ? 'text-gray-300 cursor-not-allowed' : tp.mode === 'move' ? 'bg-white text-amber-700 shadow-xs cursor-pointer' : 'text-gray-500 hover:text-gray-800 cursor-pointer'}">
+              Move
+            </button>
+          </div>
+          <span class="text-[10px] text-gray-400">
+            ${tp.mode === 'move'
+              ? (isToDrive ? 'Moves original to MashOS Trash after upload' : 'Moves original to Drive Trash after download')
+              : 'Keeps original intact'}
+          </span>
+        </div>
+
+        ${hasProtectedSource ? `
+          <div class="mx-4 mb-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-800">
+            Default system folders can be copied to Drive, not moved.
+          </div>
+        ` : ''}
+
+        <div class="mx-4 mb-3 rounded-xl border border-gray-200 overflow-hidden bg-white">
+          ${browserHtml}
+        </div>
+
+        <div class="px-4 py-3 border-t border-gray-200 bg-gray-50 flex items-center justify-end gap-2">
+          <button type="button" onclick="window.MashFilesUI.closeTransferModal()"
+            class="px-3.5 py-1.5 rounded-xl bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 font-medium transition cursor-pointer">
+            Cancel
+          </button>
+          <button type="button" ${canConfirm ? '' : 'disabled'} onclick="window.MashFilesUI.confirmTransferModal()"
+            class="px-4 py-1.5 rounded-xl font-semibold text-white transition ${canConfirm ? (tp.mode === 'move' ? 'bg-amber-600 hover:bg-amber-700 cursor-pointer' : 'bg-blue-600 hover:bg-blue-700 cursor-pointer') : 'bg-gray-300 cursor-not-allowed'}">
+            ${actionVerb} Here
           </button>
         </div>
       </div>

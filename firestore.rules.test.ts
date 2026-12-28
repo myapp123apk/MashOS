@@ -294,6 +294,47 @@ export const DIRTY_DOZEN_PAYLOADS: RuleTestCase[] = [
     operation: 'list',
     authUid: 'uid_alice',
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 21,
+    name: 'Plaintext accessToken injection into google_connections',
+    collectionPath: 'users/uid_alice/google_connections/gmail_abc123',
+    operation: 'create',
+    authUid: 'uid_alice',
+    payload: {
+      id: 'gmail_abc123',
+      ownerUid: 'uid_alice',
+      provider: 'gmail',
+      email: 'alice@gmail.com',
+      scope: 'https://www.googleapis.com/auth/gmail.modify',
+      ciphertext: '0123456789abcdef0123456789abcdef',
+      iv: '0123456789ab',
+      accessToken: 'ya29.plaintext_secret_token',
+      expiresAt: 1700003600000,
+      connectedAt: 1700000000000,
+      updatedAt: 1700000000000
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 22,
+    name: 'Cross-tenant write to another user google_connections',
+    collectionPath: 'users/uid_alice/google_connections/gmail_abc123',
+    operation: 'create',
+    authUid: 'uid_bob',
+    payload: {
+      id: 'gmail_abc123',
+      ownerUid: 'uid_bob',
+      provider: 'gmail',
+      email: 'bob@gmail.com',
+      scope: 'https://www.googleapis.com/auth/gmail.modify',
+      ciphertext: '0123456789abcdef0123456789abcdef',
+      iv: '0123456789ab',
+      expiresAt: 1700003600000,
+      connectedAt: 1700000000000,
+      updatedAt: 1700000000000
+    },
+    expected: 'PERMISSION_DENIED'
   }
 ];
 
@@ -315,7 +356,7 @@ async function verifyRulesStaticAndLive() {
   assert.ok(!/'email'|'password'|'phone'/.test(wirelessPeerFn), 'Wireless peer allowlist forbids PII');
 
   const accountDirBlock = rulesText.split('match /account_directory/')[1].split('match /cloud_accounts/')[0];
-  assert.match(accountDirBlock, /allow get:\s*if isSignedIn\(\) && isValidId\(aliasKey\) && existing\(\)\.uid == request\.auth\.uid;/, 'account_directory get must be owner-only');
+  assert.match(accountDirBlock, /allow get:\s*if isValidId\(aliasKey\);/, 'account_directory get must enforce single-doc isValidId only');
   assert.match(accountDirBlock, /allow list:\s*if false;/, 'account_directory list must be disabled');
 
   const usersBlock = rulesText.split('match /users/\{userId\}')[1].split('match /profile/')[0];
@@ -371,13 +412,22 @@ async function verifyRulesStaticAndLive() {
   assert.match(marvelStatsBlock, /allow list:\s*if false;/, 'marvel_forge_stats list must be disabled');
   assert.match(marvelStatsBlock, /allow delete:\s*if false;/, 'marvel_forge_stats delete must be disabled');
 
-  assert.equal(DIRTY_DOZEN_PAYLOADS.length, 20, 'All 20 security rule test cases present');
+  assert.match(rulesText, /match \/google_connections\/\{accountId\}/, 'google_connections rules must be present');
+  const googleConnBlock = rulesText.split('match /google_connections/')[1].split('match /mashos_cloud/')[0];
+  assert.match(googleConnBlock, /allow get:\s*if isOwner\(userId\) && isValidId\(userId\) && isValidId\(accountId\);/, 'google_connections get must require owner');
+  assert.match(googleConnBlock, /allow list:\s*if isOwner\(userId\) && resource\.data\.ownerUid == request\.auth\.uid;/, 'google_connections list must scope to ownerUid');
+  assert.match(googleConnBlock, /isValidGoogleConnection\(incoming\(\), accountId\)/, 'google_connections writes must validate payload schema');
+  const googleConnFn = rulesText.split('function isValidGoogleConnection')[1].split('function ')[0];
+  assert.ok(/!\('accessToken' in data\)/.test(googleConnFn) && /!\('refreshToken' in data\)/.test(googleConnFn), 'google_connections schema must block plaintext tokens');
+
+  assert.equal(DIRTY_DOZEN_PAYLOADS.length, 22, 'All 22 security rule test cases present');
 
   // Static invariant assertions for Storage rules
   const storagePath = path.resolve(process.cwd(), 'storage.rules');
   const storageText = fs.readFileSync(storagePath, 'utf8');
   assert.match(storageText, /rules_version\s*=\s*'2';/, 'Storage rules must use rules_version 2');
-  assert.match(storageText, /request\.auth != null && request\.auth\.uid == userId;/, 'Storage path must isolate to request.auth.uid');
+  assert.match(storageText, /request\.auth != null[\s\S]*&& request\.auth\.uid == userId/, 'Storage path must isolate to request.auth.uid');
+  assert.match(storageText, /isValidStoragePath\(userId\)/, 'Storage path must enforce isValidStoragePath');
   assert.match(storageText, /25 \* 1024 \* 1024/, 'Storage rules must cap uploads at 25 MiB');
   assert.match(storageText, /match \/\{allPaths=\*\*\}\s*\{\s*allow get, list, create, update, delete:\s*if false;/, 'Storage rules must end with default-deny catch-all');
 

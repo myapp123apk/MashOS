@@ -8,7 +8,7 @@ import { settings } from './settings.ts';
 import { filesystem } from './filesystem.ts';
 import { processManager } from './processManager.ts';
 import { shellEngine } from './shellEngine.ts';
-import { getFirebaseIdToken } from './firebase.ts';
+import { getFirebaseIdToken, establishServerProxySession } from './firebase.ts';
 import { openFileInApp } from './fileAssociations.ts';
 import { chatEngine } from './chatEngine.ts';
 import { automateEngine } from './automateEngine.ts';
@@ -155,6 +155,8 @@ export class AtlasVoiceController {
   private launcherWaveFrameId: number | null = null;
   private launcherWaveListenersBound = false;
   private systemEnabled: boolean = true;
+  private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private errorNotifiedForSession: boolean = false;
 
   // DOM Elements
   private dockSlotEl: HTMLElement | null = null;
@@ -165,19 +167,19 @@ export class AtlasVoiceController {
     this.refreshLauncherWaves();
   }
 
+  public async syncFromCloud(): Promise<void> {
+    await atlasMemory.syncFromCloud();
+    this.loadSystemEnabledState();
+    this.syncSystemToggleUI();
+    this.applyLauncherThemeColors();
+    this.refreshLauncherWaves();
+  }
+
   public isAtlasInstalled(): boolean {
-    const svc = (window as any).MarketSvc;
-    if (svc && typeof svc.isInstalled === 'function') {
-      return Boolean(svc.isInstalled('atlas'));
-    }
-    return Boolean((window as any).MashCore?.apps?.registry?.['atlas']);
+    return true;
   }
 
   public syncInstalledState() {
-    const installed = this.isAtlasInstalled();
-    if (!installed && this.isVoiceActive()) {
-      this.endSession();
-    }
     this.ensureDockVoiceButton();
     this.updateStatusDot();
     this.syncSystemToggleUI();
@@ -229,26 +231,18 @@ export class AtlasVoiceController {
         'Atlas AI Voice',
         next ? 'Atlas AI Voice is now turned ON.' : 'Atlas AI Voice has been turned OFF.',
         next ? 'success' : 'info',
-        { appId: 'atlas' }
+        { appId: 'atlas', channel: 'toast' }
       );
     }
   }
 
   public toggleSystemEnabled(): boolean {
-    if (!this.isAtlasInstalled()) {
-      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to enable Atlas Voice.', 'info', { appId: 'market' });
-      return false;
-    }
     const next = !this.systemEnabled;
     this.setSystemEnabled(next, { notify: true, syncCloud: true });
     return next;
   }
 
   public handleLauncherVoiceButtonClick() {
-    if (!this.isAtlasInstalled()) {
-      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to use Atlas Voice.', 'info', { appId: 'market' });
-      return;
-    }
     if (!this.systemEnabled) {
       this.setSystemEnabled(true, { notify: true, syncCloud: true });
       return;
@@ -406,17 +400,15 @@ export class AtlasVoiceController {
   private micZeroGain: GainNode | null = null;
   private lastErrorMsg: string = '';
 
-  public async startSession() {
-    if (!this.isAtlasInstalled()) {
-      notifications.add('Atlas AI Required', 'Install ATLAS AI from Market to use Atlas Voice.', 'info', { appId: 'market' });
-      this.state = 'idle';
-      this.renderDockUI();
-      this.updateStatusDot();
-      return;
-    }
+  private notifyVoiceError(message: string) {
+    if (this.errorNotifiedForSession) return;
+    this.errorNotifiedForSession = true;
+    notifications.add('Atlas Voice', message, 'error', { appId: 'atlas', channel: 'toast' });
+  }
 
+  public async startSession() {
     if (!this.systemEnabled) {
-      notifications.add('Atlas Voice', 'Atlas AI Voice is currently turned OFF. Turn it ON from Control Center, Quick Settings, or Settings.', 'info', { appId: 'atlas' });
+      notifications.add('Atlas Voice', 'Atlas AI Voice is currently turned OFF. Turn it ON from Control Center, Quick Settings, or Settings.', 'info', { appId: 'atlas', channel: 'toast' });
       this.state = 'idle';
       this.renderDockUI();
       this.updateStatusDot();
@@ -426,7 +418,7 @@ export class AtlasVoiceController {
     if (this.state !== 'idle' && this.state !== 'error') return;
 
     if (isScreenLockedOrLogin() || !authManager.getCurrentUser() || sessionStorage.getItem('mashos_session_unlocked') !== 'true') {
-      notifications.add('Atlas Voice', 'Atlas Voice is disabled while signed out or on the lock screen.', 'warning');
+      notifications.add('Atlas Voice', 'Atlas Voice is disabled while signed out or on the lock screen.', 'warning', { channel: 'toast' });
       this.state = 'idle';
       this.renderDockUI();
       return;
@@ -436,6 +428,7 @@ export class AtlasVoiceController {
     this.userTranscriptBuffer = '';
     this.modelTranscriptBuffer = '';
     this.lastErrorMsg = '';
+    this.errorNotifiedForSession = false;
     this.clearGoodbyeTimers();
     this.isMuted = false;
     this.state = 'connecting';
@@ -444,6 +437,11 @@ export class AtlasVoiceController {
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Microphone access is not supported in this browser.');
+      }
+
+      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtxClass) {
+        throw new Error('Web Audio API is not supported in this browser.');
       }
 
       this.micStream = await navigator.mediaDevices.getUserMedia({
@@ -456,7 +454,16 @@ export class AtlasVoiceController {
         }
       });
 
-      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+      const primaryMicTrack = this.micStream.getAudioTracks()[0];
+      if (primaryMicTrack) {
+        primaryMicTrack.onended = () => {
+          if (this.isVoiceActive()) {
+            this.notifyVoiceError('Microphone disconnected. Voice session ended.');
+            this.endSession();
+          }
+        };
+      }
+
       const createAudioContext = (sampleRate: number): AudioContext => {
         try {
           return new AudioCtxClass({ sampleRate });
@@ -490,7 +497,8 @@ export class AtlasVoiceController {
       this.micZeroGain = this.inputAudioCtx.createGain();
       this.micZeroGain.gain.value = 0;
 
-      this.micProcessor = this.inputAudioCtx.createScriptProcessor(1024, 1, 1);
+      // 4096-sample frames (~256ms at 16kHz / ~85ms at 48kHz) prevent WebSocket flooding and rate limits
+      this.micProcessor = this.inputAudioCtx.createScriptProcessor(4096, 1, 1);
       this.micSource.connect(this.micProcessor);
       this.micProcessor.connect(this.micZeroGain);
       this.micZeroGain.connect(this.inputAudioCtx.destination);
@@ -533,12 +541,21 @@ export class AtlasVoiceController {
       if (!token) {
         token = await getFirebaseIdToken(true);
       }
+      await establishServerProxySession().catch(() => false);
       if (!token) {
         throw new Error('Authentication required for Atlas Voice. Please sign in again.');
       }
       const wsUrl = `${proto}//${window.location.host}/ws/atlas-live?token=${encodeURIComponent(token)}`;
 
       this.ws = new WebSocket(wsUrl);
+
+      if (this.connectTimeoutTimer) clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = setTimeout(() => {
+        if (this.state === 'connecting') {
+          this.notifyVoiceError('Timed out connecting to Atlas Live Voice service.');
+          this.endSession();
+        }
+      }, 15000);
 
       this.ws.onopen = () => {
         // Send initial context right away (queued server-side until Gemini Live session connects)
@@ -552,7 +569,7 @@ export class AtlasVoiceController {
       this.ws.onerror = () => {
         console.warn('[ATLAS VOICE] WebSocket connection error');
         if (!this.lastErrorMsg) {
-          this.lastErrorMsg = 'Voice connection error.';
+          this.lastErrorMsg = 'Could not connect to Atlas Live Voice service.';
         }
       };
 
@@ -560,7 +577,7 @@ export class AtlasVoiceController {
         if (this.state !== 'idle' && this.state !== 'error') {
           if (ev.code && ev.code !== 1000) {
             const msg = this.lastErrorMsg || ev.reason || `Voice connection closed unexpectedly (code ${ev.code}).`;
-            notifications.add('Atlas Voice', msg, 'error', { appId: 'atlas' });
+            this.notifyVoiceError(msg);
           }
           this.endSession();
         }
@@ -571,7 +588,7 @@ export class AtlasVoiceController {
       this.cleanupAudioAndSocket();
       this.state = 'error';
       this.renderDockUI();
-      notifications.add('Atlas Voice Error', errMsg, 'error', { appId: 'atlas' });
+      this.notifyVoiceError(errMsg);
       setTimeout(() => {
         if (this.state === 'error') {
           this.state = 'idle';
@@ -602,6 +619,10 @@ export class AtlasVoiceController {
   }
 
   private cleanupAudioAndSocket() {
+    if (this.connectTimeoutTimer) {
+      clearTimeout(this.connectTimeoutTimer);
+      this.connectTimeoutTimer = null;
+    }
     this.stopWaveAnimation();
     this.stopAllAudioPlayback();
 
@@ -611,7 +632,10 @@ export class AtlasVoiceController {
     }
 
     if (this.micProcessor) {
-      try { this.micProcessor.disconnect(); } catch {}
+      try {
+        this.micProcessor.onaudioprocess = null;
+        this.micProcessor.disconnect();
+      } catch {}
       this.micProcessor = null;
     }
     if (this.micZeroGain) {
@@ -627,7 +651,10 @@ export class AtlasVoiceController {
       this.outputGain = null;
     }
     if (this.micStream) {
-      this.micStream.getTracks().forEach(t => t.stop());
+      this.micStream.getTracks().forEach(t => {
+        t.onended = null;
+        t.stop();
+      });
       this.micStream = null;
     }
     if (this.inputAudioCtx) {
@@ -639,8 +666,17 @@ export class AtlasVoiceController {
       this.outputAudioCtx = null;
     }
     if (this.ws) {
-      try { this.ws.close(1000, 'Session ended'); } catch {}
+      const sock = this.ws;
       this.ws = null;
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+      try {
+        if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+          sock.close(1000, 'Session ended');
+        }
+      } catch {}
     }
   }
 
@@ -729,6 +765,10 @@ export class AtlasVoiceController {
     if (!msg || typeof msg.type !== 'string') return;
 
     if (msg.type === 'connected') {
+      if (this.connectTimeoutTimer) {
+        clearTimeout(this.connectTimeoutTimer);
+        this.connectTimeoutTimer = null;
+      }
       this.state = 'connected';
       this.renderDockUI();
       this.lastScreenFrameAt = 0;
@@ -739,10 +779,14 @@ export class AtlasVoiceController {
     }
 
     if (msg.type === 'error') {
+      if (this.connectTimeoutTimer) {
+        clearTimeout(this.connectTimeoutTimer);
+        this.connectTimeoutTimer = null;
+      }
       const errText = String(msg.error || 'Atlas Voice encountered an error.');
       this.lastErrorMsg = errText;
       console.error('[ATLAS VOICE] Server error:', errText);
-      notifications.add('Atlas Voice', errText, 'error', { appId: 'atlas' });
+      this.notifyVoiceError(errText);
       this.endSession();
       return;
     }
@@ -866,7 +910,6 @@ export class AtlasVoiceController {
       'keynote': 'slides',
       'atlas ai': 'atlas',
       'assistant': 'atlas',
-      'chatgpt': 'atlas',
       'ai': 'atlas',
       'address book': 'contacts',
       'people': 'contacts',

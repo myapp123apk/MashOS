@@ -82,6 +82,42 @@ export const archiveApp: AppDefinition = {
       currentZipBlob: null as Blob | null,
 
       async init() {
+        const activeFile = (window as any)._activeOpenFile;
+        if (activeFile && activeFile.name && activeFile.name.toLowerCase().endsWith('.zip') && activeFile.content) {
+          this.archiveName = activeFile.name;
+          try {
+            const raw = String(activeFile.content);
+            let loaded: JSZip;
+            if (raw.startsWith('data:') && raw.includes(',')) {
+              const b64 = raw.slice(raw.indexOf(',') + 1).replace(/\s+/g, '');
+              loaded = await JSZip.loadAsync(b64, { base64: true });
+            } else {
+              loaded = await JSZip.loadAsync(raw);
+            }
+            const parsed: ArchiveEntry[] = [];
+            for (const [name, obj] of Object.entries(loaded.files)) {
+              if (obj.dir) continue;
+              const text = await obj.async('string');
+              const bytes = await obj.async('uint8array');
+              parsed.push({
+                name,
+                size: bytes.byteLength,
+                compressedSize: Math.max(1, Math.round(bytes.byteLength * 0.65)),
+                date: (obj.date ? obj.date.toISOString() : new Date().toISOString()).slice(0, 10),
+                isDir: false,
+                content: text
+              });
+            }
+            this.currentZipBlob = await loaded.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+            this.entries = parsed;
+            this.renderEntries();
+            return;
+          } catch {
+            this.entries = [];
+            this.renderEntries();
+            return;
+          }
+        }
         await this.buildFromEntries([
           { name: 'Welcome.txt', size: 0, compressedSize: 0, date: new Date().toISOString().slice(0, 10), isDir: false, content: 'Welcome to MashOS v1.8.0!' },
           { name: 'QuickStart.md', size: 0, compressedSize: 0, date: new Date().toISOString().slice(0, 10), isDir: false, content: '# Quickstart Guide\nUse Terminal and Code Studio.' },

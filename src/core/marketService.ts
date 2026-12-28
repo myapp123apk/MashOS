@@ -11,22 +11,6 @@ import { appChangeTracker } from './appChangeTracker.ts';
 import { createLazyApp } from './lazyApp.ts';
 
 // Market-distributed apps loaded lazily when opened so main OS boot bundle remains tiny
-const atlasApp = createLazyApp(
-  { id: 'atlas', name: 'ATLAS AI', icon: 'sparkles', width: '1040px', height: '660px' },
-  () => import('../apps/atlasApp.ts').then((m) => m.atlasApp)
-);
-const chatgptApp = createLazyApp(
-  { id: 'chatgpt', name: 'ChatGPT', icon: 'message-circle', width: '1100px', height: '720px' },
-  () => import('../apps/ai/chatgptApp.ts').then((m) => m.chatgptApp)
-);
-const geminiApp = createLazyApp(
-  { id: 'gemini', name: 'Gemini', icon: 'sparkles', width: '1100px', height: '720px' },
-  () => import('../apps/ai/geminiApp.ts').then((m) => m.geminiApp)
-);
-const claudeApp = createLazyApp(
-  { id: 'claude', name: 'Claude', icon: 'feather', width: '1120px', height: '720px' },
-  () => import('../apps/ai/claudeApp.ts').then((m) => m.claudeApp)
-);
 const grokApp = createLazyApp(
   { id: 'grok', name: 'Grok', icon: 'zap', width: '1100px', height: '720px' },
   () => import('../apps/ai/grokApp.ts').then((m) => m.grokApp)
@@ -115,10 +99,6 @@ const minecraftApp = createLazyApp(
   { id: 'minecraft', name: 'Minecraft', icon: 'box', width: '1040px', height: '660px' },
   () => import('../apps/games/minecraftApp.ts').then((m) => m.minecraftApp)
 );
-const bloxBuildApp = createLazyApp(
-  { id: 'bloxbuild', name: 'Blox Build', icon: 'blocks', width: '1040px', height: '660px' },
-  () => import('../apps/games/bloxBuildApp.ts').then((m) => m.bloxBuildApp)
-);
 
 export type MarketCategory =
   | 'AI'
@@ -161,94 +141,6 @@ const MARKET_CLOUD_APP_ID = 'market_installed';
 const MARKET_RATINGS_CLOUD_APP_ID = 'market_ratings';
 
 export const MARKET_CATALOG: MarketAppEntry[] = [
-  {
-    id: 'atlas',
-    name: 'ATLAS AI',
-    category: 'AI',
-    icon: 'sparkles',
-    iconBg: 'bg-gradient-to-tr from-sky-500 via-indigo-600 to-violet-600',
-    bannerGradient: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 52%, #0c4a6e 100%)',
-    bannerAccent: '#38bdf8',
-    motif: 'waves',
-    version: '2.4',
-    sizeBytes: 346714,
-    sizeLabel: '338.6 KB',
-    tagline: 'System intelligence, live screen control, and Atlas Voice.',
-    details: [
-      'Includes Atlas AI Voice assistant across the dock, taskbar, and Quick Settings.',
-      'No voice button or microphone trigger appears anywhere until ATLAS AI is installed.',
-      'Reads your desktop screen and automates apps, files, and multi-step workflows.',
-      'Built-in side browser tab for instant web lookup, summaries, and research.',
-      'Uninstalling removes Atlas AI, hides Atlas Voice, and reverts changes made by the app.'
-    ],
-    appDef: atlasApp
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT',
-    category: 'AI',
-    icon: 'message-circle',
-    iconBg: 'bg-emerald-700/95',
-    bannerGradient: 'linear-gradient(135deg, #0d0d0d 0%, #171717 55%, #064e3b 100%)',
-    bannerAccent: '#10a37f',
-    motif: 'waves',
-    version: '1.0',
-    sizeBytes: 54200,
-    sizeLabel: '52.9 KB',
-    tagline: 'OpenAI GPT models via OpenRouter with Canvas, memory, and streaming chat.',
-    details: [
-      'Powered via OpenRouter using OpenAI (openai/*) models only — not an official OpenAI app.',
-      'Independent chat history, saved memory, model selector, and theme settings.',
-      'Includes split-screen Canvas for coding with live sandboxed HTML/SVG preview.',
-      'Supports streaming responses, stop/regenerate controls, and text/code file attachments.',
-      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
-    ],
-    appDef: chatgptApp
-  },
-  {
-    id: 'gemini',
-    name: 'Gemini',
-    category: 'AI',
-    icon: 'sparkles',
-    iconBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-purple-500',
-    bannerGradient: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #312e81 100%)',
-    bannerAccent: '#a8c7fa',
-    motif: 'prism',
-    version: '1.0',
-    sizeBytes: 53800,
-    sizeLabel: '52.5 KB',
-    tagline: 'Google Gemini models via OpenRouter with Canvas and saved info.',
-    details: [
-      'Powered via OpenRouter using Google (google/*) models only — not an official Google app.',
-      'Independent conversations, saved info memory, model switcher, and dark/light themes.',
-      'Includes Canvas coding pane with live sandboxed HTML/SVG preview and download.',
-      'Supports streaming replies, collapsible thinking blocks, and file attachments.',
-      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
-    ],
-    appDef: geminiApp
-  },
-  {
-    id: 'claude',
-    name: 'Claude',
-    category: 'AI',
-    icon: 'feather',
-    iconBg: 'bg-orange-700/95',
-    bannerGradient: 'linear-gradient(135deg, #1f1e1d 0%, #3a2a23 55%, #7c3f2c 100%)',
-    bannerAccent: '#d97757',
-    motif: 'layers',
-    version: '1.0',
-    sizeBytes: 54400,
-    sizeLabel: '53.1 KB',
-    tagline: 'Anthropic Claude models via OpenRouter with Artifacts and memory.',
-    details: [
-      'Powered via OpenRouter using Anthropic (anthropic/*) models only — not an official Anthropic app.',
-      'Warm parchment and dark modes inspired by Claude web, with isolated chat history.',
-      'Includes Artifacts split view for editing, previewing, and downloading generated code.',
-      'Supports streaming replies, custom instructions, saved memory, and file attachments.',
-      'Uses the shared server-side OpenRouter integration with no API key exposed in the browser.'
-    ],
-    appDef: claudeApp
-  },
   {
     id: 'grok',
     name: 'Grok',
@@ -714,27 +606,6 @@ export const MARKET_CATALOG: MarketAppEntry[] = [
       'Releases memory and stops game audio automatically when you close the window.'
     ],
     appDef: minecraftApp
-  },
-  {
-    id: 'bloxbuild',
-    name: 'Blox Build',
-    category: 'Games',
-    icon: 'blocks',
-    iconBg: 'bg-gradient-to-tr from-indigo-600 via-sky-500 to-cyan-400',
-    bannerGradient: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #0369a1 100%)',
-    bannerAccent: '#38bdf8',
-    motif: 'grid',
-    version: '1.0',
-    sizeBytes: 2048,
-    sizeLabel: '2.0 KB',
-    tagline: 'Build and explore voxel worlds in a clean full-window frame.',
-    details: [
-      'Opens https://tinyurl.com/blox-build directly inside a clean MashOS window frame.',
-      'Distraction-free viewport with zero extra toolbars or navigation bars.',
-      'Supports keyboard, mouse, pointer lock, and fullscreen interactions.',
-      'Releases frame resources cleanly whenever you close the window.'
-    ],
-    appDef: bloxBuildApp
   }
 ];
 
@@ -965,10 +836,9 @@ export class MarketService {
     this.persist();
     this.syncSystemVisibility();
 
-    const extra = id === 'atlas' ? ' Atlas Voice is now available.' : '';
     notifications.add(
       `${entry.name} Installed`,
-      `${entry.name} (${entry.sizeLabel}) is ready to launch.${extra}`,
+      `${entry.name} (${entry.sizeLabel}) is ready to launch.`,
       'success',
       { appId: id }
     );
@@ -979,10 +849,6 @@ export class MarketService {
     const entry = this.getEntry(id);
     if (!entry || !this.installedIds.has(id)) return false;
 
-    if (id === 'atlas') {
-      (window as any).AtlasVoice?.endSession?.();
-    }
-
     this.installedIds.delete(id);
     this.persist();
     this.syncSystemVisibility();
@@ -990,10 +856,9 @@ export class MarketService {
     await appChangeTracker.revertAllForApp(id);
     this.syncSystemVisibility();
 
-    const extra = id === 'atlas' ? ' Atlas Voice controls have been removed.' : '';
     notifications.add(
       `${entry.name} Uninstalled`,
-      `Removed from your apps and reverted its changes and files.${extra}`,
+      `Removed from your apps and reverted its changes and files.`,
       'info'
     );
     return true;

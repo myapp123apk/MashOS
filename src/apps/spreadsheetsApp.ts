@@ -99,7 +99,7 @@ export const spreadsheetsApp: AppDefinition = {
       init() {
         const file = (window as any)._activeOpenFile;
         if (file && file.content) {
-          if (file.name.endsWith('.csv')) {
+          if (String(file.name || '').toLowerCase().endsWith('.csv')) {
             this.parseCSV(file.content);
           } else {
             try {

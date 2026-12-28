@@ -84,6 +84,21 @@ export function createLazyApp(
           }
         });
     },
+    onReload(winEl: HTMLElement) {
+      if (!loadedApp) {
+        this.onMount?.(winEl);
+        return;
+      }
+      loadedApp.onClose?.();
+      const target =
+        (winEl.querySelector(`#${hostId}`) as HTMLElement | null) ||
+        (winEl.querySelector(`#win-body-${meta.id}`) as HTMLElement | null);
+      if (target) {
+        target.innerHTML = loadedApp.render();
+        refreshIcons(target);
+      }
+      loadedApp.onMount?.(winEl);
+    },
     onClose() {
       mountSeq++;
       loadedApp?.onClose?.();

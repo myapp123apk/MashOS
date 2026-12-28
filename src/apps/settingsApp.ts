@@ -23,6 +23,7 @@ const GOOGLE_G_ICON_SVG = `<svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24"
 function buildGoogleAccountInlineHTML(): string {
   const active = mailService.getActiveAccount();
   const isConnecting = mailService.connecting;
+  const isRestoring = mailService.hydrating || mailService.restoringSession;
   const isConfigured = mailService.isOAuthConfigured();
 
   if (active && active.connectedInSession) {
@@ -39,6 +40,15 @@ function buildGoogleAccountInlineHTML(): string {
         class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-semibold transition cursor-pointer">
         Disconnect
       </button>
+    `;
+  }
+
+  if (isRestoring) {
+    return `
+      <span class="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-semibold">
+        <span class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse"></span>
+        <span>Restoring Google Session…</span>
+      </span>
     `;
   }
 
@@ -73,15 +83,18 @@ function buildGoogleAccountInlineHTML(): string {
 function buildGoogleAccountCloudCardHTML(): string {
   const active = mailService.getActiveAccount();
   const isConnecting = mailService.connecting;
+  const isRestoring = mailService.hydrating || mailService.restoringSession;
   const isConfigured = mailService.isOAuthConfigured();
   const isConnected = Boolean(active && active.connectedInSession);
-  const needsReconnect = Boolean(active && !active.connectedInSession);
+  const needsReconnect = Boolean(active && !active.connectedInSession && !isRestoring);
 
   const statusPill = isConnected
     ? `<span class="inline-flex items-center space-x-1.5 text-emerald-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>Connected</span></span>`
-    : needsReconnect
-      ? `<span class="inline-flex items-center space-x-1.5 text-amber-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Reconnect Needed</span></span>`
-      : `<span class="inline-flex items-center space-x-1.5 text-gray-500 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-gray-400"></span><span>Not Connected</span></span>`;
+    : isRestoring
+      ? `<span class="inline-flex items-center space-x-1.5 text-sky-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-sky-500 animate-pulse"></span><span>Restoring…</span></span>`
+      : needsReconnect
+        ? `<span class="inline-flex items-center space-x-1.5 text-amber-600 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Reconnect Needed</span></span>`
+        : `<span class="inline-flex items-center space-x-1.5 text-gray-500 text-[11px] font-semibold"><span class="w-2 h-2 rounded-full bg-gray-400"></span><span>Not Connected</span></span>`;
 
   const actionButtons = isConnected
     ? `
@@ -102,28 +115,32 @@ function buildGoogleAccountCloudCardHTML(): string {
         Disconnect
       </button>
     `
-    : needsReconnect
+    : isRestoring
       ? `
-        <button type="button" onclick="window.MashSettingsAppCtrl.reconnectGoogleAccount()" ${isConnecting ? 'disabled' : ''}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
-          <span>${isConnecting ? 'Connecting…' : 'Reconnect Google Account'}</span>
-        </button>
-        <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
-          class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold transition cursor-pointer">
-          Disconnect
-        </button>
+        <span class="text-xs text-sky-700 font-medium">Restoring your encrypted Google session…</span>
       `
-      : `
-        <button type="button" onclick="window.MashSettingsAppCtrl.connectGoogleAccount()" ${isConnecting || !isConfigured ? 'disabled' : ''}
-          class="inline-flex items-center gap-2 px-3.5 py-1.5 bg-white hover:bg-gray-50 disabled:opacity-60 text-gray-800 border border-gray-300 shadow-xs rounded-lg text-xs font-semibold transition cursor-pointer">
-          ${GOOGLE_G_ICON_SVG}
-          <span>${isConnecting ? 'Connecting…' : isConfigured ? 'Connect Google Account' : 'Google OAuth Unavailable'}</span>
-        </button>
-        <button type="button" onclick="window.MashSettingsAppCtrl.openMapsApp()"
-          class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 rounded-lg text-xs font-semibold transition cursor-pointer">
-          Open Maps
-        </button>
-      `;
+      : needsReconnect
+        ? `
+          <button type="button" onclick="window.MashSettingsAppCtrl.reconnectGoogleAccount()" ${isConnecting ? 'disabled' : ''}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
+            <span>${isConnecting ? 'Connecting…' : 'Reconnect Google Account'}</span>
+          </button>
+          <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
+            class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold transition cursor-pointer">
+            Disconnect
+          </button>
+        `
+        : `
+          <button type="button" onclick="window.MashSettingsAppCtrl.connectGoogleAccount()" ${isConnecting || !isConfigured ? 'disabled' : ''}
+            class="inline-flex items-center gap-2 px-3.5 py-1.5 bg-white hover:bg-gray-50 disabled:opacity-60 text-gray-800 border border-gray-300 shadow-xs rounded-lg text-xs font-semibold transition cursor-pointer">
+            ${GOOGLE_G_ICON_SVG}
+            <span>${isConnecting ? 'Connecting…' : isConfigured ? 'Connect Google Account' : 'Google OAuth Unavailable'}</span>
+          </button>
+          <button type="button" onclick="window.MashSettingsAppCtrl.openMapsApp()"
+            class="px-3 py-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-800 rounded-lg text-xs font-semibold transition cursor-pointer">
+            Open Maps
+          </button>
+        `;
 
   return `
     <div class="font-semibold text-gray-800 flex items-center justify-between gap-2">
@@ -149,7 +166,7 @@ function buildGoogleAccountCloudCardHTML(): string {
     <p class="text-gray-600 text-xs leading-relaxed">
       Connecting your Google account unlocks your real Gmail inbox and sending in <strong>Mail</strong>, plus your <strong>Drive</strong> folder in <strong>Files</strong>.
       <strong>Maps</strong> works automatically with Google Maps Platform and does not require signing in to Google.
-      Access tokens stay strictly in memory for this session.
+      Your Google connection stays encrypted in your MashOS cloud profile so it stays signed in across reloads and sessions.
     </p>
     <div class="pt-1 flex flex-wrap items-center gap-2">
       ${actionButtons}
@@ -1290,7 +1307,7 @@ export const settingsApp: AppDefinition = {
                 </div>
                 <input id="set-bg-sync-toggle" type="checkbox" onchange="window.MashSettingsAppCtrl.toggleBackgroundSync(this.checked)" class="w-4 h-4 accent-blue-600 cursor-pointer" />
               </label>
-              <label id="set-atlas-voice-row" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
+              <label id="set-atlas-voice-row" class="flex items-center justify-between text-xs text-gray-700 cursor-pointer pt-2 border-t border-gray-200">
                 <div>
                   <div class="font-semibold text-gray-900">Atlas AI Voice System (All OS Launchers)</div>
                   <div class="text-[10px] text-gray-500">Enable or disable the Atlas AI Voice waves bar &amp; live voice assistant across MashOS, Windows 11, and macOS</div>
@@ -1618,7 +1635,7 @@ export const settingsApp: AppDefinition = {
         const syncEl = document.getElementById('set-bg-sync-toggle') as HTMLInputElement | null;
         if (syncEl) syncEl.checked = backgroundRuntime.isBackgroundSyncEnabled();
         const voiceRow = document.getElementById('set-atlas-voice-row');
-        if (voiceRow) voiceRow.classList.toggle('hidden', !(window as any).MarketSvc?.isInstalled?.('atlas'));
+        if (voiceRow) voiceRow.classList.remove('hidden');
         const voiceEl = document.getElementById('set-atlas-voice-toggle') as HTMLInputElement | null;
         if (voiceEl) voiceEl.checked = (window as any).AtlasVoice?.isSystemEnabled?.() !== false;
         const syncLastEl = document.getElementById('set-bg-sync-last');

@@ -897,33 +897,9 @@ export class DesktopWidgetManager {
   }
 
   public syncAtlasWidgetLifecycle(_isMarketEvent: boolean) {
-    if (!this.isMarketStateAuthoritative()) return;
-    const atlasInstalled = marketService.isInstalled('atlas');
     const existing = this.widgets.filter((w) => w.type === 'atlas_quick_chat');
 
-    if (!atlasInstalled) {
-      if (existing.length > 0) {
-        this.widgets = this.widgets.filter((w) => w.type !== 'atlas_quick_chat');
-        existing.forEach((w) => document.getElementById(`widget-card-${w.id}`)?.remove());
-        this.saveWidgets();
-      }
-      // Also strip from inactive monitor layouts so it cannot linger when ATLAS is uninstalled
-      let dirty = false;
-      for (const mId of Object.keys(this.engineConfig.monitorLayouts)) {
-        const list = this.engineConfig.monitorLayouts[mId] || [];
-        const filtered = list.filter((w) => w.type !== 'atlas_quick_chat');
-        if (filtered.length !== list.length) {
-          this.engineConfig.monitorLayouts[mId] = filtered;
-          dirty = true;
-        }
-      }
-      if (dirty) this.saveEngineConfig();
-      this.atlasWidgetDismissed = false;
-      this.deletedWidgetIds = this.deletedWidgetIds.filter((id) => id !== 'widget_atlas_quick_chat');
-      return;
-    }
-
-    // ATLAS AI is installed -> ensure ATLAS Quick Chat appears on desktop automatically if not previously seeded or dismissed
+    // ATLAS AI is a core system app -> seed ATLAS Quick Chat on desktop automatically if not previously seeded or dismissed
     if (existing.length === 0 && !this.atlasWidgetDismissed && !this.deletedWidgetIds.includes('widget_atlas_quick_chat')) {
       if (!this.isWorkspaceReadyForLayout()) return;
       const uid = userCloudSync.getUid();
@@ -1215,11 +1191,7 @@ export class DesktopWidgetManager {
   }
 
   public getAvailableSystemWidgets(): WidgetCatalogEntry[] {
-    const atlasInstalled = marketService.isInstalled('atlas');
-    return SYSTEM_WIDGET_CATALOG.filter((w) => {
-      if (w.requiresAppInstalled === 'atlas') return atlasInstalled;
-      return true;
-    });
+    return SYSTEM_WIDGET_CATALOG;
   }
 
   public getAllDesktopReadyWidgets(): WidgetCatalogEntry[] {
@@ -1604,11 +1576,6 @@ export class DesktopWidgetManager {
 
   public addWidget(type: WidgetType, initialX?: number, initialY?: number, options?: { alwaysOnTop?: boolean; size?: WidgetSize }) {
     if (!VALID_TYPES.has(type)) return;
-    if (type === 'atlas_quick_chat' && !marketService.isInstalled('atlas')) {
-      notifications.add('ATLAS AI Required', 'Install ATLAS AI from Market to unlock the ATLAS Quick Chat widget.', 'info');
-      marketService.openInMarket('atlas');
-      return;
-    }
     if (STORE_TYPE_SET.has(type)) {
       if (marketService.isInitialized() && !marketService.isInstalled('widgets_store')) {
         notifications.add('Widgets Store Required', 'Install Widgets from Market to add store widgets.', 'info');

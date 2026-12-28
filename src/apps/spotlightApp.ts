@@ -192,7 +192,6 @@ export class SpotlightSearch {
       { id: 'act-snk', keyword: 'snake', appId: 'snake', title: 'Play Snake', subtitle: 'Neon Retro Game', icon: 'gamepad-2', act: () => core?.apps?.open('snake') },
       { id: 'act-racer', keyword: 'racer', appId: 'racer', title: 'Speed Racer', subtitle: 'High Speed Racing Game', icon: 'gauge', act: () => core?.apps?.open('racer') },
       { id: 'act-pp', keyword: 'pingpong', appId: 'pingpong', title: 'Ping Pong', subtitle: 'Olympic Table Tennis', icon: 'activity', act: () => core?.apps?.open('pingpong') },
-      { id: 'act-bloxbuild', keyword: 'blox build block voxel game', appId: 'bloxbuild', title: 'Blox Build', subtitle: 'Voxel Building Game', icon: 'blocks', act: () => core?.apps?.open('bloxbuild') },
       { id: 'act-chess', keyword: 'chess', appId: 'chess', title: 'Chess Master', subtitle: 'FIDE Tournament AI Chess', icon: 'crown', act: () => core?.apps?.open('chess') },
       { id: 'act-chat', keyword: 'chat', appId: 'chat', title: 'Open Chat', subtitle: 'Real-Time Messaging & Cloud Sync', icon: 'message-square', act: () => core?.apps?.open('chat') },
       { id: 'act-mail', keyword: 'mail email gmail inbox compose send', appId: 'mail', title: 'Open Mail', subtitle: 'Gmail Inbox, Composer & Sync', icon: 'mail', act: () => core?.apps?.open('mail') },
@@ -273,7 +272,7 @@ export class SpotlightSearch {
               filesystem.currentPath = f.path;
               core.apps.open('files');
             } else {
-              void openFileInApp(f.path, f.node.isOffloaded ? undefined : f.node.content);
+              void openFileInApp(f.path);
             }
             this.close();
           }

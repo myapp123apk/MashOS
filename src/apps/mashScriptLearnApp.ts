@@ -14,9 +14,10 @@ import { notifications } from '../core/notifications.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
 import { launchMashScriptWindow } from './mashScriptApp.ts';
+import { mountMashProfilerPanel } from '../core/mashscript/profilerUi.ts';
 
 type LearnTab = 'lessons' | 'wordlets' | 'templates' | 'lab';
-type LabViewMode = 'compiled' | 'ast' | 'preview';
+type LabViewMode = 'compiled' | 'ast' | 'preview' | 'profiler';
 
 const WORDLET_CATEGORIES: Array<'All' | MashScriptWordlet['category']> = [
   'All',
@@ -96,12 +97,25 @@ export const mashScriptLearnApp: AppDefinition = {
     let labCode = MASHSCRIPT_HELLO_WORLD_EXAMPLE;
     let labViewMode: LabViewMode = 'compiled';
     let previewSession: MashScriptSession | null = null;
+    let previewCanvasHost: HTMLElement | null = null;
+    let previewCodeKey = '';
+    let profilerCleanup: (() => void) | null = null;
+
+    const cleanupProfilerUi = () => {
+      if (profilerCleanup) {
+        profilerCleanup();
+        profilerCleanup = null;
+      }
+    };
 
     const disposePreview = () => {
+      cleanupProfilerUi();
       if (previewSession) {
         previewSession.dispose();
         previewSession = null;
       }
+      previewCanvasHost = null;
+      previewCodeKey = '';
     };
 
     const copyText = (text: string, label: string) => {
@@ -443,7 +457,7 @@ export const mashScriptLearnApp: AppDefinition = {
     };
 
     const renderLabOutput = () => {
-      disposePreview();
+      cleanupProfilerUi();
       const outEl = bodyEl.querySelector('#msh-lab-output') as HTMLElement | null;
       const statsEl = bodyEl.querySelector('#msh-lab-stats') as HTMLElement | null;
       if (!outEl) return;
@@ -457,14 +471,57 @@ export const mashScriptLearnApp: AppDefinition = {
           : 'text-[11px] font-mono tabular-nums text-slate-400';
       }
 
+      if (previewSession && previewCodeKey !== labCode) {
+        disposePreview();
+      }
+
+      const ensureLabRuntime = () => {
+        if (!previewSession || !previewCanvasHost || previewCodeKey !== labCode) {
+          disposePreview();
+          const host = document.createElement('div');
+          host.className = 'w-full h-full overflow-hidden';
+          const { session } = mountMashScriptInto(host, labCode);
+          previewCanvasHost = host;
+          previewSession = session;
+          previewCodeKey = labCode;
+        }
+      };
+
       if (labViewMode === 'preview') {
-        outEl.className = 'flex-1 overflow-hidden bg-slate-950';
+        ensureLabRuntime();
+        outEl.className = 'flex-1 overflow-hidden bg-slate-950 flex flex-col';
         outEl.innerHTML = '';
-        const { session } = mountMashScriptInto(outEl, labCode);
-        previewSession = session;
+        if (previewCanvasHost) {
+          previewCanvasHost.className = 'flex-1 overflow-hidden';
+          outEl.appendChild(previewCanvasHost);
+        }
+      } else if (labViewMode === 'profiler') {
+        ensureLabRuntime();
+        outEl.className = 'flex-1 overflow-hidden bg-[#070b12] flex flex-col';
+        outEl.innerHTML = '';
+        if (previewCanvasHost) {
+          previewCanvasHost.className = 'hidden';
+          outEl.appendChild(previewCanvasHost);
+        }
+        const profHost = document.createElement('div');
+        outEl.appendChild(profHost);
+        profilerCleanup = mountMashProfilerPanel(
+          profHost,
+          () => previewSession,
+          {
+            onOpenPreview: () => {
+              labViewMode = 'preview';
+              renderLabOutput();
+            }
+          }
+        );
       } else if (labViewMode === 'ast') {
         outEl.className = 'flex-1 overflow-auto p-4 bg-[#070b12] select-text';
         outEl.innerHTML = `<pre class="text-[11px] font-mono text-amber-200 whitespace-pre leading-relaxed">${escapeHTML(compiled.astJson)}</pre>`;
+        if (previewCanvasHost) {
+          previewCanvasHost.className = 'hidden';
+          outEl.appendChild(previewCanvasHost);
+        }
       } else {
         outEl.className = 'flex-1 overflow-auto p-4 bg-[#070b12] select-text space-y-3';
         const diagHtml = compiled.parse.diagnostics.length > 0
@@ -482,6 +539,10 @@ export const mashScriptLearnApp: AppDefinition = {
             </div>`
           : '';
         outEl.innerHTML = `${diagHtml}<pre class="text-[11px] font-mono text-sky-200 whitespace-pre-wrap leading-relaxed">${escapeHTML(compiled.pseudoCode)}</pre>`;
+        if (previewCanvasHost) {
+          previewCanvasHost.className = 'hidden';
+          outEl.appendChild(previewCanvasHost);
+        }
       }
 
       bodyEl.querySelectorAll('[data-lab-mode]').forEach((btn) => {
@@ -504,6 +565,7 @@ export const mashScriptLearnApp: AppDefinition = {
               <button type="button" data-lab-mode="compiled">Compiled Code</button>
               <button type="button" data-lab-mode="ast">AST JSON</button>
               <button type="button" data-lab-mode="preview">Live Preview</button>
+              <button type="button" data-lab-mode="profiler">Profiler</button>
             </div>
             <button type="button" id="msh-lab-run" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap">Pop Out</button>
             <button type="button" id="msh-lab-studio" class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs cursor-pointer whitespace-nowrap">Edit in Studio</button>

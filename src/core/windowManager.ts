@@ -151,9 +151,45 @@ export class WindowManager {
     });
   }
 
-  public createWindow(app: AppDefinition) {
+  public reloadWindow(app: AppDefinition) {
+    const existing = this.windows.find(w => w.id === app.id);
+    if (!existing || existing.el.dataset.closing === '1') {
+      this.createWindow(app);
+      return;
+    }
+    if (existing.workspaceId !== this.currentWorkspace) {
+      this.switchWorkspace(existing.workspaceId);
+    }
+    if (app.onReload) {
+      try {
+        app.onReload(existing.el);
+      } catch (e) {
+        console.warn('App reload error:', e);
+      }
+      this.focus(app.id);
+      return;
+    }
+    if (app.onClose) {
+      try { app.onClose(); } catch { /* ignore */ }
+    }
+    const bodyEl = existing.el.querySelector(`#win-body-${app.id}`) as HTMLElement | null;
+    if (bodyEl) {
+      bodyEl.innerHTML = app.render();
+      refreshIcons(bodyEl);
+    }
+    if (app.onMount) {
+      try { app.onMount(existing.el); } catch (e) { console.warn('App remount error:', e); }
+    }
+    this.focus(app.id);
+  }
+
+  public createWindow(app: AppDefinition, options?: { reload?: boolean }) {
     const existing = this.windows.find(w => w.id === app.id);
     if (existing) {
+      if (options?.reload) {
+        this.reloadWindow(app);
+        return;
+      }
       if (existing.workspaceId !== this.currentWorkspace) {
         this.switchWorkspace(existing.workspaceId);
       }

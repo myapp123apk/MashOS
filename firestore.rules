@@ -683,6 +683,43 @@ service cloud.firestore {
         && data.updatedAt is number;
     }
 
+    function isValidGoogleConnection(data, accountId) {
+      return data is map
+        && data.keys().hasAll([
+          'id', 'ownerUid', 'provider', 'email', 'scope',
+          'ciphertext', 'iv', 'expiresAt', 'connectedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'provider', 'email', 'displayName', 'picture', 'scope',
+          'ciphertext', 'iv', 'expiresAt', 'historyId', 'lastSyncedAt',
+          'messagesTotal', 'threadsTotal', 'needsUserAction', 'connectedAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == accountId
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128
+        && data.provider is string && data.provider in ['gmail', 'google']
+        && isValidEmail(data.email)
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('picture' in data) || data.picture == null || (data.picture is string && data.picture.size() <= 1024))
+        && data.scope is string && data.scope.size() >= 1 && data.scope.size() <= 2048
+        && data.ciphertext is string && data.ciphertext.size() >= 16 && data.ciphertext.size() <= 16384
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 128
+        && data.expiresAt is number && data.expiresAt >= 0
+        && (!('historyId' in data) || (data.historyId is string && data.historyId.size() <= 64))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is number && data.lastSyncedAt >= 0))
+        && (!('messagesTotal' in data) || (data.messagesTotal is number && data.messagesTotal >= 0))
+        && (!('threadsTotal' in data) || (data.threadsTotal is number && data.threadsTotal >= 0))
+        && (!('needsUserAction' in data) || data.needsUserAction is bool)
+        && data.connectedAt is number && data.connectedAt >= 0
+        && data.updatedAt is number && data.updatedAt >= 0
+        && !('accessToken' in data)
+        && !('refreshToken' in data)
+        && !('token' in data)
+        && !('clientSecret' in data)
+        && !('password' in data)
+        && !('isAdmin' in data)
+        && !('role' in data);
+    }
+
     function canAccessConversation(convId) {
       return isSignedIn() && (
         convId == 'global_mass_chat' ||
@@ -1024,6 +1061,25 @@ service cloud.firestore {
           && incoming().ownerUid == existing().ownerUid
           && incoming().diff(existing()).affectedKeys().hasOnly(['currentWorkspace', 'openWindows', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      match /google_connections/{accountId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(accountId);
+        allow list: if isOwner(userId) && resource.data.ownerUid == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(accountId)
+          && isValidGoogleConnection(incoming(), accountId);
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(accountId)
+          && isValidGoogleConnection(incoming(), accountId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().id == existing().id
+          && incoming().provider == existing().provider
+          && incoming().email == existing().email
+          && incoming().connectedAt == existing().connectedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'picture', 'scope', 'ciphertext', 'iv', 'expiresAt',
+            'historyId', 'lastSyncedAt', 'messagesTotal', 'threadsTotal', 'needsUserAction', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(accountId);
       }
     }
 

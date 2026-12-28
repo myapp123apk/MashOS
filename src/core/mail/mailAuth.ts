@@ -1,9 +1,11 @@
-// MashOS Mail — Client-Side Google OAuth Token Manager (In-Memory Only)
-// Uses Google Identity Services (GIS) popup token flow with the project's existing Web OAuth Client ID.
+// MashOS Mail & Drive — Client-Side Google OAuth Token Manager
+// Uses Google Identity Services (GIS) token flow with the project's Web OAuth Client ID.
 // Preserves the user's primary MashOS Firebase Auth session completely untouched.
-// Access tokens are NEVER stored in localStorage, sessionStorage, or Firestore.
+// Tokens are held in memory for fast API calls and persisted encrypted (AES-256-GCM)
+// per authenticated user in Firestore via googleConnectionStore.ts.
 
 import firebaseAppletConfig from '../../../firebase-applet-config.json';
+import { clearGoogleConnectionCryptoCache } from './googleConnectionStore.ts';
 
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
@@ -16,7 +18,7 @@ export const GOOGLE_WORKSPACE_SCOPES = [
 
 export const GMAIL_SCOPES = GOOGLE_WORKSPACE_SCOPES;
 
-interface CachedTokenEntry {
+export interface CachedTokenEntry {
   accessToken: string;
   expiresAt: number;
   scope: string;
@@ -54,8 +56,14 @@ declare global {
 
 const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 const OAUTH_CLIENT_ID = String((firebaseAppletConfig as any)?.oAuthClientId || '').trim();
+const TOKEN_EXPIRY_SKEW_MS = 30_000;
+const DEFAULT_PROACTIVE_THRESHOLD_MS = 300_000; // 5 minutes
+const SILENT_FAILURE_COOLDOWN_MS = 60_000;
 
 const tokenCache = new Map<string, CachedTokenEntry>();
+const inflightSilentRefreshes = new Map<string, Promise<CachedTokenEntry | null>>();
+const silentCooldownUntil = new Map<string, number>();
+const tokenUpdateListeners = new Set<(email: string, entry: CachedTokenEntry) => void>();
 let gisLoadPromise: Promise<void> | null = null;
 
 function ensureGisScript(): Promise<void> {
@@ -109,7 +117,7 @@ function getValidEntry(email: string): CachedTokenEntry | null {
   if (!key) return null;
   const entry = tokenCache.get(key);
   if (!entry) return null;
-  if (Date.now() >= entry.expiresAt - 30_000) {
+  if (Date.now() >= entry.expiresAt - TOKEN_EXPIRY_SKEW_MS) {
     tokenCache.delete(key);
     return null;
   }
@@ -128,6 +136,16 @@ export function hasDriveWriteScope(scopeStr: string): boolean {
   return granted.has(DRIVE_SCOPE) || granted.has('https://www.googleapis.com/auth/drive.file');
 }
 
+export function getCachedGmailEntry(email: string): CachedTokenEntry | null {
+  return getValidEntry(email);
+}
+
+export function isGmailTokenExpiringSoon(email: string, thresholdMs = DEFAULT_PROACTIVE_THRESHOLD_MS): boolean {
+  const entry = getValidEntry(email);
+  if (!entry) return true;
+  return Date.now() >= entry.expiresAt - Math.max(TOKEN_EXPIRY_SKEW_MS, thresholdMs);
+}
+
 export function getCachedGmailToken(email: string): string | null {
   return getValidEntry(email)?.accessToken || null;
 }
@@ -142,7 +160,7 @@ export function getCachedDriveToken(email: string): string | null {
 export function getAnyCachedDriveSession(): { email: string; accessToken: string } | null {
   const now = Date.now();
   for (const [email, entry] of tokenCache.entries()) {
-    if (now >= entry.expiresAt - 30_000) {
+    if (now >= entry.expiresAt - TOKEN_EXPIRY_SKEW_MS) {
       tokenCache.delete(email);
       continue;
     }
@@ -153,29 +171,55 @@ export function getAnyCachedDriveSession(): { email: string; accessToken: string
   return null;
 }
 
-export function storeGmailToken(email: string, accessToken: string, expiresInSec = 3500, scope = '') {
+export function storeGmailToken(email: string, accessToken: string, expiresInSec = 3500, scope = ''): CachedTokenEntry | null {
+  const expiresAt = Date.now() + Math.max(60, expiresInSec) * 1000;
+  return storeGmailTokenAt(email, accessToken, expiresAt, scope);
+}
+
+export function storeGmailTokenAt(
+  email: string,
+  accessToken: string,
+  expiresAtMs: number,
+  scope = ''
+): CachedTokenEntry | null {
   const key = email.toLowerCase().trim();
-  if (!key || !accessToken) return;
-  tokenCache.set(key, {
+  if (!key || !accessToken) return null;
+  if (Date.now() >= expiresAtMs - TOKEN_EXPIRY_SKEW_MS) {
+    return null;
+  }
+  const entry: CachedTokenEntry = {
     accessToken,
-    expiresAt: Date.now() + Math.max(60, expiresInSec) * 1000,
-    scope
-  });
+    expiresAt: Math.round(expiresAtMs),
+    scope: scope || GMAIL_SCOPES.join(' ')
+  };
+  tokenCache.set(key, entry);
+  silentCooldownUntil.delete(key);
+  return entry;
 }
 
 export function clearGmailToken(email: string) {
-  tokenCache.delete(email.toLowerCase().trim());
+  const key = email.toLowerCase().trim();
+  tokenCache.delete(key);
 }
 
 export function clearAllGmailTokens() {
   tokenCache.clear();
+  inflightSilentRefreshes.clear();
+  silentCooldownUntil.clear();
+}
+
+export function onGmailTokenUpdated(
+  listener: (email: string, entry: CachedTokenEntry) => void
+): () => void {
+  tokenUpdateListeners.add(listener);
+  return () => tokenUpdateListeners.delete(listener);
 }
 
 export function getConnectedGmailEmailsInMemory(): string[] {
   const now = Date.now();
   const valid: string[] = [];
   for (const [email, entry] of tokenCache.entries()) {
-    if (now < entry.expiresAt - 30_000) {
+    if (now < entry.expiresAt - TOKEN_EXPIRY_SKEW_MS) {
       valid.push(email);
     } else {
       tokenCache.delete(email);
@@ -187,6 +231,7 @@ export function getConnectedGmailEmailsInMemory(): string[] {
 export async function requestGmailAccessToken(opts?: {
   loginHint?: string;
   silent?: boolean;
+  forceConsent?: boolean;
 }): Promise<{ accessToken: string; expiresIn: number; scope: string }> {
   if (!isGmailOAuthConfigured()) {
     throw new Error('Google OAuth Web Client ID is not configured in firebase-applet-config.json.');
@@ -198,13 +243,34 @@ export async function requestGmailAccessToken(opts?: {
     throw new Error('Google sign-in client is unavailable.');
   }
 
+  const prompt = opts?.silent
+    ? ''
+    : opts?.forceConsent
+      ? opts?.loginHint
+        ? 'consent'
+        : 'select_account consent'
+      : opts?.loginHint
+        ? ''
+        : 'select_account';
+
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+        timeoutHandle = null;
+      }
       fn();
     };
+
+    if (opts?.silent) {
+      timeoutHandle = setTimeout(() => {
+        finish(() => reject(new Error('Silent Google session refresh timed out.')));
+      }, 12_000);
+    }
 
     const client = oauth2.initTokenClient({
       client_id: OAUTH_CLIENT_ID,
@@ -241,19 +307,77 @@ export async function requestGmailAccessToken(opts?: {
 
     try {
       client.requestAccessToken({
-        prompt: opts?.silent ? '' : opts?.loginHint ? 'consent' : 'select_account consent',
+        prompt,
         login_hint: opts?.loginHint || undefined
       });
     } catch (err: any) {
-      finish(() => reject(new Error(err?.message || 'Unable to launch Google sign-in popup.')));
+      finish(() => reject(new Error(err?.message || 'Unable to launch Google sign-in.')));
     }
   });
+}
+
+export async function refreshGmailTokenSilently(
+  email: string,
+  opts?: { ignoreCooldown?: boolean }
+): Promise<CachedTokenEntry | null> {
+  const key = email.toLowerCase().trim();
+  if (!key || !isGmailOAuthConfigured() || typeof window === 'undefined') return null;
+
+  const inflight = inflightSilentRefreshes.get(key);
+  if (inflight) return inflight;
+
+  if (!opts?.ignoreCooldown) {
+    const cooldown = silentCooldownUntil.get(key) || 0;
+    if (Date.now() < cooldown) {
+      return null;
+    }
+  }
+
+  const p = (async () => {
+    try {
+      const res = await requestGmailAccessToken({ loginHint: key, silent: true });
+      const stored = storeGmailToken(key, res.accessToken, res.expiresIn, res.scope);
+      if (stored) {
+        for (const listener of tokenUpdateListeners) {
+          try {
+            listener(key, stored);
+          } catch { /* ignore */ }
+        }
+      }
+      return stored;
+    } catch {
+      silentCooldownUntil.set(key, Date.now() + SILENT_FAILURE_COOLDOWN_MS);
+      return null;
+    } finally {
+      inflightSilentRefreshes.delete(key);
+    }
+  })();
+
+  inflightSilentRefreshes.set(key, p);
+  return p;
+}
+
+export async function ensureFreshGmailToken(
+  email: string,
+  opts?: { ignoreCooldown?: boolean; minRemainingMs?: number }
+): Promise<CachedTokenEntry | null> {
+  const key = email.toLowerCase().trim();
+  if (!key) return null;
+  const existing = getValidEntry(key);
+  const minRemaining = opts?.minRemainingMs ?? 60_000;
+  if (existing && existing.expiresAt - Date.now() > minRemaining) {
+    return existing;
+  }
+  const refreshed = await refreshGmailTokenSilently(key, { ignoreCooldown: opts?.ignoreCooldown });
+  return refreshed || existing;
 }
 
 export async function revokeGmailToken(email: string): Promise<void> {
   const key = email.toLowerCase().trim();
   const entry = tokenCache.get(key);
   tokenCache.delete(key);
+  inflightSilentRefreshes.delete(key);
+  silentCooldownUntil.delete(key);
   if (!entry?.accessToken) return;
   try {
     await ensureGisScript();
@@ -263,9 +387,10 @@ export async function revokeGmailToken(email: string): Promise<void> {
   }
 }
 
-// Automatically wipe all in-memory OAuth tokens when user signs out of MashOS
+// Automatically wipe all in-memory OAuth tokens and crypto keys when user signs out of MashOS
 if (typeof window !== 'undefined') {
   window.addEventListener('mashos_before_logout', () => {
     clearAllGmailTokens();
+    clearGoogleConnectionCryptoCache();
   });
 }

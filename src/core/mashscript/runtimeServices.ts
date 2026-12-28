@@ -722,20 +722,22 @@ export function closeMashApp(appId: string): void {
 }
 
 export function openMashFileInViewer(path: string): void {
-  const node = filesystem.getNode(path);
-  if (!node || node.type !== 'file') return;
-  const ext = node.name.split('.').pop()?.toLowerCase() || 'txt';
-  (window as any)._activeOpenFile = {
-    path,
-    name: node.name,
-    content: node.content || '',
-    ext
-  };
-  if (ext === 'msh') {
-    (window as any).MashCore?.apps?.open?.('mashscript');
-  } else {
-    (window as any).MashCore?.apps?.open?.('textviewer');
-  }
+  void import('../fileAssociations.ts')
+    .then(({ openFileInApp }) => openFileInApp(path))
+    .catch(() => {
+      const node = filesystem.getNode(path);
+      if (!node || node.type !== 'file') return;
+      const ext = node.name.split('.').pop()?.toLowerCase() || 'txt';
+      (window as any)._activeOpenFile = {
+        path,
+        name: node.name,
+        content: node.content || '',
+        mime: node.mime || 'text/plain',
+        size: node.size,
+        ext
+      };
+      (window as any).MashCore?.apps?.open?.(ext === 'msh' ? 'mashscript' : 'textviewer', { reload: true });
+    });
 }
 
 export async function showMashDialog(title: string, message: string, defaultValue = ''): Promise<string | null> {

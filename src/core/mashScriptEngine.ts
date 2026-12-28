@@ -338,6 +338,56 @@ export interface MashScriptCompiledOutput {
   };
 }
 
+export interface MashScriptProfilerLineStat {
+  line: number;
+  kind: string;
+  calls: number;
+  totalMs: number;
+  avgMs: number;
+  maxMs: number;
+}
+
+export interface MashScriptProfilerHandlerStat {
+  id: string;
+  label: string;
+  kind: 'init' | 'event' | 'timer' | 'lifecycle' | 'async';
+  line?: number;
+  calls: number;
+  totalMs: number;
+  avgMs: number;
+  maxMs: number;
+  lastMs: number;
+  lastRunAt: number;
+}
+
+export interface MashScriptProfilerSnapshot {
+  title: string;
+  disposed: boolean;
+  compileTimeMs: number;
+  initTimeMs: number;
+  totalExecutionMs: number;
+  lastExecutionMs: number;
+  peakExecutionMs: number;
+  totalStatements: number;
+  totalExpressions: number;
+  exprCacheHits: number;
+  exprCacheMisses: number;
+  interpolationFastPaths: number;
+  domBindingsTotal: number;
+  domUpdatesApplied: number;
+  domUpdatesSaved: number;
+  bindingFlushCount: number;
+  bindingFlushMs: number;
+  activeTimers: number;
+  activeEventHandlers: number;
+  variableCount: number;
+  variables: Record<string, string>;
+  hotLines: MashScriptProfilerLineStat[];
+  handlers: MashScriptProfilerHandlerStat[];
+  sampleCount: number;
+  updatedAt: number;
+}
+
 export interface MashScriptMountOptions {
   onLog?: (entry: MashScriptLogEntry) => void;
   onClearLog?: () => void;
@@ -365,6 +415,9 @@ export interface MashScriptSession {
   getTitle: () => string;
   getSize: () => { width: number; height: number };
   triggerLifecycle: (event: 'start' | 'close' | 'pause' | 'resume' | 'focus' | 'background') => void;
+  getProfile: () => MashScriptProfilerSnapshot;
+  subscribeProfiler: (cb: (snapshot: MashScriptProfilerSnapshot) => void) => () => void;
+  resetProfiler: () => void;
 }
 
 const MAX_EXEC_STEPS = 5000;
@@ -572,15 +625,51 @@ function parseMsDuration(val: string, unit?: string): number {
   return Math.round(n);
 }
 
-// --- Variable Interpolation ---
-export function interpolateVars(template: string, vars: Record<string, any>): string {
-  return String(template).replace(/\{([a-zA-Z_][a-zA-Z0-9_.]*)\}/g, (_, key: string) => {
-    const parts = key.split('.');
-    let val: any = vars[parts[0]];
-    for (let i = 1; i < parts.length; i++) {
-      if (val && typeof val === 'object') val = val[parts[i]];
-      else { val = undefined; break; }
-    }
+interface ExprPerfHooks {
+  totalExpressions: number;
+  exprCacheHits: number;
+  exprCacheMisses: number;
+  interpolationFastPaths: number;
+}
+
+const TEMPLATE_DEPS_CACHE = new Map<string, string[]>();
+const TEMPLATE_VAR_RE = /\{([a-zA-Z_][a-zA-Z0-9_.]*)\}/g;
+
+function extractTemplateDeps(template: string | undefined): string[] {
+  if (!template || !template.includes('{')) return [];
+  const cached = TEMPLATE_DEPS_CACHE.get(template);
+  if (cached) return cached;
+  const deps = new Set<string>();
+  TEMPLATE_VAR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TEMPLATE_VAR_RE.exec(template)) !== null) {
+    const key = m[1];
+    const dotIdx = key.indexOf('.');
+    deps.add(dotIdx > 0 ? key.slice(0, dotIdx) : key);
+  }
+  const arr = Array.from(deps);
+  if (TEMPLATE_DEPS_CACHE.size >= 2048) {
+    const firstKey = TEMPLATE_DEPS_CACHE.keys().next().value;
+    if (firstKey !== undefined) TEMPLATE_DEPS_CACHE.delete(firstKey);
+  }
+  TEMPLATE_DEPS_CACHE.set(template, arr);
+  return arr;
+}
+
+// --- Variable Interpolation (fast-path for static strings without `{`) ---
+export function interpolateVars(
+  template: string,
+  vars: Record<string, any>,
+  perf?: ExprPerfHooks
+): string {
+  const s = String(template);
+  if (s.indexOf('{') === -1) {
+    if (perf) perf.interpolationFastPaths++;
+    return s;
+  }
+  return s.replace(TEMPLATE_VAR_RE, (_, key: string) => {
+    const dotIdx = key.indexOf('.');
+    let val: any = dotIdx === -1 ? vars[key] : resolveVarPathParts(vars, key.split('.'));
     if (val === undefined || val === null) return '';
     if (Array.isArray(val)) return val.join(', ');
     if (typeof val === 'object') {
@@ -590,11 +679,28 @@ export function interpolateVars(template: string, vars: Record<string, any>): st
   });
 }
 
-// --- Safe Expression Lexer & Recursive Descent Evaluator ---
+// --- Safe Expression Lexer, Cached Pre-Compiler & Tight AST Evaluator ---
 interface ExprToken {
   type: 'num' | 'str' | 'bool' | 'id' | 'op' | 'paren';
   value: string;
 }
+
+type CompiledExpr =
+  | { t: 'empty' }
+  | { t: 'num'; v: number }
+  | { t: 'bool'; v: boolean }
+  | { t: 'str'; v: string; hasBrace: boolean }
+  | { t: 'id'; parts: string[] }
+  | { t: 'unary'; op: '-' | '!'; right: CompiledExpr }
+  | { t: 'bin'; op: string; left: CompiledExpr; right: CompiledExpr }
+  | { t: 'call'; fn: string; args: CompiledExpr[] };
+
+interface CachedCompiledExpr {
+  ast: CompiledExpr;
+  deps: string[];
+}
+
+const COMPILED_EXPR_CACHE = new Map<string, CachedCompiledExpr>();
 
 function lexExpression(expr: string): ExprToken[] {
   const tokens: ExprToken[] = [];
@@ -632,17 +738,17 @@ function lexExpression(expr: string): ExprToken[] {
       continue;
     }
     const two = expr.slice(i, i + 2);
-    if (['==', '!=', '<=', '>=', '&&', '||'].includes(two)) {
+    if (two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||') {
       tokens.push({ type: 'op', value: two });
       i += 2;
       continue;
     }
-    if (['+', '-', '*', '/', '%', '=', '<', '>', '!'].includes(ch)) {
+    if (ch === '+' || ch === '-' || ch === '*' || ch === '/' || ch === '%' || ch === '=' || ch === '<' || ch === '>' || ch === '!') {
       tokens.push({ type: 'op', value: ch });
       i++;
       continue;
     }
-    if (['(', ')', ','].includes(ch)) {
+    if (ch === '(' || ch === ')' || ch === ',') {
       tokens.push({ type: 'paren', value: ch });
       i++;
       continue;
@@ -652,8 +758,129 @@ function lexExpression(expr: string): ExprToken[] {
   return tokens;
 }
 
-function resolveVarPath(vars: Record<string, any>, name: string): any {
-  const parts = name.split('.');
+function compileExpression(trimmed: string): CachedCompiledExpr {
+  const existing = COMPILED_EXPR_CACHE.get(trimmed);
+  if (existing) return existing;
+
+  const tokens = lexExpression(trimmed);
+  const depsSet = new Set<string>();
+  if (tokens.length === 0) {
+    const emptyEntry: CachedCompiledExpr = { ast: { t: 'empty' }, deps: [] };
+    return emptyEntry;
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseOr = (d: number): CompiledExpr => {
+    if (d > MAX_EXPR_DEPTH) return { t: 'empty' };
+    let left = parseAnd(d + 1);
+    while (peek()?.type === 'op' && peek()?.value === '||') {
+      consume();
+      left = { t: 'bin', op: '||', left, right: parseAnd(d + 1) };
+    }
+    return left;
+  };
+
+  const parseAnd = (d: number): CompiledExpr => {
+    let left = parseCompare(d + 1);
+    while (peek()?.type === 'op' && peek()?.value === '&&') {
+      consume();
+      left = { t: 'bin', op: '&&', left, right: parseCompare(d + 1) };
+    }
+    return left;
+  };
+
+  const parseCompare = (d: number): CompiledExpr => {
+    let left = parseAdd(d + 1);
+    while (
+      peek()?.type === 'op' &&
+      (peek()!.value === '==' || peek()!.value === '=' || peek()!.value === '!=' ||
+       peek()!.value === '<' || peek()!.value === '<=' || peek()!.value === '>' || peek()!.value === '>=')
+    ) {
+      const op = consume()!.value;
+      left = { t: 'bin', op, left, right: parseAdd(d + 1) };
+    }
+    return left;
+  };
+
+  const parseAdd = (d: number): CompiledExpr => {
+    let left = parseMul(d + 1);
+    while (peek()?.type === 'op' && (peek()?.value === '+' || peek()?.value === '-')) {
+      const op = consume()!.value;
+      left = { t: 'bin', op, left, right: parseMul(d + 1) };
+    }
+    return left;
+  };
+
+  const parseMul = (d: number): CompiledExpr => {
+    let left = parseUnary(d + 1);
+    while (peek()?.type === 'op' && (peek()!.value === '*' || peek()!.value === '/' || peek()!.value === '%')) {
+      const op = consume()!.value;
+      left = { t: 'bin', op, left, right: parseUnary(d + 1) };
+    }
+    return left;
+  };
+
+  const parseUnary = (d: number): CompiledExpr => {
+    if (d > MAX_EXPR_DEPTH) return { t: 'num', v: 0 };
+    const t = peek();
+    if (t?.type === 'op' && t.value === '-') { consume(); return { t: 'unary', op: '-', right: parseUnary(d + 1) }; }
+    if (t?.type === 'op' && t.value === '!') { consume(); return { t: 'unary', op: '!', right: parseUnary(d + 1) }; }
+    return parsePrimary(d + 1);
+  };
+
+  const parsePrimary = (d: number): CompiledExpr => {
+    const t = consume();
+    if (!t) return { t: 'empty' };
+    if (t.type === 'num') return { t: 'num', v: Number(t.value) };
+    if (t.type === 'bool') return { t: 'bool', v: t.value === 'true' };
+    if (t.type === 'str') {
+      const hasBrace = t.value.includes('{');
+      if (hasBrace) extractTemplateDeps(t.value).forEach((dep) => depsSet.add(dep));
+      return { t: 'str', v: t.value, hasBrace };
+    }
+    if (t.type === 'paren' && t.value === '(') {
+      const inner = parseOr(d + 1);
+      if (peek()?.type === 'paren' && peek()?.value === ')') consume();
+      return inner;
+    }
+    if (t.type === 'id') {
+      if (peek()?.type === 'paren' && peek()?.value === '(') {
+        consume();
+        const args: CompiledExpr[] = [];
+        while (peek() && !(peek()!.type === 'paren' && peek()!.value === ')')) {
+          args.push(parseOr(d + 1));
+          if (peek()?.type === 'paren' && peek()?.value === ',') consume();
+          else break;
+        }
+        if (peek()?.type === 'paren' && peek()?.value === ')') consume();
+        return { t: 'call', fn: t.value.toLowerCase(), args };
+      }
+      const parts = t.value.split('.');
+      depsSet.add(parts[0]);
+      return { t: 'id', parts };
+    }
+    return { t: 'empty' };
+  };
+
+  const entry: CachedCompiledExpr = { ast: parseOr(0), deps: Array.from(depsSet) };
+  if (COMPILED_EXPR_CACHE.size >= 2048) {
+    const firstKey = COMPILED_EXPR_CACHE.keys().next().value;
+    if (firstKey !== undefined) COMPILED_EXPR_CACHE.delete(firstKey);
+  }
+  COMPILED_EXPR_CACHE.set(trimmed, entry);
+  return entry;
+}
+
+function extractExprDeps(expr: string | undefined): string[] {
+  const trimmed = String(expr ?? '').trim();
+  if (!trimmed) return [];
+  return compileExpression(trimmed).deps;
+}
+
+function resolveVarPathParts(vars: Record<string, any>, parts: string[]): any {
   let cur: any = vars[parts[0]];
   for (let i = 1; i < parts.length; i++) {
     if (cur && typeof cur === 'object') cur = cur[parts[i]];
@@ -662,169 +889,137 @@ function resolveVarPath(vars: Record<string, any>, name: string): any {
   return cur !== undefined ? cur : '';
 }
 
+function resolveVarPath(vars: Record<string, any>, name: string): any {
+  return name.includes('.') ? resolveVarPathParts(vars, name.split('.')) : (vars[name] !== undefined ? vars[name] : '');
+}
+
+function evalCompiledNode(
+  node: CompiledExpr,
+  vars: Record<string, any>,
+  perf?: ExprPerfHooks,
+  depth = 0
+): any {
+  if (depth > MAX_EXPR_DEPTH) return '';
+  switch (node.t) {
+    case 'empty': return '';
+    case 'num': return node.v;
+    case 'bool': return node.v;
+    case 'str': return node.hasBrace ? interpolateVars(node.v, vars, perf) : node.v;
+    case 'id': {
+      const parts = node.parts;
+      if (parts.length === 1) {
+        const val = vars[parts[0]];
+        return val !== undefined ? val : '';
+      }
+      return resolveVarPathParts(vars, parts);
+    }
+    case 'unary': {
+      const rv = evalCompiledNode(node.right, vars, perf, depth + 1);
+      return node.op === '-' ? -(Number(rv) || 0) : !Boolean(rv);
+    }
+    case 'bin': {
+      if (node.op === '||') {
+        const left = evalCompiledNode(node.left, vars, perf, depth + 1);
+        return Boolean(left) || Boolean(evalCompiledNode(node.right, vars, perf, depth + 1));
+      }
+      if (node.op === '&&') {
+        const left = evalCompiledNode(node.left, vars, perf, depth + 1);
+        return Boolean(left) && Boolean(evalCompiledNode(node.right, vars, perf, depth + 1));
+      }
+      const left = evalCompiledNode(node.left, vars, perf, depth + 1);
+      const right = evalCompiledNode(node.right, vars, perf, depth + 1);
+      const op = node.op;
+      if (op === '+') {
+        if (typeof left === 'string' || typeof right === 'string') {
+          const rn = Number(right);
+          if (typeof left === 'number' && !Number.isNaN(rn) && String(right).trim() !== '') return left + rn;
+          return `${left ?? ''}${right ?? ''}`;
+        }
+        return (Number(left) || 0) + (Number(right) || 0);
+      }
+      if (op === '-') return (Number(left) || 0) - (Number(right) || 0);
+      if (op === '*') return (Number(left) || 0) * (Number(right) || 0);
+      if (op === '/') {
+        const rn = Number(right) || 0;
+        return rn === 0 ? 0 : (Number(left) || 0) / rn;
+      }
+      if (op === '%') {
+        const rn = Number(right) || 0;
+        return rn === 0 ? 0 : (Number(left) || 0) % rn;
+      }
+      if (op === '==' || op === '=') {
+        if (typeof left === 'number' && typeof right === 'string' && right !== '' && !Number.isNaN(Number(right))) {
+          return left === Number(right);
+        }
+        if (typeof right === 'number' && typeof left === 'string' && left !== '' && !Number.isNaN(Number(left))) {
+          return Number(left) === right;
+        }
+        return String(left ?? '') === String(right ?? '');
+      }
+      if (op === '!=') return String(left ?? '') !== String(right ?? '');
+      const ln = Number(left);
+      const rn = Number(right);
+      if (!Number.isNaN(ln) && !Number.isNaN(rn)) {
+        if (op === '<') return ln < rn;
+        if (op === '<=') return ln <= rn;
+        if (op === '>') return ln > rn;
+        if (op === '>=') return ln >= rn;
+      } else {
+        if (op === '<') return String(left ?? '') < String(right ?? '');
+        if (op === '<=') return String(left ?? '') <= String(right ?? '');
+        if (op === '>') return String(left ?? '') > String(right ?? '');
+        if (op === '>=') return String(left ?? '') >= String(right ?? '');
+      }
+      return '';
+    }
+    case 'call': {
+      const args = node.args.map((a) => evalCompiledNode(a, vars, perf, depth + 1));
+      switch (node.fn) {
+        case 'round': return Math.round(Number(args[0]) || 0);
+        case 'floor': return Math.floor(Number(args[0]) || 0);
+        case 'ceil':
+        case 'ceiling': return Math.ceil(Number(args[0]) || 0);
+        case 'abs': return Math.abs(Number(args[0]) || 0);
+        case 'sqrt': return Math.sqrt(Math.max(0, Number(args[0]) || 0));
+        case 'pow': return Math.pow(Number(args[0]) || 0, Number(args[1]) || 0);
+        case 'min': return Math.min(...args.map((a) => Number(a) || 0));
+        case 'max': return Math.max(...args.map((a) => Number(a) || 0));
+        case 'random': {
+          const lo = Number(args[0]) || 0;
+          const hi = args.length > 1 ? Number(args[1]) : 100;
+          return Math.floor(Math.random() * (hi - lo + 1)) + lo;
+        }
+        case 'length': return Array.isArray(args[0]) ? args[0].length : String(args[0] ?? '').length;
+        case 'upper': return String(args[0] ?? '').toUpperCase();
+        case 'lower': return String(args[0] ?? '').toLowerCase();
+        case 'trim': return String(args[0] ?? '').trim();
+        case 'contains': return String(args[0] ?? '').toLowerCase().includes(String(args[1] ?? '').toLowerCase());
+        case 'replace': return String(args[0] ?? '').replace(String(args[1] ?? ''), String(args[2] ?? ''));
+        case 'now': return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        default: return 0;
+      }
+    }
+  }
+}
+
 function evalExpression(
   expr: string,
   vars: Record<string, any>,
-  depth = 0
+  depth = 0,
+  perf?: ExprPerfHooks
 ): any {
   if (depth > MAX_EXPR_DEPTH) return '';
   const trimmed = String(expr ?? '').trim();
   if (!trimmed) return '';
-  const tokens = lexExpression(trimmed);
-  if (tokens.length === 0) return '';
-
-  let pos = 0;
-  const peek = () => tokens[pos];
-  const consume = () => tokens[pos++];
-
-  const parseOr = (d: number): any => {
-    let left = parseAnd(d + 1);
-    while (peek()?.type === 'op' && peek()?.value === '||') {
-      consume();
-      const right = parseAnd(d + 1);
-      left = Boolean(left) || Boolean(right);
-    }
-    return left;
-  };
-
-  const parseAnd = (d: number): any => {
-    let left = parseCompare(d + 1);
-    while (peek()?.type === 'op' && peek()?.value === '&&') {
-      consume();
-      const right = parseCompare(d + 1);
-      left = Boolean(left) && Boolean(right);
-    }
-    return left;
-  };
-
-  const parseCompare = (d: number): any => {
-    let left = parseAdd(d + 1);
-    while (peek()?.type === 'op' && ['==', '=', '!=', '<', '<=', '>', '>='].includes(peek()!.value)) {
-      const op = consume()!.value;
-      const right = parseAdd(d + 1);
-      if (op === '==' || op === '=') {
-        if (typeof left === 'number' && typeof right === 'string' && right !== '' && !Number.isNaN(Number(right))) {
-          left = left === Number(right);
-        } else if (typeof right === 'number' && typeof left === 'string' && left !== '' && !Number.isNaN(Number(left))) {
-          left = Number(left) === right;
-        } else {
-          left = String(left ?? '') === String(right ?? '');
-        }
-      } else if (op === '!=') {
-        left = String(left ?? '') !== String(right ?? '');
-      } else {
-        const ln = Number(left);
-        const rn = Number(right);
-        if (!Number.isNaN(ln) && !Number.isNaN(rn)) {
-          if (op === '<') left = ln < rn;
-          if (op === '<=') left = ln <= rn;
-          if (op === '>') left = ln > rn;
-          if (op === '>=') left = ln >= rn;
-        } else {
-          if (op === '<') left = String(left ?? '') < String(right ?? '');
-          if (op === '<=') left = String(left ?? '') <= String(right ?? '');
-          if (op === '>') left = String(left ?? '') > String(right ?? '');
-          if (op === '>=') left = String(left ?? '') >= String(right ?? '');
-        }
-      }
-    }
-    return left;
-  };
-
-  const parseAdd = (d: number): any => {
-    let left = parseMul(d + 1);
-    while (peek()?.type === 'op' && (peek()?.value === '+' || peek()?.value === '-')) {
-      const op = consume()!.value;
-      const right = parseMul(d + 1);
-      if (op === '+') {
-        if (typeof left === 'string' || typeof right === 'string') {
-          const rn = Number(right);
-          if (typeof left === 'number' && !Number.isNaN(rn) && String(right).trim() !== '') left = left + rn;
-          else left = `${left ?? ''}${right ?? ''}`;
-        } else {
-          left = (Number(left) || 0) + (Number(right) || 0);
-        }
-      } else {
-        left = (Number(left) || 0) - (Number(right) || 0);
-      }
-    }
-    return left;
-  };
-
-  const parseMul = (d: number): any => {
-    let left = parseUnary(d + 1);
-    while (peek()?.type === 'op' && ['*', '/', '%'].includes(peek()!.value)) {
-      const op = consume()!.value;
-      const right = parseUnary(d + 1);
-      const ln = Number(left) || 0;
-      const rn = Number(right) || 0;
-      if (op === '*') left = ln * rn;
-      if (op === '/') left = rn === 0 ? 0 : ln / rn;
-      if (op === '%') left = rn === 0 ? 0 : ln % rn;
-    }
-    return left;
-  };
-
-  const parseUnary = (d: number): any => {
-    if (d > MAX_EXPR_DEPTH) return 0;
-    const t = peek();
-    if (t?.type === 'op' && t.value === '-') { consume(); return -(Number(parseUnary(d + 1)) || 0); }
-    if (t?.type === 'op' && t.value === '!') { consume(); return !Boolean(parseUnary(d + 1)); }
-    return parsePrimary(d + 1);
-  };
-
-  const parsePrimary = (d: number): any => {
-    const t = consume();
-    if (!t) return '';
-    if (t.type === 'num') return Number(t.value);
-    if (t.type === 'bool') return t.value === 'true';
-    if (t.type === 'str') return interpolateVars(t.value, vars);
-    if (t.type === 'paren' && t.value === '(') {
-      const v = parseOr(d + 1);
-      if (peek()?.type === 'paren' && peek()?.value === ')') consume();
-      return v;
-    }
-    if (t.type === 'id') {
-      if (peek()?.type === 'paren' && peek()?.value === '(') {
-        consume();
-        const args: any[] = [];
-        while (peek() && !(peek()!.type === 'paren' && peek()!.value === ')')) {
-          args.push(parseOr(d + 1));
-          if (peek()?.type === 'paren' && peek()?.value === ',') consume();
-          else break;
-        }
-        if (peek()?.type === 'paren' && peek()?.value === ')') consume();
-        switch (t.value.toLowerCase()) {
-          case 'round': return Math.round(Number(args[0]) || 0);
-          case 'floor': return Math.floor(Number(args[0]) || 0);
-          case 'ceil':
-          case 'ceiling': return Math.ceil(Number(args[0]) || 0);
-          case 'abs': return Math.abs(Number(args[0]) || 0);
-          case 'sqrt': return Math.sqrt(Math.max(0, Number(args[0]) || 0));
-          case 'pow': return Math.pow(Number(args[0]) || 0, Number(args[1]) || 0);
-          case 'min': return Math.min(...args.map((a) => Number(a) || 0));
-          case 'max': return Math.max(...args.map((a) => Number(a) || 0));
-          case 'random': {
-            const lo = Number(args[0]) || 0;
-            const hi = args.length > 1 ? Number(args[1]) : 100;
-            return Math.floor(Math.random() * (hi - lo + 1)) + lo;
-          }
-          case 'length': return Array.isArray(args[0]) ? args[0].length : String(args[0] ?? '').length;
-          case 'upper': return String(args[0] ?? '').toUpperCase();
-          case 'lower': return String(args[0] ?? '').toLowerCase();
-          case 'trim': return String(args[0] ?? '').trim();
-          case 'contains': return String(args[0] ?? '').toLowerCase().includes(String(args[1] ?? '').toLowerCase());
-          case 'replace': return String(args[0] ?? '').replace(String(args[1] ?? ''), String(args[2] ?? ''));
-          case 'now': return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          default: return 0;
-        }
-      }
-      return resolveVarPath(vars, t.value);
-    }
-    return '';
-  };
-
-  return parseOr(depth);
+  const hit = COMPILED_EXPR_CACHE.has(trimmed);
+  if (perf) {
+    perf.totalExpressions++;
+    if (hit) perf.exprCacheHits++;
+    else perf.exprCacheMisses++;
+  }
+  const compiled = compileExpression(trimmed);
+  if (compiled.ast.t === 'empty') return '';
+  return evalCompiledNode(compiled.ast, vars, perf, depth);
 }
 
 function sanitizeColor(val: string): string | null {
@@ -2124,6 +2319,7 @@ interface ElementRecord {
   textTemplate?: string;
   labelTemplate?: string;
   maxTemplate?: string;
+  depVars?: string[];
   modalApi?: { open: () => void; close: () => void };
   handlers: Record<string, MashScriptNode[]>;
 }
@@ -2133,7 +2329,10 @@ export function mountMashScriptInto(
   source: string,
   options?: MashScriptMountOptions
 ): { result: MashScriptParseResult; session: MashScriptSession } {
+  const compileStart = performance.now();
   const result = parseMashScript(source);
+  const compileTimeMs = performance.now() - compileStart;
+
   const vars: Record<string, any> = {};
   const constants = new Set<string>();
   const functionsMap = new Map<string, { params: string[]; body: MashScriptNode[] }>();
@@ -2144,6 +2343,51 @@ export function mountMashScriptInto(
   const allElements: ElementRecord[] = [];
   const activeTimers: Array<{ id: ReturnType<typeof setInterval>; body: MashScriptNode[]; ms: number; paused: boolean }> = [];
   const activeTimeouts: Array<ReturnType<typeof setTimeout>> = [];
+
+  // Dependency-indexed DOM bindings & batched updates
+  const depIndex = new Map<string, Set<ElementRecord>>();
+  const reactiveElements = new Set<ElementRecord>();
+  const dirtyVars = new Set<string>();
+  let allDirty = false;
+  let batchDepth = 0;
+
+  // Real-time execution profiler state
+  const perfHooks: ExprPerfHooks = {
+    totalExpressions: 0,
+    exprCacheHits: 0,
+    exprCacheMisses: 0,
+    interpolationFastPaths: 0
+  };
+  let initTimeMs = 0;
+  let totalExecutionMs = 0;
+  let lastExecutionMs = 0;
+  let peakExecutionMs = 0;
+  let totalStatements = 0;
+  let domUpdatesApplied = 0;
+  let domUpdatesSaved = 0;
+  let bindingFlushCount = 0;
+  let bindingFlushMs = 0;
+  let activeEventHandlers = 0;
+  let sampleCount = 0;
+  let childTimeStack: number[] = [];
+
+  const lineStats = new Map<string, { line: number; kind: string; calls: number; totalMs: number; maxMs: number }>();
+  const handlerStats = new Map<string, {
+    id: string;
+    label: string;
+    kind: 'init' | 'event' | 'timer' | 'lifecycle' | 'async';
+    line?: number;
+    calls: number;
+    totalMs: number;
+    maxMs: number;
+    lastMs: number;
+    lastRunAt: number;
+  }>();
+  const profilerSubscribers = new Set<(snapshot: MashScriptProfilerSnapshot) => void>();
+  let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const evalExpr = (expr: string) => evalExpression(expr, vars, 0, perfHooks);
+  const interp = (tpl: any) => interpolateVars(String(tpl ?? ''), vars, perfHooks);
 
   const appMeta: MashAppMetadata = {
     id: normalizeAppStorageId(result.title),
@@ -2169,6 +2413,133 @@ export function mountMashScriptInto(
   let currentTitle = result.title;
   let currentWidth = result.width;
   let currentHeight = result.height;
+
+  const formatVarPreview = (val: any): string => {
+    if (val === undefined) return 'undefined';
+    if (val === null) return 'null';
+    if (typeof val === 'string') return val.length > 64 ? `${val.slice(0, 61)}...` : val;
+    if (Array.isArray(val)) {
+      const joined = `[${val.slice(0, 6).map((x) => String(x)).join(', ')}${val.length > 6 ? ', ...' : ''}]`;
+      return `${joined} (${val.length})`;
+    }
+    if (typeof val === 'object') {
+      try {
+        const s = JSON.stringify(val);
+        return s.length > 64 ? `${s.slice(0, 61)}...` : s;
+      } catch {
+        return '[object]';
+      }
+    }
+    return String(val);
+  };
+
+  const buildProfileSnapshot = (): MashScriptProfilerSnapshot => {
+    const varEntries = Object.keys(vars);
+    const variables: Record<string, string> = {};
+    for (let i = 0; i < Math.min(varEntries.length, 48); i++) {
+      const k = varEntries[i];
+      variables[k] = formatVarPreview(vars[k]);
+    }
+
+    const hotLines: MashScriptProfilerLineStat[] = Array.from(lineStats.values())
+      .map((item) => ({
+        line: item.line,
+        kind: item.kind,
+        calls: item.calls,
+        totalMs: item.totalMs,
+        avgMs: item.calls > 0 ? item.totalMs / item.calls : 0,
+        maxMs: item.maxMs
+      }))
+      .sort((a, b) => b.totalMs - a.totalMs)
+      .slice(0, 24);
+
+    const handlers: MashScriptProfilerHandlerStat[] = Array.from(handlerStats.values())
+      .map((h) => ({
+        id: h.id,
+        label: h.label,
+        kind: h.kind,
+        line: h.line,
+        calls: h.calls,
+        totalMs: h.totalMs,
+        avgMs: h.calls > 0 ? h.totalMs / h.calls : 0,
+        maxMs: h.maxMs,
+        lastMs: h.lastMs,
+        lastRunAt: h.lastRunAt
+      }))
+      .sort((a, b) => b.totalMs - a.totalMs);
+
+    return {
+      title: currentTitle,
+      disposed,
+      compileTimeMs,
+      initTimeMs,
+      totalExecutionMs,
+      lastExecutionMs,
+      peakExecutionMs,
+      totalStatements,
+      totalExpressions: perfHooks.totalExpressions,
+      exprCacheHits: perfHooks.exprCacheHits,
+      exprCacheMisses: perfHooks.exprCacheMisses,
+      interpolationFastPaths: perfHooks.interpolationFastPaths,
+      domBindingsTotal: reactiveElements.size,
+      domUpdatesApplied,
+      domUpdatesSaved,
+      bindingFlushCount,
+      bindingFlushMs,
+      activeTimers: activeTimers.filter((t) => !t.paused).length + activeTimeouts.length,
+      activeEventHandlers,
+      variableCount: varEntries.length,
+      variables,
+      hotLines,
+      handlers,
+      sampleCount,
+      updatedAt: Date.now()
+    };
+  };
+
+  const scheduleProfileNotify = (immediate = false) => {
+    if (profilerSubscribers.size === 0) return;
+    if (immediate) {
+      if (notifyTimer !== null) {
+        clearTimeout(notifyTimer);
+        notifyTimer = null;
+      }
+      const snap = buildProfileSnapshot();
+      profilerSubscribers.forEach((cb) => {
+        try { cb(snap); } catch { /* ignore subscriber error */ }
+      });
+      return;
+    }
+    if (notifyTimer !== null) return;
+    notifyTimer = setTimeout(() => {
+      notifyTimer = null;
+      if (profilerSubscribers.size === 0) return;
+      const snap = buildProfileSnapshot();
+      profilerSubscribers.forEach((cb) => {
+        try { cb(snap); } catch { /* ignore subscriber error */ }
+      });
+    }, 90);
+  };
+
+  const resetProfiler = () => {
+    initTimeMs = 0;
+    totalExecutionMs = 0;
+    lastExecutionMs = 0;
+    peakExecutionMs = 0;
+    totalStatements = 0;
+    perfHooks.totalExpressions = 0;
+    perfHooks.exprCacheHits = 0;
+    perfHooks.exprCacheMisses = 0;
+    perfHooks.interpolationFastPaths = 0;
+    domUpdatesApplied = 0;
+    domUpdatesSaved = 0;
+    bindingFlushCount = 0;
+    bindingFlushMs = 0;
+    sampleCount = 0;
+    lineStats.clear();
+    handlerStats.clear();
+    scheduleProfileNotify(true);
+  };
 
   const log = (level: MashScriptLogEntry['level'], text: string) => {
     options?.onLog?.({ level, text, time: new Date().toLocaleTimeString() });
@@ -2202,20 +2573,219 @@ export function mountMashScriptInto(
     setTimeout(() => toast.remove(), 2200);
   };
 
+  const removeElementDeps = (rec: ElementRecord) => {
+    reactiveElements.delete(rec);
+    if (rec.depVars) {
+      for (const dep of rec.depVars) {
+        const set = depIndex.get(dep);
+        if (set) {
+          set.delete(rec);
+          if (set.size === 0) depIndex.delete(dep);
+        }
+      }
+      rec.depVars = undefined;
+    }
+  };
+
+  const registerElementDeps = (rec: ElementRecord) => {
+    removeElementDeps(rec);
+    const deps = new Set<string>();
+    if (rec.textTemplate !== undefined) {
+      if (rec.type === 'progress') {
+        extractTemplateDeps(rec.textTemplate).forEach((d) => deps.add(d));
+        extractExprDeps(rec.textTemplate.replace(/[{}]/g, '')).forEach((d) => deps.add(d));
+      } else {
+        extractTemplateDeps(rec.textTemplate).forEach((d) => deps.add(d));
+      }
+    }
+    if (rec.labelTemplate !== undefined) {
+      extractTemplateDeps(rec.labelTemplate).forEach((d) => deps.add(d));
+    }
+    if (rec.maxTemplate !== undefined && rec.type === 'progress') {
+      extractTemplateDeps(rec.maxTemplate).forEach((d) => deps.add(d));
+      extractExprDeps(rec.maxTemplate.replace(/[{}]/g, '')).forEach((d) => deps.add(d));
+    }
+    if (rec.id && (rec.type === 'list' || rec.inputEl)) {
+      deps.add(rec.id);
+    }
+    if (deps.size > 0) {
+      const list = Array.from(deps);
+      rec.depVars = list;
+      reactiveElements.add(rec);
+      for (const dep of list) {
+        let bucket = depIndex.get(dep);
+        if (!bucket) {
+          bucket = new Set<ElementRecord>();
+          depIndex.set(dep, bucket);
+        }
+        bucket.add(rec);
+      }
+    }
+  };
+
+  const updateElementBinding = (rec: ElementRecord) => {
+    if (rec.textTemplate !== undefined) {
+      if (rec.type === 'metric' && rec.labelEl) {
+        const rendered = interp(rec.textTemplate);
+        if (rec.labelEl.textContent !== rendered) {
+          rec.labelEl.textContent = rendered;
+          domUpdatesApplied++;
+        }
+      } else if (rec.type === 'progress') {
+        const rendered = interp(rec.textTemplate);
+        const val = Number(evalExpr(rec.textTemplate.replace(/[{}]/g, ''))) || Number(rendered) || 0;
+        const max = Number(evalExpr((rec.maxTemplate || '100').replace(/[{}]/g, ''))) || 100;
+        const bar = rec.el.querySelector('[data-msh-bar]') as HTMLElement | null;
+        if (bar) {
+          const nextWidth = `${Math.max(0, Math.min(100, (val / Math.max(1, max)) * 100))}%`;
+          if (bar.style.width !== nextWidth) {
+            bar.style.width = nextWidth;
+            domUpdatesApplied++;
+          }
+        }
+      } else {
+        const rendered = interp(rec.textTemplate);
+        if (rec.el.textContent !== rendered) {
+          rec.el.textContent = rendered;
+          domUpdatesApplied++;
+        }
+      }
+    }
+    if (rec.labelTemplate !== undefined && rec.type === 'metric') {
+      const lbl = rec.el.querySelector('[data-msh-metric-label]') as HTMLElement | null;
+      if (lbl) {
+        const renderedLbl = interp(rec.labelTemplate);
+        if (lbl.textContent !== renderedLbl) {
+          lbl.textContent = renderedLbl;
+          domUpdatesApplied++;
+        }
+      }
+    }
+    if (rec.type === 'list' && rec.id && Array.isArray(vars[rec.id])) {
+      renderListItems(rec.el, vars[rec.id], rec.id);
+      domUpdatesApplied++;
+    }
+    if (rec.inputEl && rec.id && vars[rec.id] !== undefined) {
+      if (rec.inputEl instanceof HTMLInputElement && rec.inputEl.type === 'checkbox') {
+        const checked = Boolean(vars[rec.id]);
+        if (rec.inputEl.checked !== checked) {
+          rec.inputEl.checked = checked;
+          domUpdatesApplied++;
+        }
+      } else if (document.activeElement !== rec.inputEl) {
+        const nextVal = String(vars[rec.id]);
+        if (rec.inputEl.value !== nextVal) {
+          rec.inputEl.value = nextVal;
+          domUpdatesApplied++;
+        }
+      }
+    }
+  };
+
+  const flushBindings = (forceAll = false) => {
+    if (!forceAll && !allDirty && dirtyVars.size === 0) return;
+    const t0 = performance.now();
+    bindingFlushCount++;
+
+    if (forceAll || allDirty) {
+      for (const rec of reactiveElements) {
+        updateElementBinding(rec);
+      }
+      // Also catch any input/list bindings added cleanly via registerElementDeps
+    } else {
+      const targets = new Set<ElementRecord>();
+      for (const v of dirtyVars) {
+        const set = depIndex.get(v);
+        if (set) {
+          set.forEach((rec) => targets.add(rec));
+        }
+      }
+      if (reactiveElements.size > targets.size) {
+        domUpdatesSaved += reactiveElements.size - targets.size;
+      }
+      targets.forEach((rec) => updateElementBinding(rec));
+    }
+
+    dirtyVars.clear();
+    allDirty = false;
+    bindingFlushMs += performance.now() - t0;
+  };
+
+  const markVarDirty = (name?: string) => {
+    if (!name) allDirty = true;
+    else dirtyVars.add(name);
+    if (batchDepth > 0) {
+      if (reactiveElements.size > 0) domUpdatesSaved += reactiveElements.size;
+    } else {
+      flushBindings();
+    }
+  };
+
+  const markAllDirty = () => {
+    allDirty = true;
+    if (batchDepth > 0) {
+      if (reactiveElements.size > 0) domUpdatesSaved += reactiveElements.size;
+    } else {
+      flushBindings(true);
+    }
+  };
+
   const assignVar = (name: string, value: any) => {
     if (!name) return;
     if (constants.has(name)) {
       log('warn', `Cannot reassign constant "${name}".`);
       return;
     }
-    vars[name] = value;
+    if (vars[name] !== value) {
+      vars[name] = value;
+      markVarDirty(name);
+    }
+  };
+
+  const runTimedBatch = <T>(
+    id: string,
+    label: string,
+    kind: 'init' | 'event' | 'timer' | 'lifecycle' | 'async',
+    line: number | undefined,
+    fn: () => T
+  ): T => {
+    const start = performance.now();
+    batchDepth++;
+    try {
+      return fn();
+    } finally {
+      batchDepth--;
+      if (batchDepth === 0) {
+        flushBindings();
+      }
+      const dur = performance.now() - start;
+      sampleCount++;
+      lastExecutionMs = dur;
+      totalExecutionMs += dur;
+      if (dur > peakExecutionMs) peakExecutionMs = dur;
+      if (kind === 'init') initTimeMs += dur;
+
+      let stat = handlerStats.get(id);
+      if (!stat) {
+        stat = { id, label, kind, line, calls: 0, totalMs: 0, maxMs: 0, lastMs: 0, lastRunAt: Date.now() };
+        handlerStats.set(id, stat);
+      }
+      stat.calls++;
+      stat.totalMs += dur;
+      stat.lastMs = dur;
+      if (dur > stat.maxMs) stat.maxMs = dur;
+      stat.lastRunAt = Date.now();
+      scheduleProfileNotify();
+    }
   };
 
   const runErrorHandler = (channel: string, errMsg: string) => {
-    vars.error = errMsg;
+    assignVar('error', errMsg);
     const handler = errorHandlers[channel] || errorHandlers.error;
     if (handler && !disposed) {
-      executeStatements(handler, root, { count: 0 }, 0);
+      runTimedBatch(`error:${channel}`, `on error (${channel})`, 'event', handler[0]?.line, () => {
+        executeStatements(handler, root, { count: 0 }, 0);
+      });
     }
   };
 
@@ -2231,7 +2801,7 @@ export function mountMashScriptInto(
   };
 
   const applyStyle = (el: HTMLElement, prop: string, rawVal: string) => {
-    const v = interpolateVars(rawVal, vars).trim();
+    const v = interp(rawVal).trim();
     switch (prop) {
       case 'color': { const c = sanitizeColor(v); if (c) el.style.color = c; break; }
       case 'bg':
@@ -2322,54 +2892,29 @@ export function mountMashScriptInto(
       row.className = 'w-full text-left px-3 py-2 text-xs rounded-lg bg-slate-800/70 hover:bg-slate-700/80 text-slate-100 border border-white/5 transition cursor-pointer';
       row.textContent = itemText;
       row.addEventListener('click', () => {
-        if (listId) assignVar(`${listId}Selected`, itemText);
-        const rec = listId ? elementsById.get(listId) : undefined;
-        if (rec?.handlers.selection_change) executeStatements(rec.handlers.selection_change, root, { count: 0 }, 0);
-        if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
-        refreshBindings();
+        if (disposed) return;
+        runTimedBatch(`list:${listId || 'item'}`, `list(${listId || 'item'}).click`, 'event', undefined, () => {
+          if (listId) assignVar(`${listId}Selected`, itemText);
+          const rec = listId ? elementsById.get(listId) : undefined;
+          if (rec?.handlers.selection_change) executeStatements(rec.handlers.selection_change, root, { count: 0 }, 0);
+          if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
+        });
       });
       listEl.appendChild(row);
     });
   };
 
-  const refreshBindings = () => {
-    for (const rec of allElements) {
-      if (rec.textTemplate !== undefined) {
-        const rendered = interpolateVars(rec.textTemplate, vars);
-        if (rec.type === 'metric' && rec.labelEl) rec.labelEl.textContent = rendered;
-        else if (rec.type === 'progress') {
-          const val = Number(evalExpression(rec.textTemplate.replace(/[{}]/g, ''), vars)) || Number(rendered) || 0;
-          const max = Number(evalExpression((rec.maxTemplate || '100').replace(/[{}]/g, ''), vars)) || 100;
-          const bar = rec.el.querySelector('[data-msh-bar]') as HTMLElement | null;
-          if (bar) bar.style.width = `${Math.max(0, Math.min(100, (val / Math.max(1, max)) * 100))}%`;
-        } else {
-          rec.el.textContent = rendered;
-        }
-      }
-      if (rec.labelTemplate !== undefined && rec.type === 'metric') {
-        const lbl = rec.el.querySelector('[data-msh-metric-label]') as HTMLElement | null;
-        if (lbl) lbl.textContent = interpolateVars(rec.labelTemplate, vars);
-      }
-      if (rec.type === 'list' && rec.id && Array.isArray(vars[rec.id])) {
-        renderListItems(rec.el, vars[rec.id], rec.id);
-      }
-      if (rec.inputEl && rec.id && vars[rec.id] !== undefined) {
-        if (rec.inputEl instanceof HTMLInputElement && rec.inputEl.type === 'checkbox') {
-          rec.inputEl.checked = Boolean(vars[rec.id]);
-        } else if (document.activeElement !== rec.inputEl) {
-          rec.inputEl.value = String(vars[rec.id]);
-        }
-      }
-    }
-  };
-
   const attachEventDom = (rec: ElementRecord, eventName: string, body: MashScriptNode[]) => {
     rec.handlers[eventName] = body;
+    activeEventHandlers++;
     const target: HTMLElement = rec.inputEl || rec.el;
+    const handlerLabel = `${rec.id || rec.type}.${eventName}`;
+    const lineNum = body[0]?.line;
     const fire = () => {
       if (!disposed) {
-        executeStatements(body, root, { count: 0 }, 0);
-        refreshBindings();
+        runTimedBatch(`ev:${handlerLabel}:${lineNum ?? 0}`, handlerLabel, 'event', lineNum, () => {
+          executeStatements(body, root, { count: 0 }, 0);
+        });
       }
     };
     switch (eventName) {
@@ -2383,8 +2928,8 @@ export function mountMashScriptInto(
         break;
       case 'focus': target.addEventListener('focus', fire); break;
       case 'blur': target.addEventListener('blur', fire); break;
-      case 'key_press': target.addEventListener('keydown', (e) => { vars.lastKey = (e as KeyboardEvent).key; fire(); }); break;
-      case 'key_release': target.addEventListener('keyup', (e) => { vars.lastKey = (e as KeyboardEvent).key; fire(); }); break;
+      case 'key_press': target.addEventListener('keydown', (e) => { assignVar('lastKey', (e as KeyboardEvent).key); fire(); }); break;
+      case 'key_release': target.addEventListener('keyup', (e) => { assignVar('lastKey', (e as KeyboardEvent).key); fire(); }); break;
       case 'drag': rec.el.draggable = true; rec.el.addEventListener('dragstart', fire); break;
       case 'drop': rec.el.addEventListener('dragover', (e) => e.preventDefault()); rec.el.addEventListener('drop', (e) => { e.preventDefault(); fire(); }); break;
       case 'scroll': rec.el.addEventListener('scroll', fire); break;
@@ -2392,7 +2937,13 @@ export function mountMashScriptInto(
       case 'window_open': setTimeout(fire, 0); break;
       case 'window_close': lifecycleHandlers.close = body; break;
       case 'timer': {
-        const id = setInterval(() => { if (!disposed && !timersPaused) fire(); }, 1000);
+        const id = setInterval(() => {
+          if (!disposed && !timersPaused) {
+            runTimedBatch(`ev_timer:${handlerLabel}:${lineNum ?? 0}`, `${handlerLabel} (1000ms)`, 'timer', lineNum, () => {
+              executeStatements(body, root, { count: 0 }, 0);
+            });
+          }
+        }, 1000);
         activeTimers.push({ id, body, ms: 1000, paused: false });
         break;
       }
@@ -2403,6 +2954,7 @@ export function mountMashScriptInto(
     container.appendChild(rec.el);
     allElements.push(rec);
     if (rec.id) elementsById.set(rec.id, rec);
+    registerElementDeps(rec);
     lastCreated = rec;
     return rec;
   };
@@ -2420,1299 +2972,1448 @@ export function mountMashScriptInto(
         return { type: 'stop' };
       }
 
-      switch (node.kind) {
-        // --- Window Management ---
-        case 'window_create':
-        case 'window_open':
-        case 'window_title':
-          currentTitle = interpolateVars(String(node.props.title || currentTitle), vars);
-          options?.onTitleChange?.(currentTitle);
-          break;
-        case 'window_size':
-        case 'window_resize':
-          currentWidth = node.props.width;
-          currentHeight = node.props.height;
-          options?.onSizeChange?.(currentWidth, currentHeight);
-          break;
-        case 'window_position':
-        case 'window_move':
-          options?.onPositionChange?.(node.props.x, node.props.y);
-          break;
-        case 'window_icon':
-          options?.onIconChange?.(interpolateVars(String(node.props.icon || ''), vars));
-          break;
-        case 'window_bg': {
-          const c = sanitizeColor(interpolateVars(String(node.props.color || ''), vars));
-          if (c) { root.style.backgroundColor = c; options?.onBackgroundChange?.(c); }
-          break;
-        }
-        case 'window_opacity':
-          options?.onOpacityChange?.(Math.max(0.2, Math.min(1, Number(node.props.value) || 1)));
-          break;
-        case 'window_resizable': options?.onResizableChange?.(Boolean(node.props.value)); break;
-        case 'window_draggable': options?.onDraggableChange?.(Boolean(node.props.value)); break;
-        case 'window_fullscreen': options?.onFullscreenChange?.(Boolean(node.props.value)); break;
-        case 'window_minimize': options?.onMinimize?.(); break;
-        case 'window_maximize': options?.onMaximize?.(); break;
-        case 'window_restore': options?.onRestore?.(); break;
-        case 'window_close': options?.onCloseWindow?.(); break;
-        case 'window_focus': options?.onFocus?.(); break;
-        case 'window_center': options?.onCenter?.(); break;
-        case 'window_padding': root.style.padding = `${node.props.value}px`; break;
-        case 'window_gap': root.style.gap = `${node.props.value}px`; break;
-        case 'window_radius': root.style.borderRadius = `${node.props.value}px`; break;
-        case 'window_font': root.style.fontFamily = String(node.props.value || 'inherit'); break;
+      totalStatements++;
+      const stmtStart = performance.now();
+      childTimeStack.push(0);
+      let flowSig: FlowSignal | null = null;
 
-        // --- Layout Containers ---
-        case 'row': {
-          const el = document.createElement('div');
-          el.className = 'flex flex-wrap items-center gap-2.5';
-          registerElement({ id: node.props.id, type: 'row', el, handlers: {} }, container);
-          if (node.body) executeStatements(node.body, el, budget, callDepth);
-          break;
-        }
-        case 'column': {
-          const el = document.createElement('div');
-          el.className = 'flex flex-col gap-2.5';
-          registerElement({ id: node.props.id, type: 'column', el, handlers: {} }, container);
-          if (node.body) executeStatements(node.body, el, budget, callDepth);
-          break;
-        }
-        case 'grid': {
-          const el = document.createElement('div');
-          el.className = 'grid gap-2.5';
-          el.style.gridTemplateColumns = `repeat(${node.props.columns || 2}, minmax(0, 1fr))`;
-          registerElement({ id: node.props.id, type: 'grid', el, handlers: {} }, container);
-          if (node.body) executeStatements(node.body, el, budget, callDepth);
-          break;
-        }
-        case 'card':
-        case 'group': {
-          const el = document.createElement('div');
-          el.className = 'rounded-xl border border-white/10 bg-slate-900/70 p-4 flex flex-col gap-2.5';
-          if (node.props.title) {
-            const h = document.createElement('div');
-            h.className = 'text-xs font-semibold text-white pb-1 border-b border-white/5';
-            h.textContent = interpolateVars(String(node.props.title), vars);
-            el.appendChild(h);
+      try {
+        switch (node.kind) {
+          // --- Window Management ---
+          case 'window_create':
+          case 'window_open':
+          case 'window_title':
+            currentTitle = interp(node.props.title || currentTitle);
+            options?.onTitleChange?.(currentTitle);
+            break;
+          case 'window_size':
+          case 'window_resize':
+            currentWidth = node.props.width;
+            currentHeight = node.props.height;
+            options?.onSizeChange?.(currentWidth, currentHeight);
+            break;
+          case 'window_position':
+          case 'window_move':
+            options?.onPositionChange?.(node.props.x, node.props.y);
+            break;
+          case 'window_icon':
+            options?.onIconChange?.(interp(node.props.icon || ''));
+            break;
+          case 'window_bg': {
+            const c = sanitizeColor(interp(node.props.color || ''));
+            if (c) { root.style.backgroundColor = c; options?.onBackgroundChange?.(c); }
+            break;
           }
-          const containerRec = registerElement({ id: node.props.id, type: node.kind, el, handlers: {} }, container);
-          if (node.body) executeStatements(node.body, el, budget, callDepth);
-          lastCreated = containerRec;
-          break;
-        }
-        case 'spacer': {
-          const el = document.createElement('div');
-          el.style.height = `${node.props.size || 12}px`;
-          container.appendChild(el);
-          break;
-        }
-        case 'divider': {
-          const el = document.createElement('hr');
-          el.className = 'border-t border-white/10 my-1';
-          container.appendChild(el);
-          break;
-        }
-        case 'center_element': {
-          const rec = resolveElement(node.props.target);
-          if (rec) { rec.el.style.marginLeft = 'auto'; rec.el.style.marginRight = 'auto'; rec.el.style.textAlign = 'center'; }
-          break;
-        }
-        case 'move_element': {
-          const src = resolveElement(node.props.target);
-          const dst = resolveElement(node.props.dest);
-          if (src && dst && src.el !== dst.el) dst.el.appendChild(src.el);
-          break;
-        }
-        case 'remove_element': {
-          const rec = resolveElement(node.props.target);
-          if (rec) { rec.el.remove(); if (rec.id) elementsById.delete(rec.id); }
-          break;
-        }
-        case 'set_element_order': {
-          const rec = resolveElement(node.props.target);
-          if (rec) rec.el.style.order = String(node.props.value || 0);
-          break;
-        }
-        case 'set_element_visibility': {
-          const rec = resolveElement(node.props.target);
-          if (rec) {
-            const v = String(node.props.value || 'visible').toLowerCase();
-            rec.el.style.visibility = v === 'hidden' ? 'hidden' : 'visible';
-            rec.el.style.display = v === 'none' ? 'none' : '';
-          }
-          break;
-        }
+          case 'window_opacity':
+            options?.onOpacityChange?.(Math.max(0.2, Math.min(1, Number(node.props.value) || 1)));
+            break;
+          case 'window_resizable': options?.onResizableChange?.(Boolean(node.props.value)); break;
+          case 'window_draggable': options?.onDraggableChange?.(Boolean(node.props.value)); break;
+          case 'window_fullscreen': options?.onFullscreenChange?.(Boolean(node.props.value)); break;
+          case 'window_minimize': options?.onMinimize?.(); break;
+          case 'window_maximize': options?.onMaximize?.(); break;
+          case 'window_restore': options?.onRestore?.(); break;
+          case 'window_close': options?.onCloseWindow?.(); break;
+          case 'window_focus': options?.onFocus?.(); break;
+          case 'window_center': options?.onCenter?.(); break;
+          case 'window_padding': root.style.padding = `${node.props.value}px`; break;
+          case 'window_gap': root.style.gap = `${node.props.value}px`; break;
+          case 'window_radius': root.style.borderRadius = `${node.props.value}px`; break;
+          case 'window_font': root.style.fontFamily = String(node.props.value || 'inherit'); break;
 
-        // --- UI Elements ---
-        case 'heading': {
-          const el = document.createElement('h1');
-          el.className = 'text-xl font-bold text-white tracking-tight';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: 'heading', el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'subheading': {
-          const el = document.createElement('h2');
-          el.className = 'text-sm font-semibold text-slate-100';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: 'subheading', el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'text':
-        case 'paragraph': {
-          const el = document.createElement('p');
-          el.className = 'text-xs text-slate-300 leading-relaxed';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: node.kind, el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'quote': {
-          const el = document.createElement('blockquote');
-          el.className = 'text-xs italic text-slate-300 border-l-2 border-sky-400 pl-3 py-1';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: 'quote', el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'badge': {
-          const el = document.createElement('span');
-          el.className = 'inline-block px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[11px] font-medium self-start';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: 'badge', el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'icon': {
-          const el = buildMashIcon(interpolateVars(String(node.props.name || 'star'), vars), node.props.size || 18);
-          registerElement({ id: node.props.id, type: 'icon', el, handlers: {} }, container);
-          break;
-        }
-        case 'metric': {
-          const el = document.createElement('div');
-          el.className = 'rounded-xl border border-white/10 bg-slate-900/80 p-3.5';
-          const lbl = document.createElement('div');
-          lbl.setAttribute('data-msh-metric-label', '1');
-          lbl.className = 'text-[11px] text-slate-400';
-          lbl.textContent = interpolateVars(String(node.props.label || ''), vars);
-          const val = document.createElement('div');
-          val.className = 'text-2xl font-bold text-white tabular-nums mt-0.5';
-          val.textContent = interpolateVars(String(node.props.value || '0'), vars);
-          el.appendChild(lbl); el.appendChild(val);
-          registerElement({ id: node.props.id, type: 'metric', el, labelEl: val, labelTemplate: node.props.label, textTemplate: node.props.value, handlers: {} }, container);
-          break;
-        }
-        case 'code': {
-          const el = document.createElement('pre');
-          el.className = 'p-3 rounded-lg bg-slate-950 border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto';
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: 'code', el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'alert':
-        case 'notification_banner': {
-          const tone = String(node.props.tone || 'info').toLowerCase();
-          const toneCls = tone === 'success' ? 'bg-emerald-950/50 border-emerald-500/30 text-emerald-200'
-            : tone === 'warning' ? 'bg-amber-950/50 border-amber-500/30 text-amber-200'
-            : tone === 'error' ? 'bg-rose-950/50 border-rose-500/30 text-rose-200'
-            : 'bg-sky-950/50 border-sky-500/30 text-sky-200';
-          const el = document.createElement('div');
-          el.className = `px-3.5 py-2.5 rounded-lg border text-xs ${toneCls}`;
-          el.textContent = interpolateVars(String(node.props.text || ''), vars);
-          registerElement({ id: node.props.id, type: node.kind, el, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'progress': {
-          const el = document.createElement('div');
-          el.className = 'w-full h-2.5 rounded-full bg-slate-800 overflow-hidden';
-          const bar = document.createElement('div');
-          bar.setAttribute('data-msh-bar', '1');
-          bar.className = 'h-full rounded-full bg-sky-500 transition-all duration-200';
-          el.appendChild(bar);
-          registerElement({ id: node.props.id, type: 'progress', el, textTemplate: String(node.props.value || '0'), maxTemplate: String(node.props.max || '100'), handlers: {} }, container);
-          break;
-        }
-        case 'spinner': {
-          const el = buildMashSpinner(interpolateVars(String(node.props.label || 'Loading...'), vars));
-          registerElement({ id: node.props.id, type: 'spinner', el, handlers: {} }, container);
-          break;
-        }
-        case 'image': {
-          const wrap = document.createElement('figure');
-          wrap.className = 'space-y-1';
-          const safeSrc = sanitizeSafeHttpUrl(interpolateVars(String(node.props.src || ''), vars));
-          if (safeSrc) {
-            const img = document.createElement('img');
-            img.src = safeSrc;
-            img.alt = String(node.props.caption || 'Image');
-            img.className = 'max-w-full rounded-lg border border-white/10';
-            wrap.appendChild(img);
-          } else {
-            const ph = document.createElement('div');
-            ph.className = 'p-3 rounded-lg bg-slate-800/60 text-xs text-slate-400';
-            ph.textContent = 'Invalid image URL (requires http/https).';
-            wrap.appendChild(ph);
+          // --- Layout Containers ---
+          case 'row': {
+            const el = document.createElement('div');
+            el.className = 'flex flex-wrap items-center gap-2.5';
+            registerElement({ id: node.props.id, type: 'row', el, handlers: {} }, container);
+            if (node.body) executeStatements(node.body, el, budget, callDepth);
+            break;
           }
-          if (node.props.caption) {
-            const cap = document.createElement('figcaption');
-            cap.className = 'text-[11px] text-slate-400';
-            cap.textContent = interpolateVars(String(node.props.caption), vars);
-            wrap.appendChild(cap);
+          case 'column': {
+            const el = document.createElement('div');
+            el.className = 'flex flex-col gap-2.5';
+            registerElement({ id: node.props.id, type: 'column', el, handlers: {} }, container);
+            if (node.body) executeStatements(node.body, el, budget, callDepth);
+            break;
           }
-          registerElement({ id: node.props.id, type: 'image', el: wrap, handlers: {} }, container);
-          break;
-        }
-        case 'audio': {
-          const el = document.createElement('audio');
-          el.controls = true;
-          el.className = 'w-full';
-          const safeSrc = sanitizeSafeHttpUrl(interpolateVars(String(node.props.src || ''), vars));
-          if (safeSrc) el.src = safeSrc;
-          media.register(node.props.id, el);
-          registerElement({ id: node.props.id, type: 'audio', el, handlers: {} }, container);
-          break;
-        }
-        case 'video': {
-          const el = document.createElement('video');
-          el.controls = true;
-          el.className = 'w-full rounded-lg border border-white/10 bg-black';
-          const safeSrc = sanitizeSafeHttpUrl(interpolateVars(String(node.props.src || ''), vars));
-          if (safeSrc) el.src = safeSrc;
-          media.register(node.props.id, el);
-          registerElement({ id: node.props.id, type: 'video', el, handlers: {} }, container);
-          break;
-        }
-        case 'avatar': {
-          const name = interpolateVars(String(node.props.name || 'U'), vars);
-          const initials = name.split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase() || 'U';
-          const el = document.createElement('div');
-          el.className = 'w-10 h-10 rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 flex items-center justify-center text-white font-bold text-sm shrink-0';
-          el.textContent = initials;
-          registerElement({ id: node.props.id, type: 'avatar', el, handlers: {} }, container);
-          break;
-        }
-        case 'link': {
-          const a = document.createElement('a');
-          const safeUrl = sanitizeSafeHttpUrl(interpolateVars(String(node.props.url || ''), vars));
-          a.href = safeUrl || '#';
-          if (safeUrl) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
-          a.className = 'text-xs text-sky-400 hover:text-sky-300 underline underline-offset-2 self-start';
-          a.textContent = interpolateVars(String(node.props.label || 'Link'), vars);
-          registerElement({ id: node.props.id, type: 'link', el: a, handlers: {} }, container);
-          break;
-        }
-        case 'tooltip': {
-          const el = document.createElement('span');
-          el.className = 'inline-block px-2 py-0.5 rounded bg-slate-800 border border-white/10 text-xs text-slate-200 cursor-help self-start';
-          el.title = interpolateVars(String(node.props.tip || ''), vars);
-          el.textContent = interpolateVars(String(node.props.label || ''), vars);
-          registerElement({ id: node.props.id, type: 'tooltip', el, handlers: {} }, container);
-          break;
-        }
-        case 'tabs': {
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
-          const { el } = buildMashTabs(items, (tabName) => {
-            if (node.props.id) assignVar(node.props.id, tabName);
-            const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
-            if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
-            refreshBindings();
-          });
-          registerElement({ id: node.props.id, type: 'tabs', el, handlers: {} }, container);
-          break;
-        }
-        case 'accordion': {
-          const el = buildMashAccordion(
-            interpolateVars(String(node.props.title || 'Details'), vars),
-            interpolateVars(String(node.props.content || ''), vars)
-          );
-          registerElement({ id: node.props.id, type: 'accordion', el, handlers: {} }, container);
-          break;
-        }
-        case 'modal': {
-          const modal = buildMashModal(
-            interpolateVars(String(node.props.title || 'Modal'), vars),
-            interpolateVars(String(node.props.message || ''), vars)
-          );
-          registerElement({ id: node.props.id, type: 'modal', el: modal.el, modalApi: modal, handlers: {} }, container);
-          break;
-        }
-        case 'menu': {
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          const el = buildMashMenu(items, (label) => {
-            if (node.props.id) assignVar(node.props.id, label);
-            log('info', `Menu selected: ${label}`);
-            const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
-            if (rec?.handlers.selection_change) executeStatements(rec.handlers.selection_change, root, { count: 0 }, 0);
-            refreshBindings();
-          });
-          registerElement({ id: node.props.id, type: 'menu', el, handlers: {} }, container);
-          break;
-        }
-        case 'table': {
-          const rows = interpolateVars(String(node.props.rows || ''), vars).split(';').map((s) => s.trim()).filter(Boolean);
-          const el = buildMashTable(rows);
-          registerElement({ id: node.props.id, type: 'table', el, handlers: {} }, container);
-          break;
-        }
-        case 'chart': {
-          const vals = parseListString(interpolateVars(String(node.props.values || ''), vars)).map((v) => Number(v) || 0);
-          const lbls = parseListString(interpolateVars(String(node.props.labels || ''), vars));
-          const el = buildMashChart(interpolateVars(String(node.props.title || ''), vars), vals, lbls, node.props.chartType);
-          registerElement({ id: node.props.id, type: 'chart', el, handlers: {} }, container);
-          break;
-        }
-        case 'pagination': {
-          if (node.props.id) assignVar(node.props.id, node.props.current || 1);
-          const el = buildMashPagination(node.props.total || 5, node.props.current || 1, (page) => {
-            if (node.props.id) assignVar(node.props.id, page);
-            const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
-            if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
-            refreshBindings();
-          });
-          registerElement({ id: node.props.id, type: 'pagination', el, handlers: {} }, container);
-          break;
-        }
-        case 'breadcrumb': {
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          const el = buildMashBreadcrumb(items, (label) => {
-            if (node.props.id) assignVar(node.props.id, label);
-            refreshBindings();
-          });
-          registerElement({ id: node.props.id, type: 'breadcrumb', el, handlers: {} }, container);
-          break;
-        }
-        case 'searchbar': {
-          const wrap = document.createElement('div');
-          wrap.className = 'relative w-full';
-          const input = document.createElement('input');
-          input.type = 'search';
-          input.placeholder = interpolateVars(String(node.props.placeholder || 'Search...'), vars);
-          input.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
-          input.addEventListener('input', () => { if (node.props.id) assignVar(node.props.id, input.value); refreshBindings(); });
-          wrap.appendChild(input);
-          registerElement({ id: node.props.id, type: 'searchbar', el: wrap, inputEl: input, handlers: {} }, container);
-          break;
-        }
-        case 'clock': {
-          const el = document.createElement('div');
-          el.className = 'text-2xl font-mono font-bold text-white tabular-nums';
-          const tick = () => { el.textContent = new Date().toLocaleTimeString(); };
-          tick();
-          const id = setInterval(() => { if (!disposed) tick(); }, 1000);
-          activeTimers.push({ id, body: [], ms: 1000, paused: false });
-          registerElement({ id: node.props.id, type: 'clock', el, handlers: {} }, container);
-          break;
-        }
-        case 'date_display': {
-          const el = document.createElement('div');
-          el.className = 'text-xs text-slate-400';
-          el.textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-          registerElement({ id: node.props.id, type: 'date_display', el, handlers: {} }, container);
-          break;
-        }
-        case 'button': {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer transition active:scale-95';
-          btn.textContent = interpolateVars(String(node.props.text || 'Button'), vars);
-          registerElement({ id: node.props.id, type: 'button', el: btn, textTemplate: node.props.text, handlers: {} }, container);
-          break;
-        }
-        case 'input':
-        case 'password_input':
-        case 'textarea': {
-          const el = node.kind === 'textarea' ? document.createElement('textarea') : document.createElement('input');
-          if (el instanceof HTMLInputElement) el.type = node.kind === 'password_input' ? 'password' : 'text';
-          else el.rows = 3;
-          el.placeholder = interpolateVars(String(node.props.placeholder || ''), vars);
-          const initVal = interpolateVars(String(node.props.value || ''), vars);
-          el.value = initVal;
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, initVal);
-          el.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
-          el.addEventListener('input', () => {
-            if (node.props.id) assignVar(node.props.id, el.value);
-            refreshBindings();
-          });
-          registerElement({ id: node.props.id, type: node.kind, el, inputEl: el, handlers: {} }, container);
-          break;
-        }
-        case 'number_input': {
-          const wrap = document.createElement('label');
-          wrap.className = 'flex flex-col gap-1 text-xs text-slate-300';
-          if (node.props.label) {
-            const lbl = document.createElement('span');
-            lbl.textContent = interpolateVars(String(node.props.label), vars);
-            wrap.appendChild(lbl);
+          case 'grid': {
+            const el = document.createElement('div');
+            el.className = 'grid gap-2.5';
+            el.style.gridTemplateColumns = `repeat(${node.props.columns || 2}, minmax(0, 1fr))`;
+            registerElement({ id: node.props.id, type: 'grid', el, handlers: {} }, container);
+            if (node.body) executeStatements(node.body, el, budget, callDepth);
+            break;
           }
-          const inp = document.createElement('input');
-          inp.type = 'number';
-          if (node.props.min !== undefined) inp.min = String(node.props.min);
-          if (node.props.max !== undefined) inp.max = String(node.props.max);
-          inp.value = String(node.props.value ?? 0);
-          inp.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white tabular-nums';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, Number(inp.value) || 0);
-          inp.addEventListener('input', () => { if (node.props.id) assignVar(node.props.id, Number(inp.value) || 0); refreshBindings(); });
-          wrap.appendChild(inp);
-          registerElement({ id: node.props.id, type: 'number_input', el: wrap, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'toggle':
-        case 'checkbox': {
-          const wrap = document.createElement('label');
-          wrap.className = 'flex items-center justify-between gap-3 py-1 text-xs text-slate-200 cursor-pointer';
-          const lbl = document.createElement('span');
-          lbl.textContent = interpolateVars(String(node.props.label || ''), vars);
-          const inp = document.createElement('input');
-          inp.type = 'checkbox';
-          inp.checked = Boolean(node.props.value);
-          inp.className = 'w-4 h-4 accent-sky-500 cursor-pointer';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.checked);
-          inp.addEventListener('change', () => { if (node.props.id) assignVar(node.props.id, inp.checked); refreshBindings(); });
-          if (node.kind === 'checkbox') { wrap.className = 'flex items-center gap-2.5 py-1 text-xs text-slate-200 cursor-pointer'; wrap.appendChild(inp); wrap.appendChild(lbl); }
-          else { wrap.appendChild(lbl); wrap.appendChild(inp); }
-          registerElement({ id: node.props.id, type: node.kind, el: wrap, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'radio': {
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          const groupName = `msh_radio_${node.props.id || Math.random().toString(36).slice(2, 7)}`;
-          const wrap = document.createElement('div');
-          wrap.className = 'flex flex-wrap gap-3';
-          if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
-          items.forEach((opt, i) => {
-            const lbl = document.createElement('label');
-            lbl.className = 'inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer';
-            const inp = document.createElement('input');
-            inp.type = 'radio'; inp.name = groupName; inp.value = opt; inp.checked = i === 0;
-            inp.className = 'accent-sky-500';
-            inp.addEventListener('change', () => { if (node.props.id) assignVar(node.props.id, opt); refreshBindings(); });
-            lbl.appendChild(inp);
-            const sp = document.createElement('span'); sp.textContent = opt; lbl.appendChild(sp);
-            wrap.appendChild(lbl);
-          });
-          registerElement({ id: node.props.id, type: 'radio', el: wrap, handlers: {} }, container);
-          break;
-        }
-        case 'slider': {
-          const wrap = document.createElement('div');
-          wrap.className = 'flex flex-col gap-1';
-          const hdr = document.createElement('div');
-          hdr.className = 'flex items-center justify-between text-xs text-slate-300';
-          const lbl = document.createElement('span'); lbl.textContent = interpolateVars(String(node.props.label || 'Value'), vars);
-          const readout = document.createElement('span'); readout.className = 'font-mono tabular-nums text-sky-300'; readout.textContent = String(node.props.value ?? 50);
-          hdr.appendChild(lbl); hdr.appendChild(readout);
-          const inp = document.createElement('input');
-          inp.type = 'range'; inp.min = String(node.props.min ?? 0); inp.max = String(node.props.max ?? 100); inp.value = String(node.props.value ?? 50);
-          inp.className = 'w-full accent-sky-500 cursor-pointer';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, Number(inp.value));
-          inp.addEventListener('input', () => {
-            readout.textContent = inp.value;
-            if (node.props.id) assignVar(node.props.id, Number(inp.value));
-            refreshBindings();
-          });
-          wrap.appendChild(hdr); wrap.appendChild(inp);
-          registerElement({ id: node.props.id, type: 'slider', el: wrap, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'dropdown': {
-          const sel = document.createElement('select');
-          sel.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          items.forEach((opt) => {
-            const o = document.createElement('option'); o.value = opt; o.textContent = opt; sel.appendChild(o);
-          });
-          if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
-          sel.addEventListener('change', () => { if (node.props.id) assignVar(node.props.id, sel.value); refreshBindings(); });
-          registerElement({ id: node.props.id, type: 'dropdown', el: sel, inputEl: sel, handlers: {} }, container);
-          break;
-        }
-        case 'colorpicker': {
-          const inp = document.createElement('input');
-          inp.type = 'color'; inp.value = sanitizeColor(node.props.value) || '#38bdf8';
-          inp.className = 'w-full h-9 rounded-lg border border-white/10 bg-slate-900 cursor-pointer p-0.5';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.value);
-          inp.addEventListener('input', () => { if (node.props.id) assignVar(node.props.id, inp.value); refreshBindings(); });
-          registerElement({ id: node.props.id, type: 'colorpicker', el: inp, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'datepicker': {
-          const inp = document.createElement('input');
-          inp.type = 'date'; inp.value = String(node.props.value || '');
-          inp.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.value);
-          inp.addEventListener('change', () => { if (node.props.id) assignVar(node.props.id, inp.value); refreshBindings(); });
-          registerElement({ id: node.props.id, type: 'datepicker', el: inp, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'filepicker': {
-          const inp = document.createElement('input');
-          inp.type = 'file';
-          inp.className = 'w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-sky-600 file:text-white file:cursor-pointer';
-          inp.addEventListener('change', () => {
-            const f = inp.files?.[0];
-            if (f && node.props.id) {
-              assignVar(node.props.id, f.name);
-              const reader = new FileReader();
-              reader.onload = () => {
-                if (!disposed) {
-                  assignVar(`${node.props.id}Content`, String(reader.result ?? ''));
-                  refreshBindings();
-                }
-              };
-              reader.readAsText(f);
+          case 'card':
+          case 'group': {
+            const el = document.createElement('div');
+            el.className = 'rounded-xl border border-white/10 bg-slate-900/70 p-4 flex flex-col gap-2.5';
+            if (node.props.title) {
+              const h = document.createElement('div');
+              h.className = 'text-xs font-semibold text-white pb-1 border-b border-white/5';
+              h.textContent = interp(node.props.title);
+              el.appendChild(h);
             }
-          });
-          registerElement({ id: node.props.id, type: 'filepicker', el: inp, inputEl: inp, handlers: {} }, container);
-          break;
-        }
-        case 'rating': {
-          const max = node.props.max || 5;
-          let cur = node.props.value || 3;
-          const wrap = document.createElement('div');
-          wrap.className = 'flex items-center gap-1';
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, cur);
-          const paint = () => {
-            wrap.innerHTML = '';
-            for (let i = 1; i <= max; i++) {
-              const star = document.createElement('button');
-              star.type = 'button';
-              star.className = i <= cur ? 'text-amber-400 text-lg cursor-pointer' : 'text-slate-600 text-lg cursor-pointer';
-              star.textContent = '★';
-              star.addEventListener('click', () => {
-                cur = i;
-                if (node.props.id) assignVar(node.props.id, cur);
-                paint();
-                refreshBindings();
-              });
-              wrap.appendChild(star);
+            const containerRec = registerElement({ id: node.props.id, type: node.kind, el, handlers: {} }, container);
+            if (node.body) executeStatements(node.body, el, budget, callDepth);
+            lastCreated = containerRec;
+            break;
+          }
+          case 'spacer': {
+            const el = document.createElement('div');
+            el.style.height = `${node.props.size || 12}px`;
+            container.appendChild(el);
+            break;
+          }
+          case 'divider': {
+            const el = document.createElement('hr');
+            el.className = 'border-t border-white/10 my-1';
+            container.appendChild(el);
+            break;
+          }
+          case 'center_element': {
+            const rec = resolveElement(node.props.target);
+            if (rec) { rec.el.style.marginLeft = 'auto'; rec.el.style.marginRight = 'auto'; rec.el.style.textAlign = 'center'; }
+            break;
+          }
+          case 'move_element': {
+            const src = resolveElement(node.props.target);
+            const dst = resolveElement(node.props.dest);
+            if (src && dst && src.el !== dst.el) dst.el.appendChild(src.el);
+            break;
+          }
+          case 'remove_element': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              rec.el.remove();
+              removeElementDeps(rec);
+              if (rec.id) elementsById.delete(rec.id);
+              const idx = allElements.indexOf(rec);
+              if (idx !== -1) allElements.splice(idx, 1);
             }
-          };
-          paint();
-          registerElement({ id: node.props.id, type: 'rating', el: wrap, handlers: {} }, container);
-          break;
-        }
-        case 'counter': {
-          let cur = Number(node.props.value ?? 0);
-          if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, cur);
-          const wrap = document.createElement('div');
-          wrap.className = 'inline-flex items-center gap-2 rounded-lg border border-white/10 bg-slate-900 p-1 self-start';
-          const minus = document.createElement('button'); minus.type = 'button'; minus.className = 'w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'; minus.textContent = '−';
-          const valEl = document.createElement('span'); valEl.className = 'px-3 text-xs font-mono tabular-nums text-white'; valEl.textContent = String(cur);
-          const plus = document.createElement('button'); plus.type = 'button'; plus.className = 'w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'; plus.textContent = '+';
-          const update = (d: number) => { cur += d; valEl.textContent = String(cur); if (node.props.id) assignVar(node.props.id, cur); refreshBindings(); };
-          minus.addEventListener('click', () => update(-1));
-          plus.addEventListener('click', () => update(1));
-          wrap.appendChild(minus); wrap.appendChild(valEl); wrap.appendChild(plus);
-          registerElement({ id: node.props.id, type: 'counter', el: wrap, handlers: {} }, container);
-          break;
-        }
-        case 'list': {
-          const el = document.createElement('div');
-          el.className = 'flex flex-col gap-1.5';
-          const items = parseListString(interpolateVars(String(node.props.items || ''), vars));
-          if (node.props.id) assignVar(node.props.id, items);
-          renderListItems(el, items, node.props.id);
-          registerElement({ id: node.props.id, type: 'list', el, handlers: {} }, container);
-          break;
-        }
-        case 'list_add': {
-          const id = node.props.listId;
-          const val = interpolateVars(String(node.props.value || ''), vars).trim();
-          if (id && val) {
-            if (!Array.isArray(vars[id])) vars[id] = [];
-            vars[id].push(val);
-            refreshBindings();
+            break;
           }
-          break;
-        }
-        case 'list_remove': {
-          const id = node.props.listId;
-          const val = interpolateVars(String(node.props.value || ''), vars).trim();
-          if (id && Array.isArray(vars[id])) {
-            vars[id] = vars[id].filter((x: string) => x !== val);
-            refreshBindings();
+          case 'set_element_order': {
+            const rec = resolveElement(node.props.target);
+            if (rec) rec.el.style.order = String(node.props.value || 0);
+            break;
           }
-          break;
-        }
-        case 'list_clear': {
-          if (node.props.listId) { vars[node.props.listId] = []; refreshBindings(); }
-          break;
-        }
-
-        // --- Styling ---
-        case 'style': {
-          const rec = resolveElement(node.props.target);
-          if (rec) applyStyle(rec.el, node.props.prop, node.props.value);
-          break;
-        }
-        case 'set_theme': {
-          const th = String(node.props.theme || 'dark').toLowerCase();
-          if (th === 'light') { root.style.backgroundColor = '#f8fafc'; root.style.color = '#0f172a'; }
-          else { root.style.backgroundColor = '#0f172a'; root.style.color = '#f1f5f9'; }
-          break;
-        }
-
-        // --- Variables & Data Types ---
-        case 'set_var':
-        case 'set_const': {
-          const rawExpr = String(node.props.expr ?? '');
-          let val: any = evalExpression(rawExpr, vars);
-          if (node.props.varType === 'number') val = Number(val) || 0;
-          else if (node.props.varType === 'boolean') val = Boolean(val);
-          else if (node.props.varType === 'text') val = String(val ?? '');
-          else if (node.props.varType === 'list') val = parseListString(val);
-          else if (node.props.varType === 'object') {
-            try { val = typeof val === 'string' ? JSON.parse(val) : val; } catch { val = {}; }
-          }
-          vars[node.props.name] = val;
-          if (node.kind === 'set_const') constants.add(node.props.name);
-          refreshBindings();
-          break;
-        }
-        case 'change_var':
-          assignVar(node.props.name, evalExpression(String(node.props.expr ?? ''), vars));
-          refreshBindings();
-          break;
-        case 'delete_var':
-          delete vars[node.props.name];
-          refreshBindings();
-          break;
-        case 'clear_var':
-          if (node.props.name) assignVar(node.props.name, '');
-          refreshBindings();
-          break;
-        case 'get_var':
-          if (node.props.target) assignVar(node.props.target, vars[node.props.name] ?? '');
-          break;
-        case 'check_var':
-          if (node.props.target) assignVar(node.props.target, Object.prototype.hasOwnProperty.call(vars, node.props.name));
-          break;
-        case 'combine_text': {
-          const combined = (node.props.parts || []).map((p: string) => {
-            if ((p.startsWith('"') && p.endsWith('"')) || (p.startsWith("'") && p.endsWith("'"))) return interpolateVars(unquote(p), vars);
-            return vars[p] !== undefined ? String(vars[p]) : interpolateVars(p, vars);
-          }).join('');
-          assignVar(node.props.target, combined);
-          refreshBindings();
-          break;
-        }
-        case 'convert_text':
-          assignVar(node.props.target, Number(evalExpression(String(node.props.expr), vars)) || 0);
-          refreshBindings();
-          break;
-        case 'convert_number':
-          assignVar(node.props.target, String(evalExpression(String(node.props.expr), vars) ?? ''));
-          refreshBindings();
-          break;
-        case 'append_var':
-          assignVar(node.props.target, `${vars[node.props.target] ?? ''}${interpolateVars(String(node.props.expr || ''), vars)}`);
-          refreshBindings();
-          break;
-
-        // --- Math ---
-        case 'math_op': {
-          const cur = Number(vars[node.props.target]) || 0;
-          const operand = Number(evalExpression(String(node.props.expr), vars)) || 0;
-          let next = cur;
-          if (node.props.op === 'add') next = cur + operand;
-          else if (node.props.op === 'subtract') next = cur - operand;
-          else if (node.props.op === 'multiply') next = cur * operand;
-          else if (node.props.op === 'divide') next = operand === 0 ? 0 : cur / operand;
-          else if (node.props.op === 'modulo') next = operand === 0 ? 0 : cur % operand;
-          assignVar(node.props.target, next);
-          refreshBindings();
-          break;
-        }
-        case 'math_unary': {
-          const v = Number(evalExpression(String(node.props.expr), vars)) || 0;
-          const res = node.props.fn === 'floor' ? Math.floor(v)
-            : node.props.fn === 'ceil' ? Math.ceil(v)
-            : node.props.fn === 'abs' ? Math.abs(v)
-            : Math.round(v);
-          assignVar(node.props.target, res);
-          refreshBindings();
-          break;
-        }
-        case 'math_pair': {
-          const a = Number(evalExpression(String(node.props.a), vars)) || 0;
-          const b = Number(evalExpression(String(node.props.b), vars)) || 0;
-          assignVar(node.props.target, node.props.fn === 'min' ? Math.min(a, b) : Math.max(a, b));
-          refreshBindings();
-          break;
-        }
-        case 'math_calc': {
-          const fn = node.props.fn;
-          if (fn === 'percentage') {
-            const a = Number(evalExpression(String(node.props.a), vars)) || 0;
-            const b = Number(evalExpression(String(node.props.b), vars)) || 1;
-            assignVar(node.props.target, Math.round((a / b) * 10000) / 100);
-          } else if (fn === 'average') {
-            const nums = parseListString(interpolateVars(String(node.props.a || ''), vars)).map(Number).filter(Number.isFinite);
-            assignVar(node.props.target, nums.length ? Math.round((nums.reduce((s, x) => s + x, 0) / nums.length) * 100) / 100 : 0);
-          } else if (fn === 'sqrt') {
-            assignVar(node.props.target, Math.sqrt(Math.max(0, Number(evalExpression(String(node.props.a), vars)) || 0)));
-          } else if (fn === 'power') {
-            assignVar(node.props.target, Math.pow(Number(evalExpression(String(node.props.a), vars)) || 0, Number(evalExpression(String(node.props.b), vars)) || 0));
-          }
-          refreshBindings();
-          break;
-        }
-        case 'random_var': {
-          const lo = Number(evalExpression(String(node.props.min), vars)) || 0;
-          const hi = Number(evalExpression(String(node.props.max), vars)) || 100;
-          assignVar(node.props.target, Math.floor(Math.random() * (hi - lo + 1)) + lo);
-          refreshBindings();
-          break;
-        }
-
-        // --- Element Actions ---
-        case 'set_element_text': {
-          const rec = resolveElement(node.props.target);
-          if (rec) {
-            rec.textTemplate = node.props.text;
-            const txt = interpolateVars(String(node.props.text || ''), vars);
-            if (rec.labelEl) rec.labelEl.textContent = txt;
-            else rec.el.textContent = txt;
-          }
-          break;
-        }
-        case 'set_element_max': {
-          const rec = resolveElement(node.props.target);
-          if (rec) { rec.maxTemplate = node.props.expr; refreshBindings(); }
-          break;
-        }
-        case 'clear_element': {
-          const rec = elementsById.get(node.props.target);
-          if (rec?.inputEl) { rec.inputEl.value = ''; assignVar(node.props.target, ''); }
-          break;
-        }
-        case 'show_hide': {
-          const rec = resolveElement(node.props.target);
-          if (rec) {
-            if (rec.modalApi) { node.props.visible ? rec.modalApi.open() : rec.modalApi.close(); }
-            else rec.el.style.display = node.props.visible ? '' : 'none';
-          }
-          break;
-        }
-        case 'enable_disable': {
-          const rec = resolveElement(node.props.target);
-          if (rec) {
-            const ctrl = (rec.inputEl || rec.el) as HTMLButtonElement | HTMLInputElement;
-            ctrl.disabled = !node.props.enabled;
-            rec.el.style.opacity = node.props.enabled ? '1' : '0.45';
-          }
-          break;
-        }
-        case 'focus_element': {
-          const rec = resolveElement(node.props.target);
-          (rec?.inputEl || rec?.el)?.focus?.();
-          break;
-        }
-
-        // --- Logic & Flow ---
-        case 'if': {
-          if (Boolean(evalExpression(node.props.condition, vars))) {
-            const sig = executeStatements(node.body || [], container, budget, callDepth);
-            if (sig) return sig;
-          } else {
-            let matched = false;
-            if (node.elseIfBranches) {
-              for (const br of node.elseIfBranches) {
-                if (Boolean(evalExpression(br.condition, vars))) {
-                  matched = true;
-                  const sig = executeStatements(br.body, container, budget, callDepth);
-                  if (sig) return sig;
-                  break;
-                }
-              }
+          case 'set_element_visibility': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              const v = String(node.props.value || 'visible').toLowerCase();
+              rec.el.style.visibility = v === 'hidden' ? 'hidden' : 'visible';
+              rec.el.style.display = v === 'none' ? 'none' : '';
             }
-            if (!matched && node.elseBody) {
-              const sig = executeStatements(node.elseBody, container, budget, callDepth);
-              if (sig) return sig;
+            break;
+          }
+
+          // --- UI Elements ---
+          case 'heading': {
+            const el = document.createElement('h1');
+            el.className = 'text-xl font-bold text-white tracking-tight';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: 'heading', el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'subheading': {
+            const el = document.createElement('h2');
+            el.className = 'text-sm font-semibold text-slate-100';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: 'subheading', el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'text':
+          case 'paragraph': {
+            const el = document.createElement('p');
+            el.className = 'text-xs text-slate-300 leading-relaxed';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: node.kind, el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'quote': {
+            const el = document.createElement('blockquote');
+            el.className = 'text-xs italic text-slate-300 border-l-2 border-sky-400 pl-3 py-1';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: 'quote', el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'badge': {
+            const el = document.createElement('span');
+            el.className = 'inline-block px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-[11px] font-medium self-start';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: 'badge', el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'icon': {
+            const el = buildMashIcon(interp(node.props.name || 'star'), node.props.size || 18);
+            registerElement({ id: node.props.id, type: 'icon', el, handlers: {} }, container);
+            break;
+          }
+          case 'metric': {
+            const el = document.createElement('div');
+            el.className = 'rounded-xl border border-white/10 bg-slate-900/80 p-3.5';
+            const lbl = document.createElement('div');
+            lbl.setAttribute('data-msh-metric-label', '1');
+            lbl.className = 'text-[11px] text-slate-400';
+            lbl.textContent = interp(node.props.label || '');
+            const val = document.createElement('div');
+            val.className = 'text-2xl font-bold text-white tabular-nums mt-0.5';
+            val.textContent = interp(node.props.value || '0');
+            el.appendChild(lbl); el.appendChild(val);
+            registerElement({ id: node.props.id, type: 'metric', el, labelEl: val, labelTemplate: node.props.label, textTemplate: node.props.value, handlers: {} }, container);
+            break;
+          }
+          case 'code': {
+            const el = document.createElement('pre');
+            el.className = 'p-3 rounded-lg bg-slate-950 border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto';
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: 'code', el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'alert':
+          case 'notification_banner': {
+            const tone = String(node.props.tone || 'info').toLowerCase();
+            const toneCls = tone === 'success' ? 'bg-emerald-950/50 border-emerald-500/30 text-emerald-200'
+              : tone === 'warning' ? 'bg-amber-950/50 border-amber-500/30 text-amber-200'
+              : tone === 'error' ? 'bg-rose-950/50 border-rose-500/30 text-rose-200'
+              : 'bg-sky-950/50 border-sky-500/30 text-sky-200';
+            const el = document.createElement('div');
+            el.className = `px-3.5 py-2.5 rounded-lg border text-xs ${toneCls}`;
+            el.textContent = interp(node.props.text || '');
+            registerElement({ id: node.props.id, type: node.kind, el, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'progress': {
+            const el = document.createElement('div');
+            el.className = 'w-full h-2.5 rounded-full bg-slate-800 overflow-hidden';
+            const bar = document.createElement('div');
+            bar.setAttribute('data-msh-bar', '1');
+            bar.className = 'h-full rounded-full bg-sky-500 transition-all duration-200';
+            el.appendChild(bar);
+            registerElement({ id: node.props.id, type: 'progress', el, textTemplate: String(node.props.value || '0'), maxTemplate: String(node.props.max || '100'), handlers: {} }, container);
+            break;
+          }
+          case 'spinner': {
+            const el = buildMashSpinner(interp(node.props.label || 'Loading...'));
+            registerElement({ id: node.props.id, type: 'spinner', el, handlers: {} }, container);
+            break;
+          }
+          case 'image': {
+            const wrap = document.createElement('figure');
+            wrap.className = 'space-y-1';
+            const safeSrc = sanitizeSafeHttpUrl(interp(node.props.src || ''));
+            if (safeSrc) {
+              const img = document.createElement('img');
+              img.src = safeSrc;
+              img.alt = String(node.props.caption || 'Image');
+              img.className = 'max-w-full rounded-lg border border-white/10';
+              wrap.appendChild(img);
+            } else {
+              const ph = document.createElement('div');
+              ph.className = 'p-3 rounded-lg bg-slate-800/60 text-xs text-slate-400';
+              ph.textContent = 'Invalid image URL (requires http/https).';
+              wrap.appendChild(ph);
             }
+            if (node.props.caption) {
+              const cap = document.createElement('figcaption');
+              cap.className = 'text-[11px] text-slate-400';
+              cap.textContent = interp(node.props.caption);
+              wrap.appendChild(cap);
+            }
+            registerElement({ id: node.props.id, type: 'image', el: wrap, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'repeat': {
-          const count = sanitizeNumberRange(evalExpression(String(node.props.countExpr), vars), 0, MAX_LOOP_ITERS, 1);
-          for (let i = 1; i <= count; i++) {
-            vars._index = i;
-            const sig = executeStatements(node.body || [], container, budget, callDepth);
-            if (sig?.type === 'break') break;
-            if (sig?.type === 'continue') continue;
-            if (sig?.type === 'return' || sig?.type === 'stop') return sig;
+          case 'audio': {
+            const el = document.createElement('audio');
+            el.controls = true;
+            el.className = 'w-full';
+            const safeSrc = sanitizeSafeHttpUrl(interp(node.props.src || ''));
+            if (safeSrc) el.src = safeSrc;
+            media.register(node.props.id, el);
+            registerElement({ id: node.props.id, type: 'audio', el, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'repeat_while': {
-          let guard = 0;
-          while (Boolean(evalExpression(node.props.condition, vars)) && guard < MAX_LOOP_ITERS) {
-            guard++;
-            vars._index = guard;
-            const sig = executeStatements(node.body || [], container, budget, callDepth);
-            if (sig?.type === 'break') break;
-            if (sig?.type === 'continue') continue;
-            if (sig?.type === 'return' || sig?.type === 'stop') return sig;
+          case 'video': {
+            const el = document.createElement('video');
+            el.controls = true;
+            el.className = 'w-full rounded-lg border border-white/10 bg-black';
+            const safeSrc = sanitizeSafeHttpUrl(interp(node.props.src || ''));
+            if (safeSrc) el.src = safeSrc;
+            media.register(node.props.id, el);
+            registerElement({ id: node.props.id, type: 'video', el, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'for_each': {
-          const listVal = evalExpression(node.props.listExpr, vars);
-          const arr = Array.isArray(listVal) ? listVal : parseListString(listVal);
-          for (let i = 0; i < Math.min(arr.length, MAX_LOOP_ITERS); i++) {
-            vars[node.props.itemVar] = arr[i];
-            vars._index = i + 1;
-            const sig = executeStatements(node.body || [], container, budget, callDepth);
-            if (sig?.type === 'break') break;
-            if (sig?.type === 'continue') continue;
-            if (sig?.type === 'return' || sig?.type === 'stop') return sig;
+          case 'avatar': {
+            const name = interp(node.props.name || 'U');
+            const initials = name.split(/\s+/).map((p) => p[0] || '').join('').slice(0, 2).toUpperCase() || 'U';
+            const el = document.createElement('div');
+            el.className = 'w-10 h-10 rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 flex items-center justify-center text-white font-bold text-sm shrink-0';
+            el.textContent = initials;
+            registerElement({ id: node.props.id, type: 'avatar', el, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'break': return { type: 'break' };
-        case 'continue': return { type: 'continue' };
-        case 'return': return { type: 'return', value: node.props.expr ? evalExpression(node.props.expr, vars) : undefined };
-        case 'stop': return { type: 'stop' };
-        case 'wait': {
-          const idx = nodes.indexOf(node);
-          const rest = nodes.slice(idx + 1);
-          if (rest.length > 0) {
-            const id = setTimeout(() => { if (!disposed) executeStatements(rest, container, { count: 0 }, callDepth); }, Math.max(0, node.props.ms || 0));
-            activeTimeouts.push(id);
+          case 'link': {
+            const a = document.createElement('a');
+            const safeUrl = sanitizeSafeHttpUrl(interp(node.props.url || ''));
+            a.href = safeUrl || '#';
+            if (safeUrl) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+            a.className = 'text-xs text-sky-400 hover:text-sky-300 underline underline-offset-2 self-start';
+            a.textContent = interp(node.props.label || 'Link');
+            registerElement({ id: node.props.id, type: 'link', el: a, handlers: {} }, container);
+            break;
           }
-          return null;
-        }
-        case 'function_def':
-          functionsMap.set(node.props.name, { params: node.props.params || [], body: node.body || [] });
-          break;
-        case 'call_function': {
-          if (callDepth >= MAX_CALL_DEPTH) { log('warn', 'Max function call depth reached.'); break; }
-          const fn = functionsMap.get(node.props.name);
-          if (!fn) { log('error', `Function "${node.props.name}" is not defined.`); break; }
-          const saved: Record<string, any> = {};
-          fn.params.forEach((p, i) => {
-            saved[p] = vars[p];
-            vars[p] = evalExpression(String(node.props.args?.[i] ?? ''), vars);
-          });
-          const sig = executeStatements(fn.body, container, budget, callDepth + 1);
-          fn.params.forEach((p) => { if (saved[p] !== undefined) vars[p] = saved[p]; else delete vars[p]; });
-          if (node.props.target) assignVar(node.props.target, sig?.type === 'return' ? sig.value : '');
-          refreshBindings();
-          break;
-        }
-        case 'compare_values': {
-          const a = evalExpression(String(node.props.a), vars);
-          const b = evalExpression(String(node.props.b), vars);
-          const cmp = Number(a) > Number(b) ? 1 : Number(a) < Number(b) ? -1 : (String(a) === String(b) ? 0 : 1);
-          assignVar(node.props.target, cmp);
-          refreshBindings();
-          break;
-        }
-        case 'check_condition':
-          assignVar(node.props.target, Boolean(evalExpression(String(node.props.condition), vars)));
-          refreshBindings();
-          break;
-        case 'calc_expr':
-          assignVar(node.props.target, evalExpression(String(node.props.expr), vars));
-          refreshBindings();
-          break;
-        case 'try_catch': {
-          try {
-            executeStatements(node.body || [], container, budget, callDepth);
-          } catch (err: any) {
-            vars[node.props.errorVar || 'error'] = String(err?.message || err);
-            if (node.elseBody) executeStatements(node.elseBody, container, budget, callDepth);
+          case 'tooltip': {
+            const el = document.createElement('span');
+            el.className = 'inline-block px-2 py-0.5 rounded bg-slate-800 border border-white/10 text-xs text-slate-200 cursor-help self-start';
+            el.title = interp(node.props.tip || '');
+            el.textContent = interp(node.props.label || '');
+            registerElement({ id: node.props.id, type: 'tooltip', el, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'handle_error':
-          errorHandlers[node.props.channel || 'error'] = node.body || [];
-          break;
-
-        // --- Events ---
-        case 'on_event': {
-          if (lastCreated) attachEventDom(lastCreated, node.props.event, node.body || []);
-          break;
-        }
-
-        // --- Timers & Stopwatch ---
-        case 'every': {
-          if (activeTimers.length + activeTimeouts.length >= MAX_TIMERS_PER_WINDOW) break;
-          const body = node.body || [];
-          const ms = Math.max(100, node.props.ms || 1000);
-          const entry = {
-            ms, body, paused: false,
-            id: setInterval(() => { if (!disposed && !timersPaused && !entry.paused) executeStatements(body, root, { count: 0 }, 0); }, ms)
-          };
-          activeTimers.push(entry);
-          break;
-        }
-        case 'after': {
-          if (activeTimers.length + activeTimeouts.length >= MAX_TIMERS_PER_WINDOW) break;
-          const body = node.body || [];
-          const id = setTimeout(() => { if (!disposed) executeStatements(body, root, { count: 0 }, 0); }, node.props.ms || 1000);
-          activeTimeouts.push(id);
-          break;
-        }
-        case 'timer_control': {
-          if (node.props.op === 'pause') timersPaused = true;
-          else if (node.props.op === 'resume' || node.props.op === 'start') timersPaused = false;
-          else if (node.props.op === 'stop') stopAllTimers();
-          break;
-        }
-        case 'stopwatch_control': {
-          if (node.props.op === 'start') stopwatchStart = performance.now();
-          else if (stopwatchStart !== null) {
-            stopwatchElapsed = Math.round(performance.now() - stopwatchStart);
-            stopwatchStart = null;
-          }
-          break;
-        }
-        case 'get_elapsed_time':
-          assignVar(node.props.target, stopwatchStart !== null ? Math.round(performance.now() - stopwatchStart) : stopwatchElapsed);
-          break;
-        case 'stop_timers': stopAllTimers(); break;
-
-        // --- File System (Sandboxed) ---
-        case 'save_file':
-          try {
-            const p = sandboxFS.saveFile(interpolateVars(String(node.props.fileName || ''), vars), interpolateVars(String(node.props.content || ''), vars));
-            log('success', `Saved file: ${p}`);
-          } catch (err: any) {
-            const msg = String(err?.message || 'Save failed');
-            log('error', msg);
-            runErrorHandler(msg.includes('PERMISSION') ? 'permission' : 'security', msg);
-          }
-          break;
-        case 'read_file':
-          try {
-            const f = interpolateVars(String(node.props.fileName || ''), vars);
-            assignVar(node.props.targetVar, sandboxFS.readFileSync(f));
-            void sandboxFS.readFile(f).then((full) => {
-              if (!disposed) { assignVar(node.props.targetVar, full); refreshBindings(); }
-            });
-          } catch (err: any) {
-            assignVar(node.props.targetVar, '');
-            runErrorHandler('permission', String(err?.message || 'Read failed'));
-          }
-          break;
-        case 'delete_file':
-          try { sandboxFS.deleteFile(interpolateVars(String(node.props.fileName || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'rename_file':
-          try { sandboxFS.rename(interpolateVars(String(node.props.fileName || ''), vars), interpolateVars(String(node.props.newName || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'copy_file':
-          try { sandboxFS.copyFile(interpolateVars(String(node.props.fileName || ''), vars), interpolateVars(String(node.props.dest || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'move_file':
-          try { sandboxFS.moveFile(interpolateVars(String(node.props.fileName || ''), vars), interpolateVars(String(node.props.dest || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'check_file_exists':
-          try { assignVar(node.props.target, sandboxFS.exists(interpolateVars(String(node.props.fileName || ''), vars))); } catch { assignVar(node.props.target, false); }
-          break;
-        case 'create_folder':
-          try { sandboxFS.createFolder(interpolateVars(String(node.props.folderName || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'delete_folder':
-          try { sandboxFS.deleteFolder(interpolateVars(String(node.props.folderName || ''), vars)); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
-          break;
-        case 'list_files':
-          try { assignVar(node.props.target, sandboxFS.listFiles(interpolateVars(String(node.props.folder || ''), vars))); } catch { assignVar(node.props.target, []); }
-          break;
-        case 'list_folders':
-          try { assignVar(node.props.target, sandboxFS.listFolders(interpolateVars(String(node.props.folder || ''), vars))); } catch { assignVar(node.props.target, []); }
-          break;
-        case 'get_file_info':
-          try { assignVar(node.props.target, sandboxFS.getInfo(interpolateVars(String(node.props.fileName || ''), vars)) || {}); } catch { assignVar(node.props.target, {}); }
-          break;
-        case 'get_file_size':
-          try { assignVar(node.props.target, sandboxFS.getSize(interpolateVars(String(node.props.fileName || ''), vars))); } catch { assignVar(node.props.target, 0); }
-          break;
-        case 'get_file_name':
-          assignVar(node.props.target, sandboxFS.getName(interpolateVars(String(node.props.fileName || ''), vars)));
-          break;
-        case 'export_file':
-          try { sandboxFS.exportFile(interpolateVars(String(node.props.fileName || ''), vars)); } catch (err: any) { log('error', String(err?.message)); }
-          break;
-        case 'import_file':
-          void sandboxFS.importFile().then((res) => {
-            if (!disposed && res) { assignVar(node.props.target, res.content); refreshBindings(); }
-          });
-          break;
-
-        // --- System Integration ---
-        case 'notify':
-          notifyMashOS(interpolateVars(String(node.props.title || 'MashScript'), vars), interpolateVars(String(node.props.message || ''), vars));
-          break;
-        case 'toast': showToast(interpolateVars(String(node.props.message || ''), vars)); break;
-        case 'show_dialog':
-          void showMashDialog(interpolateVars(String(node.props.title), vars), interpolateVars(String(node.props.message), vars)).then((r) => {
-            if (!disposed) { assignVar(node.props.target, r ?? ''); refreshBindings(); }
-          });
-          break;
-        case 'show_alert':
-          void showMashAlert(interpolateVars(String(node.props.title), vars), interpolateVars(String(node.props.message), vars));
-          break;
-        case 'show_confirm':
-          void showMashConfirm(interpolateVars(String(node.props.title), vars), interpolateVars(String(node.props.message), vars)).then((ok) => {
-            if (!disposed) { assignVar(node.props.target, ok); refreshBindings(); }
-          });
-          break;
-        case 'sound': playMashSound(interpolateVars(String(node.props.effect || 'click'), vars)); break;
-        case 'stop_sound': stopMashSound(); break;
-        case 'copy_text':
-          navigator.clipboard?.writeText(interpolateVars(String(node.props.text || ''), vars)).catch(() => {});
-          break;
-        case 'open_app': (window as any).MashCore?.apps?.open?.(String(node.props.appId || '')); break;
-        case 'close_app': closeMashApp(String(node.props.appId || '')); break;
-        case 'open_settings': openMashSettings(); break;
-        case 'open_file': openMashFileInViewer(interpolateVars(String(node.props.path || ''), vars)); break;
-        case 'open_url': {
-          const safe = sanitizeSafeHttpUrl(interpolateVars(String(node.props.url || ''), vars));
-          if (safe) { const a = document.createElement('a'); a.href = safe; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.click(); }
-          break;
-        }
-        case 'open_notification_center': openMashNotificationCenter(); break;
-        case 'set_wallpaper':
-          try { setMashWallpaper(interpolateVars(String(node.props.url || ''), vars), perms); }
-          catch (err: any) { log('error', String(err?.message)); runErrorHandler('permission', String(err?.message)); }
-          break;
-        case 'get_sys_info': {
-          const k = node.props.key;
-          if (k === 'theme') assignVar(node.props.target, getMashSystemTheme());
-          else if (k === 'screenSize') assignVar(node.props.target, `${window.innerWidth}x${window.innerHeight}`);
-          else if (k === 'time') assignVar(node.props.target, new Date().toLocaleTimeString());
-          else if (k === 'battery') {
-            assignVar(node.props.target, 'Checking...');
-            void getBatteryStatusInfo().then((b) => { if (!disposed) { assignVar(node.props.target, b.summary); refreshBindings(); } });
-          } else {
-            assignVar(node.props.target, getMashSystemInfo());
-          }
-          break;
-        }
-
-        // --- Data Storage & Collections ---
-        case 'data_op': {
-          const op = node.props.op;
-          const k = interpolateVars(String(node.props.key || ''), vars);
-          const v = interpolateVars(String(node.props.value || ''), vars);
-          if (op === 'save') store.save(k, v);
-          else if (op === 'load') assignVar(node.props.target, store.load(k, ''));
-          else if (op === 'update') store.update(k, v);
-          else if (op === 'delete') store.delete(k);
-          else if (op === 'clear') store.clear();
-          else if (op === 'export') assignVar(node.props.target || 'exportedData', store.exportAll());
-          else if (op === 'import') store.importAll(String(evalExpression(node.props.key || node.props.value, vars)));
-          refreshBindings();
-          break;
-        }
-        case 'collection_op': {
-          const op = node.props.op;
-          const coll = interpolateVars(String(node.props.collection || ''), vars);
-          const val = interpolateVars(String(node.props.value || ''), vars);
-          if (op === 'create') store.createCollection(coll);
-          else if (op === 'add') store.addItem(coll, val);
-          else if (op === 'remove') store.removeItem(coll, val);
-          else if (op === 'find') assignVar(node.props.target, store.findItem(coll, val));
-          else if (op === 'filter') assignVar(node.props.target, store.filterItems(coll, val));
-          else if (op === 'sort') store.sortItems(coll, node.props.order || 'asc');
-          else if (op === 'count') assignVar(node.props.target, store.countItems(coll));
-          refreshBindings();
-          break;
-        }
-        case 'settings_op': {
-          const k = interpolateVars(String(node.props.key || ''), vars);
-          if (node.props.op === 'store') store.storeSetting(k, interpolateVars(String(node.props.value || ''), vars));
-          else assignVar(node.props.target, store.loadSetting(k, ''));
-          refreshBindings();
-          break;
-        }
-        case 'json_op': {
-          const rawProp = String(node.props.value || '').trim();
-          const raw = (vars[rawProp] !== undefined ? String(vars[rawProp]) : interpolateVars(rawProp, vars));
-          if (node.props.op === 'parse') {
-            try { assignVar(node.props.target, JSON.parse(raw)); }
-            catch (err: any) { throw new Error(`Invalid JSON: ${err?.message || 'parse error'}`); }
-          } else {
-            const obj: Record<string, string> = {};
-            raw.split(',').forEach((pair) => {
-              const idx = pair.indexOf('=');
-              if (idx > 0) obj[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
-            });
-            assignVar(node.props.target, JSON.stringify(obj));
-          }
-          break;
-        }
-
-        // --- Animations ---
-        case 'animate': {
-          const rec = resolveElement(node.props.target);
-          if (rec) anims.play(rec.el, node.props.anim, node.props.value);
-          break;
-        }
-        case 'anim_setting': {
-          const rec = resolveElement(node.props.target);
-          if (!rec) break;
-          if (node.props.setting === 'transition') anims.setTransition(rec.el, String(node.props.value));
-          else if (node.props.setting === 'duration') anims.setDuration(rec.el, Number(node.props.value));
-          else if (node.props.setting === 'delay') anims.setDelay(rec.el, Number(node.props.value));
-          else if (node.props.setting === 'stop') anims.stop(rec.el);
-          else if (node.props.setting === 'loading') anims.setLoading(rec.el, Boolean(node.props.value));
-          break;
-        }
-
-        // --- Media ---
-        case 'media_op': {
-          const op = node.props.op;
-          const id = node.props.id || undefined;
-          const mt = node.props.mediaType || 'audio';
-          if (op === 'play') media.play(id, mt, node.props.src ? sanitizeSafeHttpUrl(interpolateVars(node.props.src, vars)) || undefined : undefined);
-          else if (op === 'pause') media.pause(id, mt);
-          else if (op === 'resume') media.resume(id, mt);
-          else if (op === 'stop') media.stop(id, mt);
-          else if (op === 'volume') media.setVolume(id, Number(node.props.value));
-          else if (op === 'source') { const s = sanitizeSafeHttpUrl(interpolateVars(String(node.props.src), vars)); if (s) media.setSource(id, s); }
-          else if (op === 'speed') media.setSpeed(id, Number(node.props.value));
-          else if (op === 'duration') assignVar(node.props.target, media.getDuration(id));
-          break;
-        }
-
-        // --- Dev Tools ---
-        case 'log':
-          log(node.props.level || 'log', interpolateVars(String(node.props.text || ''), vars));
-          break;
-        case 'clear_console':
-          options?.onClearLog?.();
-          break;
-        case 'inspect_var':
-          log('info', `[Inspect ${node.props.name}] = ${JSON.stringify(vars[node.props.name])}`);
-          break;
-        case 'validate_app': {
-          const errCount = result.diagnostics.filter((d) => d.level === 'error').length;
-          assignVar(node.props.target, errCount === 0 ? 'Valid (0 errors)' : `${errCount} error(s) found`);
-          break;
-        }
-        case 'set_app_meta': {
-          const k = node.props.key as keyof MashAppMetadata;
-          const v = interpolateVars(String(node.props.value || ''), vars);
-          if (k && k !== 'id') (appMeta as any)[k] = v;
-          if (k === 'icon') options?.onIconChange?.(v);
-          break;
-        }
-        case 'get_app_meta':
-          assignVar(node.props.target, node.props.key === 'version' ? appMeta.version : { ...appMeta });
-          break;
-        case 'component_def':
-          componentsMap.set(node.props.name, node.body || []);
-          break;
-        case 'component_use': {
-          const comp = componentsMap.get(node.props.name);
-          if (comp) executeStatements(comp, container, budget, callDepth + 1);
-          break;
-        }
-        case 'module_export':
-          mashModuleRegistry.set(node.props.name, result.ast);
-          break;
-        case 'module_import': {
-          const mod = mashModuleRegistry.get(node.props.name);
-          if (mod) log('info', `Imported module "${node.props.name}"`);
-          else log('warn', `Module "${node.props.name}" not found.`);
-          break;
-        }
-
-        // --- Networking (Permission-gated) ---
-        case 'net_timeout': netTimeoutMs = node.props.ms || 8000; break;
-        case 'net_status': assignVar(node.props.target, checkConnectionStatus()); break;
-        case 'net_parse': {
-          const src = vars[node.props.source];
-          try { assignVar(node.props.target, typeof src === 'string' ? JSON.parse(src) : src); }
-          catch { assignVar(node.props.target, src); }
-          break;
-        }
-        case 'net_request': {
-          const url = interpolateVars(String(node.props.url || ''), vars);
-          const body = node.props.body ? interpolateVars(String(node.props.body), vars) : undefined;
-          void mashNetworkRequest(url, perms, { method: node.props.method, body, timeoutMs: netTimeoutMs })
-            .then((resp) => {
+          case 'tabs': {
+            const items = parseListString(interp(node.props.items || ''));
+            if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
+            const { el } = buildMashTabs(items, (tabName) => {
               if (disposed) return;
-              if (!resp.ok && resp.error) {
-                log('warn', `Network error: ${resp.error}`);
-                runErrorHandler('network', resp.error);
-              }
-              assignVar(node.props.target, resp.data ?? resp.text);
-              refreshBindings();
-            })
-            .catch((err: any) => {
-              if (!disposed) {
-                const msg = String(err?.message || 'Network denied');
-                log('error', msg);
-                runErrorHandler(msg.includes('PERMISSION') ? 'permission' : 'network', msg);
-              }
+              runTimedBatch(`ui:tabs:${node.props.id || node.line}`, `tabs(${node.props.id || 'tabs'}).change`, 'event', node.line, () => {
+                if (node.props.id) assignVar(node.props.id, tabName);
+                const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
+                if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
+              });
             });
-          break;
-        }
-
-        // --- Security & Permissions ---
-        case 'perm_op': {
-          const op = node.props.op;
-          const val = interpolateVars(String(node.props.value || ''), vars);
-          if (op === 'define') parseListString(val).forEach((p) => perms.define(p));
-          else if (op === 'check') assignVar(node.props.target, perms.check(val));
-          else if (op === 'revoke') perms.revoke(val);
-          else if (op === 'request') {
-            void perms.request(val).then((ok) => {
-              if (!disposed) {
-                if (node.props.target) assignVar(node.props.target, ok);
-                if (!ok) runErrorHandler('permission', `Permission denied: ${val}`);
-                refreshBindings();
-              }
-            });
+            registerElement({ id: node.props.id, type: 'tabs', el, handlers: {} }, container);
+            break;
           }
-          break;
-        }
-        case 'validate_input': {
-          const val = resolveVarPath(vars, node.props.value) || interpolateVars(String(node.props.value || ''), vars);
-          assignVar(node.props.target, validateMashInput(val, node.props.rule));
-          break;
-        }
-        case 'sanitize_text': {
-          const val = resolveVarPath(vars, node.props.value) || interpolateVars(String(node.props.value || ''), vars);
-          assignVar(node.props.target, sanitizePlainText(String(val)));
-          break;
-        }
-        case 'check_identity':
-          assignVar(node.props.target, `${appMeta.name}@${appMeta.version} (${appMeta.author})`);
-          break;
-        case 'access_sandbox':
-          assignVar(node.props.target, sandboxFS.getSandboxRoot());
-          break;
+          case 'accordion': {
+            const el = buildMashAccordion(
+              interp(node.props.title || 'Details'),
+              interp(node.props.content || '')
+            );
+            registerElement({ id: node.props.id, type: 'accordion', el, handlers: {} }, container);
+            break;
+          }
+          case 'modal': {
+            const modal = buildMashModal(
+              interp(node.props.title || 'Modal'),
+              interp(node.props.message || '')
+            );
+            registerElement({ id: node.props.id, type: 'modal', el: modal.el, modalApi: modal, handlers: {} }, container);
+            break;
+          }
+          case 'menu': {
+            const items = parseListString(interp(node.props.items || ''));
+            const el = buildMashMenu(items, (label) => {
+              if (disposed) return;
+              runTimedBatch(`ui:menu:${node.props.id || node.line}`, `menu(${node.props.id || 'menu'}).select`, 'event', node.line, () => {
+                if (node.props.id) assignVar(node.props.id, label);
+                log('info', `Menu selected: ${label}`);
+                const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
+                if (rec?.handlers.selection_change) executeStatements(rec.handlers.selection_change, root, { count: 0 }, 0);
+              });
+            });
+            registerElement({ id: node.props.id, type: 'menu', el, handlers: {} }, container);
+            break;
+          }
+          case 'table': {
+            const rows = interp(node.props.rows || '').split(';').map((s) => s.trim()).filter(Boolean);
+            const el = buildMashTable(rows);
+            registerElement({ id: node.props.id, type: 'table', el, handlers: {} }, container);
+            break;
+          }
+          case 'chart': {
+            const vals = parseListString(interp(node.props.values || '')).map((v) => Number(v) || 0);
+            const lbls = parseListString(interp(node.props.labels || ''));
+            const el = buildMashChart(interp(node.props.title || ''), vals, lbls, node.props.chartType);
+            registerElement({ id: node.props.id, type: 'chart', el, handlers: {} }, container);
+            break;
+          }
+          case 'pagination': {
+            if (node.props.id) assignVar(node.props.id, node.props.current || 1);
+            const el = buildMashPagination(node.props.total || 5, node.props.current || 1, (page) => {
+              if (disposed) return;
+              runTimedBatch(`ui:pagination:${node.props.id || node.line}`, `pagination(${node.props.id || 'page'}).change`, 'event', node.line, () => {
+                if (node.props.id) assignVar(node.props.id, page);
+                const rec = node.props.id ? elementsById.get(node.props.id) : undefined;
+                if (rec?.handlers.change) executeStatements(rec.handlers.change, root, { count: 0 }, 0);
+              });
+            });
+            registerElement({ id: node.props.id, type: 'pagination', el, handlers: {} }, container);
+            break;
+          }
+          case 'breadcrumb': {
+            const items = parseListString(interp(node.props.items || ''));
+            const el = buildMashBreadcrumb(items, (label) => {
+              if (disposed) return;
+              runTimedBatch(`ui:breadcrumb:${node.props.id || node.line}`, `breadcrumb.select`, 'event', node.line, () => {
+                if (node.props.id) assignVar(node.props.id, label);
+              });
+            });
+            registerElement({ id: node.props.id, type: 'breadcrumb', el, handlers: {} }, container);
+            break;
+          }
+          case 'searchbar': {
+            const wrap = document.createElement('div');
+            wrap.className = 'relative w-full';
+            const input = document.createElement('input');
+            input.type = 'search';
+            input.placeholder = interp(node.props.placeholder || 'Search...');
+            input.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
+            input.addEventListener('input', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:searchbar:${node.props.id}`, `searchbar(${node.props.id}).input`, 'event', node.line, () => {
+                  assignVar(node.props.id, input.value);
+                });
+              }
+            });
+            wrap.appendChild(input);
+            registerElement({ id: node.props.id, type: 'searchbar', el: wrap, inputEl: input, handlers: {} }, container);
+            break;
+          }
+          case 'clock': {
+            const el = document.createElement('div');
+            el.className = 'text-2xl font-mono font-bold text-white tabular-nums';
+            const tick = () => { el.textContent = new Date().toLocaleTimeString(); };
+            tick();
+            const id = setInterval(() => { if (!disposed) tick(); }, 1000);
+            activeTimers.push({ id, body: [], ms: 1000, paused: false });
+            registerElement({ id: node.props.id, type: 'clock', el, handlers: {} }, container);
+            break;
+          }
+          case 'date_display': {
+            const el = document.createElement('div');
+            el.className = 'text-xs text-slate-400';
+            el.textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+            registerElement({ id: node.props.id, type: 'date_display', el, handlers: {} }, container);
+            break;
+          }
+          case 'button': {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer transition active:scale-95';
+            btn.textContent = interp(node.props.text || 'Button');
+            registerElement({ id: node.props.id, type: 'button', el: btn, textTemplate: node.props.text, handlers: {} }, container);
+            break;
+          }
+          case 'input':
+          case 'password_input':
+          case 'textarea': {
+            const el = node.kind === 'textarea' ? document.createElement('textarea') : document.createElement('input');
+            if (el instanceof HTMLInputElement) el.type = node.kind === 'password_input' ? 'password' : 'text';
+            else el.rows = 3;
+            el.placeholder = interp(node.props.placeholder || '');
+            const initVal = interp(node.props.value || '');
+            el.value = initVal;
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, initVal);
+            el.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
+            el.addEventListener('input', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:${node.kind}:${node.props.id}`, `${node.props.id}.input`, 'event', node.line, () => {
+                  assignVar(node.props.id, el.value);
+                });
+              }
+            });
+            registerElement({ id: node.props.id, type: node.kind, el, inputEl: el, handlers: {} }, container);
+            break;
+          }
+          case 'number_input': {
+            const wrap = document.createElement('label');
+            wrap.className = 'flex flex-col gap-1 text-xs text-slate-300';
+            if (node.props.label) {
+              const lbl = document.createElement('span');
+              lbl.textContent = interp(node.props.label);
+              wrap.appendChild(lbl);
+            }
+            const inp = document.createElement('input');
+            inp.type = 'number';
+            if (node.props.min !== undefined) inp.min = String(node.props.min);
+            if (node.props.max !== undefined) inp.max = String(node.props.max);
+            inp.value = String(node.props.value ?? 0);
+            inp.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white tabular-nums';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, Number(inp.value) || 0);
+            inp.addEventListener('input', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:number:${node.props.id}`, `${node.props.id}.input`, 'event', node.line, () => {
+                  assignVar(node.props.id, Number(inp.value) || 0);
+                });
+              }
+            });
+            wrap.appendChild(inp);
+            registerElement({ id: node.props.id, type: 'number_input', el: wrap, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'toggle':
+          case 'checkbox': {
+            const wrap = document.createElement('label');
+            wrap.className = 'flex items-center justify-between gap-3 py-1 text-xs text-slate-200 cursor-pointer';
+            const lbl = document.createElement('span');
+            lbl.textContent = interp(node.props.label || '');
+            const inp = document.createElement('input');
+            inp.type = 'checkbox';
+            inp.checked = Boolean(node.props.value);
+            inp.className = 'w-4 h-4 accent-sky-500 cursor-pointer';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.checked);
+            inp.addEventListener('change', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:${node.kind}:${node.props.id}`, `${node.props.id}.change`, 'event', node.line, () => {
+                  assignVar(node.props.id, inp.checked);
+                });
+              }
+            });
+            if (node.kind === 'checkbox') { wrap.className = 'flex items-center gap-2.5 py-1 text-xs text-slate-200 cursor-pointer'; wrap.appendChild(inp); wrap.appendChild(lbl); }
+            else { wrap.appendChild(lbl); wrap.appendChild(inp); }
+            registerElement({ id: node.props.id, type: node.kind, el: wrap, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'radio': {
+            const items = parseListString(interp(node.props.items || ''));
+            const groupName = `msh_radio_${node.props.id || Math.random().toString(36).slice(2, 7)}`;
+            const wrap = document.createElement('div');
+            wrap.className = 'flex flex-wrap gap-3';
+            if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
+            items.forEach((opt, i) => {
+              const lbl = document.createElement('label');
+              lbl.className = 'inline-flex items-center gap-1.5 text-xs text-slate-200 cursor-pointer';
+              const inp = document.createElement('input');
+              inp.type = 'radio'; inp.name = groupName; inp.value = opt; inp.checked = i === 0;
+              inp.className = 'accent-sky-500';
+              inp.addEventListener('change', () => {
+                if (!disposed && node.props.id) {
+                  runTimedBatch(`ui:radio:${node.props.id}`, `${node.props.id}.change`, 'event', node.line, () => {
+                    assignVar(node.props.id, opt);
+                  });
+                }
+              });
+              lbl.appendChild(inp);
+              const sp = document.createElement('span'); sp.textContent = opt; lbl.appendChild(sp);
+              wrap.appendChild(lbl);
+            });
+            registerElement({ id: node.props.id, type: 'radio', el: wrap, handlers: {} }, container);
+            break;
+          }
+          case 'slider': {
+            const wrap = document.createElement('div');
+            wrap.className = 'flex flex-col gap-1';
+            const hdr = document.createElement('div');
+            hdr.className = 'flex items-center justify-between text-xs text-slate-300';
+            const lbl = document.createElement('span'); lbl.textContent = interp(node.props.label || 'Value');
+            const readout = document.createElement('span'); readout.className = 'font-mono tabular-nums text-sky-300'; readout.textContent = String(node.props.value ?? 50);
+            hdr.appendChild(lbl); hdr.appendChild(readout);
+            const inp = document.createElement('input');
+            inp.type = 'range'; inp.min = String(node.props.min ?? 0); inp.max = String(node.props.max ?? 100); inp.value = String(node.props.value ?? 50);
+            inp.className = 'w-full accent-sky-500 cursor-pointer';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, Number(inp.value));
+            inp.addEventListener('input', () => {
+              readout.textContent = inp.value;
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:slider:${node.props.id}`, `${node.props.id}.input`, 'event', node.line, () => {
+                  assignVar(node.props.id, Number(inp.value));
+                });
+              }
+            });
+            wrap.appendChild(hdr); wrap.appendChild(inp);
+            registerElement({ id: node.props.id, type: 'slider', el: wrap, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'dropdown': {
+            const sel = document.createElement('select');
+            sel.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
+            const items = parseListString(interp(node.props.items || ''));
+            items.forEach((opt) => {
+              const o = document.createElement('option'); o.value = opt; o.textContent = opt; sel.appendChild(o);
+            });
+            if (node.props.id && items.length > 0 && vars[node.props.id] === undefined) assignVar(node.props.id, items[0]);
+            sel.addEventListener('change', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:dropdown:${node.props.id}`, `${node.props.id}.change`, 'event', node.line, () => {
+                  assignVar(node.props.id, sel.value);
+                });
+              }
+            });
+            registerElement({ id: node.props.id, type: 'dropdown', el: sel, inputEl: sel, handlers: {} }, container);
+            break;
+          }
+          case 'colorpicker': {
+            const inp = document.createElement('input');
+            inp.type = 'color'; inp.value = sanitizeColor(node.props.value) || '#38bdf8';
+            inp.className = 'w-full h-9 rounded-lg border border-white/10 bg-slate-900 cursor-pointer p-0.5';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.value);
+            inp.addEventListener('input', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:color:${node.props.id}`, `${node.props.id}.input`, 'event', node.line, () => {
+                  assignVar(node.props.id, inp.value);
+                });
+              }
+            });
+            registerElement({ id: node.props.id, type: 'colorpicker', el: inp, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'datepicker': {
+            const inp = document.createElement('input');
+            inp.type = 'date'; inp.value = String(node.props.value || '');
+            inp.className = 'w-full px-3 py-2 rounded-lg bg-slate-900 border border-white/10 focus:border-sky-400 outline-none text-xs text-white';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, inp.value);
+            inp.addEventListener('change', () => {
+              if (!disposed && node.props.id) {
+                runTimedBatch(`ui:date:${node.props.id}`, `${node.props.id}.change`, 'event', node.line, () => {
+                  assignVar(node.props.id, inp.value);
+                });
+              }
+            });
+            registerElement({ id: node.props.id, type: 'datepicker', el: inp, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'filepicker': {
+            const inp = document.createElement('input');
+            inp.type = 'file';
+            inp.className = 'w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-sky-600 file:text-white file:cursor-pointer';
+            inp.addEventListener('change', () => {
+              const f = inp.files?.[0];
+              if (f && node.props.id) {
+                assignVar(node.props.id, f.name);
+                const reader = new FileReader();
+                reader.onload = () => {
+                  if (!disposed) {
+                    runTimedBatch(`async:filepicker:${node.props.id}`, `filepicker(${node.props.id}).load`, 'async', node.line, () => {
+                      assignVar(`${node.props.id}Content`, String(reader.result ?? ''));
+                    });
+                  }
+                };
+                reader.readAsText(f);
+              }
+            });
+            registerElement({ id: node.props.id, type: 'filepicker', el: inp, inputEl: inp, handlers: {} }, container);
+            break;
+          }
+          case 'rating': {
+            const max = node.props.max || 5;
+            let cur = node.props.value || 3;
+            const wrap = document.createElement('div');
+            wrap.className = 'flex items-center gap-1';
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, cur);
+            const paint = () => {
+              wrap.innerHTML = '';
+              for (let i = 1; i <= max; i++) {
+                const star = document.createElement('button');
+                star.type = 'button';
+                star.className = i <= cur ? 'text-amber-400 text-lg cursor-pointer' : 'text-slate-600 text-lg cursor-pointer';
+                star.textContent = '★';
+                star.addEventListener('click', () => {
+                  if (disposed) return;
+                  cur = i;
+                  runTimedBatch(`ui:rating:${node.props.id || node.line}`, `rating(${node.props.id || 'rating'}).click`, 'event', node.line, () => {
+                    if (node.props.id) assignVar(node.props.id, cur);
+                    paint();
+                  });
+                });
+                wrap.appendChild(star);
+              }
+            };
+            paint();
+            registerElement({ id: node.props.id, type: 'rating', el: wrap, handlers: {} }, container);
+            break;
+          }
+          case 'counter': {
+            let cur = Number(node.props.value ?? 0);
+            if (node.props.id && vars[node.props.id] === undefined) assignVar(node.props.id, cur);
+            const wrap = document.createElement('div');
+            wrap.className = 'inline-flex items-center gap-2 rounded-lg border border-white/10 bg-slate-900 p-1 self-start';
+            const minus = document.createElement('button'); minus.type = 'button'; minus.className = 'w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'; minus.textContent = '−';
+            const valEl = document.createElement('span'); valEl.className = 'px-3 text-xs font-mono tabular-nums text-white'; valEl.textContent = String(cur);
+            const plus = document.createElement('button'); plus.type = 'button'; plus.className = 'w-7 h-7 rounded bg-slate-800 hover:bg-slate-700 text-white cursor-pointer'; plus.textContent = '+';
+            const update = (d: number) => {
+              if (disposed) return;
+              cur += d;
+              valEl.textContent = String(cur);
+              runTimedBatch(`ui:counter:${node.props.id || node.line}`, `counter(${node.props.id || 'counter'}).step`, 'event', node.line, () => {
+                if (node.props.id) assignVar(node.props.id, cur);
+              });
+            };
+            minus.addEventListener('click', () => update(-1));
+            plus.addEventListener('click', () => update(1));
+            wrap.appendChild(minus); wrap.appendChild(valEl); wrap.appendChild(plus);
+            registerElement({ id: node.props.id, type: 'counter', el: wrap, handlers: {} }, container);
+            break;
+          }
+          case 'list': {
+            const el = document.createElement('div');
+            el.className = 'flex flex-col gap-1.5';
+            const items = parseListString(interp(node.props.items || ''));
+            if (node.props.id) assignVar(node.props.id, items);
+            renderListItems(el, items, node.props.id);
+            registerElement({ id: node.props.id, type: 'list', el, handlers: {} }, container);
+            break;
+          }
+          case 'list_add': {
+            const id = node.props.listId;
+            const val = interp(node.props.value || '').trim();
+            if (id && val) {
+              if (!Array.isArray(vars[id])) vars[id] = [];
+              vars[id].push(val);
+              markVarDirty(id);
+            }
+            break;
+          }
+          case 'list_remove': {
+            const id = node.props.listId;
+            const val = interp(node.props.value || '').trim();
+            if (id && Array.isArray(vars[id])) {
+              vars[id] = vars[id].filter((x: string) => x !== val);
+              markVarDirty(id);
+            }
+            break;
+          }
+          case 'list_clear': {
+            if (node.props.listId) {
+              vars[node.props.listId] = [];
+              markVarDirty(node.props.listId);
+            }
+            break;
+          }
 
-        // --- App Lifecycle ---
-        case 'lifecycle_hook':
-          lifecycleHandlers[node.props.event] = node.body || [];
-          break;
-        case 'state_op':
-          if (node.props.op === 'save') store.saveState(vars);
-          else Object.assign(vars, store.restoreState());
-          refreshBindings();
-          break;
-        case 'restart_app':
-          options?.onRestart?.();
-          break;
+          // --- Styling ---
+          case 'style': {
+            const rec = resolveElement(node.props.target);
+            if (rec) applyStyle(rec.el, node.props.prop, node.props.value);
+            break;
+          }
+          case 'set_theme': {
+            const th = String(node.props.theme || 'dark').toLowerCase();
+            if (th === 'light') { root.style.backgroundColor = '#f8fafc'; root.style.color = '#0f172a'; }
+            else { root.style.backgroundColor = '#0f172a'; root.style.color = '#f1f5f9'; }
+            break;
+          }
+
+          // --- Variables & Data Types ---
+          case 'set_var':
+          case 'set_const': {
+            const rawExpr = String(node.props.expr ?? '');
+            let val: any = evalExpr(rawExpr);
+            if (node.props.varType === 'number') val = Number(val) || 0;
+            else if (node.props.varType === 'boolean') val = Boolean(val);
+            else if (node.props.varType === 'text') val = String(val ?? '');
+            else if (node.props.varType === 'list') val = parseListString(val);
+            else if (node.props.varType === 'object') {
+              try { val = typeof val === 'string' ? JSON.parse(val) : val; } catch { val = {}; }
+            }
+            vars[node.props.name] = val;
+            if (node.kind === 'set_const') constants.add(node.props.name);
+            markVarDirty(node.props.name);
+            break;
+          }
+          case 'change_var':
+            assignVar(node.props.name, evalExpr(String(node.props.expr ?? '')));
+            break;
+          case 'delete_var':
+            delete vars[node.props.name];
+            markVarDirty(node.props.name);
+            break;
+          case 'clear_var':
+            if (node.props.name) assignVar(node.props.name, '');
+            break;
+          case 'get_var':
+            if (node.props.target) assignVar(node.props.target, vars[node.props.name] ?? '');
+            break;
+          case 'check_var':
+            if (node.props.target) assignVar(node.props.target, Object.prototype.hasOwnProperty.call(vars, node.props.name));
+            break;
+          case 'combine_text': {
+            const combined = (node.props.parts || []).map((p: string) => {
+              if ((p.startsWith('"') && p.endsWith('"')) || (p.startsWith("'") && p.endsWith("'"))) return interp(unquote(p));
+              return vars[p] !== undefined ? String(vars[p]) : interp(p);
+            }).join('');
+            assignVar(node.props.target, combined);
+            break;
+          }
+          case 'convert_text':
+            assignVar(node.props.target, Number(evalExpr(String(node.props.expr))) || 0);
+            break;
+          case 'convert_number':
+            assignVar(node.props.target, String(evalExpr(String(node.props.expr)) ?? ''));
+            break;
+          case 'append_var':
+            assignVar(node.props.target, `${vars[node.props.target] ?? ''}${interp(node.props.expr || '')}`);
+            break;
+
+          // --- Math ---
+          case 'math_op': {
+            const cur = Number(vars[node.props.target]) || 0;
+            const operand = Number(evalExpr(String(node.props.expr))) || 0;
+            let next = cur;
+            if (node.props.op === 'add') next = cur + operand;
+            else if (node.props.op === 'subtract') next = cur - operand;
+            else if (node.props.op === 'multiply') next = cur * operand;
+            else if (node.props.op === 'divide') next = operand === 0 ? 0 : cur / operand;
+            else if (node.props.op === 'modulo') next = operand === 0 ? 0 : cur % operand;
+            assignVar(node.props.target, next);
+            break;
+          }
+          case 'math_unary': {
+            const v = Number(evalExpr(String(node.props.expr))) || 0;
+            const res = node.props.fn === 'floor' ? Math.floor(v)
+              : node.props.fn === 'ceil' ? Math.ceil(v)
+              : node.props.fn === 'abs' ? Math.abs(v)
+              : Math.round(v);
+            assignVar(node.props.target, res);
+            break;
+          }
+          case 'math_pair': {
+            const a = Number(evalExpr(String(node.props.a))) || 0;
+            const b = Number(evalExpr(String(node.props.b))) || 0;
+            assignVar(node.props.target, node.props.fn === 'min' ? Math.min(a, b) : Math.max(a, b));
+            break;
+          }
+          case 'math_calc': {
+            const fn = node.props.fn;
+            if (fn === 'percentage') {
+              const a = Number(evalExpr(String(node.props.a))) || 0;
+              const b = Number(evalExpr(String(node.props.b))) || 1;
+              assignVar(node.props.target, Math.round((a / b) * 10000) / 100);
+            } else if (fn === 'average') {
+              const nums = parseListString(interp(node.props.a || '')).map(Number).filter(Number.isFinite);
+              assignVar(node.props.target, nums.length ? Math.round((nums.reduce((s, x) => s + x, 0) / nums.length) * 100) / 100 : 0);
+            } else if (fn === 'sqrt') {
+              assignVar(node.props.target, Math.sqrt(Math.max(0, Number(evalExpr(String(node.props.a))) || 0)));
+            } else if (fn === 'power') {
+              assignVar(node.props.target, Math.pow(Number(evalExpr(String(node.props.a))) || 0, Number(evalExpr(String(node.props.b))) || 0));
+            }
+            break;
+          }
+          case 'random_var': {
+            const lo = Number(evalExpr(String(node.props.min))) || 0;
+            const hi = Number(evalExpr(String(node.props.max))) || 100;
+            assignVar(node.props.target, Math.floor(Math.random() * (hi - lo + 1)) + lo);
+            break;
+          }
+
+          // --- Element Actions ---
+          case 'set_element_text': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              rec.textTemplate = node.props.text;
+              registerElementDeps(rec);
+              const txt = interp(node.props.text || '');
+              if (rec.labelEl) {
+                if (rec.labelEl.textContent !== txt) { rec.labelEl.textContent = txt; domUpdatesApplied++; }
+              } else if (rec.el.textContent !== txt) {
+                rec.el.textContent = txt;
+                domUpdatesApplied++;
+              }
+            }
+            break;
+          }
+          case 'set_element_max': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              rec.maxTemplate = node.props.expr;
+              registerElementDeps(rec);
+              updateElementBinding(rec);
+            }
+            break;
+          }
+          case 'clear_element': {
+            const rec = elementsById.get(node.props.target);
+            if (rec?.inputEl) { rec.inputEl.value = ''; assignVar(node.props.target, ''); }
+            break;
+          }
+          case 'show_hide': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              if (rec.modalApi) { node.props.visible ? rec.modalApi.open() : rec.modalApi.close(); }
+              else rec.el.style.display = node.props.visible ? '' : 'none';
+            }
+            break;
+          }
+          case 'enable_disable': {
+            const rec = resolveElement(node.props.target);
+            if (rec) {
+              const ctrl = (rec.inputEl || rec.el) as HTMLButtonElement | HTMLInputElement;
+              ctrl.disabled = !node.props.enabled;
+              rec.el.style.opacity = node.props.enabled ? '1' : '0.45';
+            }
+            break;
+          }
+          case 'focus_element': {
+            const rec = resolveElement(node.props.target);
+            (rec?.inputEl || rec?.el)?.focus?.();
+            break;
+          }
+
+          // --- Logic & Flow ---
+          case 'if': {
+            if (Boolean(evalExpr(node.props.condition))) {
+              const sig = executeStatements(node.body || [], container, budget, callDepth);
+              if (sig) { flowSig = sig; break; }
+            } else {
+              let matched = false;
+              if (node.elseIfBranches) {
+                for (const br of node.elseIfBranches) {
+                  if (Boolean(evalExpr(br.condition))) {
+                    matched = true;
+                    const sig = executeStatements(br.body, container, budget, callDepth);
+                    if (sig) { flowSig = sig; break; }
+                    break;
+                  }
+                }
+                if (flowSig) break;
+              }
+              if (!matched && node.elseBody) {
+                const sig = executeStatements(node.elseBody, container, budget, callDepth);
+                if (sig) { flowSig = sig; break; }
+              }
+            }
+            break;
+          }
+          case 'repeat': {
+            const count = sanitizeNumberRange(evalExpr(String(node.props.countExpr)), 0, MAX_LOOP_ITERS, 1);
+            for (let i = 1; i <= count; i++) {
+              vars._index = i;
+              const sig = executeStatements(node.body || [], container, budget, callDepth);
+              if (sig?.type === 'break') break;
+              if (sig?.type === 'continue') continue;
+              if (sig?.type === 'return' || sig?.type === 'stop') { flowSig = sig; break; }
+            }
+            break;
+          }
+          case 'repeat_while': {
+            let guard = 0;
+            while (Boolean(evalExpr(node.props.condition)) && guard < MAX_LOOP_ITERS) {
+              guard++;
+              vars._index = guard;
+              const sig = executeStatements(node.body || [], container, budget, callDepth);
+              if (sig?.type === 'break') break;
+              if (sig?.type === 'continue') continue;
+              if (sig?.type === 'return' || sig?.type === 'stop') { flowSig = sig; break; }
+            }
+            break;
+          }
+          case 'for_each': {
+            const listVal = evalExpr(node.props.listExpr);
+            const arr = Array.isArray(listVal) ? listVal : parseListString(listVal);
+            for (let i = 0; i < Math.min(arr.length, MAX_LOOP_ITERS); i++) {
+              vars[node.props.itemVar] = arr[i];
+              vars._index = i + 1;
+              const sig = executeStatements(node.body || [], container, budget, callDepth);
+              if (sig?.type === 'break') break;
+              if (sig?.type === 'continue') continue;
+              if (sig?.type === 'return' || sig?.type === 'stop') { flowSig = sig; break; }
+            }
+            break;
+          }
+          case 'break': flowSig = { type: 'break' }; break;
+          case 'continue': flowSig = { type: 'continue' }; break;
+          case 'return': flowSig = { type: 'return', value: node.props.expr ? evalExpr(node.props.expr) : undefined }; break;
+          case 'stop': flowSig = { type: 'stop' }; break;
+          case 'wait': {
+            const idx = nodes.indexOf(node);
+            const rest = nodes.slice(idx + 1);
+            if (rest.length > 0) {
+              const id = setTimeout(() => {
+                if (!disposed) {
+                  runTimedBatch(`wait:${node.line}`, `wait ${node.props.ms || 0}ms`, 'async', node.line, () => {
+                    executeStatements(rest, container, { count: 0 }, callDepth);
+                  });
+                }
+              }, Math.max(0, node.props.ms || 0));
+              activeTimeouts.push(id);
+            }
+            flowSig = { type: 'stop' }; // Stop remainder of current slice cleanly after yielding
+            break;
+          }
+          case 'function_def':
+            functionsMap.set(node.props.name, { params: node.props.params || [], body: node.body || [] });
+            break;
+          case 'call_function': {
+            if (callDepth >= MAX_CALL_DEPTH) { log('warn', 'Max function call depth reached.'); break; }
+            const fn = functionsMap.get(node.props.name);
+            if (!fn) { log('error', `Function "${node.props.name}" is not defined.`); break; }
+            const saved: Record<string, any> = {};
+            fn.params.forEach((p, i) => {
+              saved[p] = vars[p];
+              vars[p] = evalExpr(String(node.props.args?.[i] ?? ''));
+            });
+            const sig = executeStatements(fn.body, container, budget, callDepth + 1);
+            fn.params.forEach((p) => { if (saved[p] !== undefined) vars[p] = saved[p]; else delete vars[p]; });
+            if (node.props.target) assignVar(node.props.target, sig?.type === 'return' ? sig.value : '');
+            break;
+          }
+          case 'compare_values': {
+            const a = evalExpr(String(node.props.a));
+            const b = evalExpr(String(node.props.b));
+            const cmp = Number(a) > Number(b) ? 1 : Number(a) < Number(b) ? -1 : (String(a) === String(b) ? 0 : 1);
+            assignVar(node.props.target, cmp);
+            break;
+          }
+          case 'check_condition':
+            assignVar(node.props.target, Boolean(evalExpr(String(node.props.condition))));
+            break;
+          case 'calc_expr':
+            assignVar(node.props.target, evalExpr(String(node.props.expr)));
+            break;
+          case 'try_catch': {
+            try {
+              executeStatements(node.body || [], container, budget, callDepth);
+            } catch (err: any) {
+              assignVar(node.props.errorVar || 'error', String(err?.message || err));
+              if (node.elseBody) executeStatements(node.elseBody, container, budget, callDepth);
+            }
+            break;
+          }
+          case 'handle_error':
+            errorHandlers[node.props.channel || 'error'] = node.body || [];
+            break;
+
+          // --- Events ---
+          case 'on_event': {
+            if (lastCreated) attachEventDom(lastCreated, node.props.event, node.body || []);
+            break;
+          }
+
+          // --- Timers & Stopwatch ---
+          case 'every': {
+            if (activeTimers.length + activeTimeouts.length >= MAX_TIMERS_PER_WINDOW) break;
+            const body = node.body || [];
+            const ms = Math.max(100, node.props.ms || 1000);
+            const entry = {
+              ms, body, paused: false,
+              id: setInterval(() => {
+                if (!disposed && !timersPaused && !entry.paused) {
+                  runTimedBatch(`timer:every:${node.line}`, `every ${ms}ms`, 'timer', node.line, () => {
+                    executeStatements(body, root, { count: 0 }, 0);
+                  });
+                }
+              }, ms)
+            };
+            activeTimers.push(entry);
+            break;
+          }
+          case 'after': {
+            if (activeTimers.length + activeTimeouts.length >= MAX_TIMERS_PER_WINDOW) break;
+            const body = node.body || [];
+            const ms = node.props.ms || 1000;
+            const id = setTimeout(() => {
+              if (!disposed) {
+                runTimedBatch(`timer:after:${node.line}`, `after ${ms}ms`, 'timer', node.line, () => {
+                  executeStatements(body, root, { count: 0 }, 0);
+                });
+              }
+            }, ms);
+            activeTimeouts.push(id);
+            break;
+          }
+          case 'timer_control': {
+            if (node.props.op === 'pause') timersPaused = true;
+            else if (node.props.op === 'resume' || node.props.op === 'start') timersPaused = false;
+            else if (node.props.op === 'stop') stopAllTimers();
+            break;
+          }
+          case 'stopwatch_control': {
+            if (node.props.op === 'start') stopwatchStart = performance.now();
+            else if (stopwatchStart !== null) {
+              stopwatchElapsed = Math.round(performance.now() - stopwatchStart);
+              stopwatchStart = null;
+            }
+            break;
+          }
+          case 'get_elapsed_time':
+            assignVar(node.props.target, stopwatchStart !== null ? Math.round(performance.now() - stopwatchStart) : stopwatchElapsed);
+            break;
+          case 'stop_timers': stopAllTimers(); break;
+
+          // --- File System (Sandboxed) ---
+          case 'save_file':
+            try {
+              const p = sandboxFS.saveFile(interp(node.props.fileName || ''), interp(node.props.content || ''));
+              log('success', `Saved file: ${p}`);
+            } catch (err: any) {
+              const msg = String(err?.message || 'Save failed');
+              log('error', msg);
+              runErrorHandler(msg.includes('PERMISSION') ? 'permission' : 'security', msg);
+            }
+            break;
+          case 'read_file':
+            try {
+              const f = interp(node.props.fileName || '');
+              assignVar(node.props.targetVar, sandboxFS.readFileSync(f));
+              void sandboxFS.readFile(f).then((full) => {
+                if (!disposed) {
+                  runTimedBatch(`async:read_file:${node.line}`, `read_file(${f})`, 'async', node.line, () => {
+                    assignVar(node.props.targetVar, full);
+                  });
+                }
+              });
+            } catch (err: any) {
+              assignVar(node.props.targetVar, '');
+              runErrorHandler('permission', String(err?.message || 'Read failed'));
+            }
+            break;
+          case 'delete_file':
+            try { sandboxFS.deleteFile(interp(node.props.fileName || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'rename_file':
+            try { sandboxFS.rename(interp(node.props.fileName || ''), interp(node.props.newName || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'copy_file':
+            try { sandboxFS.copyFile(interp(node.props.fileName || ''), interp(node.props.dest || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'move_file':
+            try { sandboxFS.moveFile(interp(node.props.fileName || ''), interp(node.props.dest || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'check_file_exists':
+            try { assignVar(node.props.target, sandboxFS.exists(interp(node.props.fileName || ''))); } catch { assignVar(node.props.target, false); }
+            break;
+          case 'create_folder':
+            try { sandboxFS.createFolder(interp(node.props.folderName || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'delete_folder':
+            try { sandboxFS.deleteFolder(interp(node.props.folderName || '')); } catch (err: any) { runErrorHandler('security', String(err?.message)); }
+            break;
+          case 'list_files':
+            try { assignVar(node.props.target, sandboxFS.listFiles(interp(node.props.folder || ''))); } catch { assignVar(node.props.target, []); }
+            break;
+          case 'list_folders':
+            try { assignVar(node.props.target, sandboxFS.listFolders(interp(node.props.folder || ''))); } catch { assignVar(node.props.target, []); }
+            break;
+          case 'get_file_info':
+            try { assignVar(node.props.target, sandboxFS.getInfo(interp(node.props.fileName || '')) || {}); } catch { assignVar(node.props.target, {}); }
+            break;
+          case 'get_file_size':
+            try { assignVar(node.props.target, sandboxFS.getSize(interp(node.props.fileName || ''))); } catch { assignVar(node.props.target, 0); }
+            break;
+          case 'get_file_name':
+            assignVar(node.props.target, sandboxFS.getName(interp(node.props.fileName || '')));
+            break;
+          case 'export_file':
+            try { sandboxFS.exportFile(interp(node.props.fileName || '')); } catch (err: any) { log('error', String(err?.message)); }
+            break;
+          case 'import_file':
+            void sandboxFS.importFile().then((res) => {
+              if (!disposed && res) {
+                runTimedBatch(`async:import:${node.line}`, `import_file`, 'async', node.line, () => {
+                  assignVar(node.props.target, res.content);
+                });
+              }
+            });
+            break;
+
+          // --- System Integration ---
+          case 'notify':
+            notifyMashOS(interp(node.props.title || 'MashScript'), interp(node.props.message || ''));
+            break;
+          case 'toast': showToast(interp(node.props.message || '')); break;
+          case 'show_dialog':
+            void showMashDialog(interp(node.props.title), interp(node.props.message)).then((r) => {
+              if (!disposed) {
+                runTimedBatch(`async:dialog:${node.line}`, `show_dialog`, 'async', node.line, () => {
+                  assignVar(node.props.target, r ?? '');
+                });
+              }
+            });
+            break;
+          case 'show_alert':
+            void showMashAlert(interp(node.props.title), interp(node.props.message));
+            break;
+          case 'show_confirm':
+            void showMashConfirm(interp(node.props.title), interp(node.props.message)).then((ok) => {
+              if (!disposed) {
+                runTimedBatch(`async:confirm:${node.line}`, `show_confirm`, 'async', node.line, () => {
+                  assignVar(node.props.target, ok);
+                });
+              }
+            });
+            break;
+          case 'sound': playMashSound(interp(node.props.effect || 'click')); break;
+          case 'stop_sound': stopMashSound(); break;
+          case 'copy_text':
+            navigator.clipboard?.writeText(interp(node.props.text || '')).catch(() => {});
+            break;
+          case 'open_app': (window as any).MashCore?.apps?.open?.(String(node.props.appId || '')); break;
+          case 'close_app': closeMashApp(String(node.props.appId || '')); break;
+          case 'open_settings': openMashSettings(); break;
+          case 'open_file': openMashFileInViewer(interp(node.props.path || '')); break;
+          case 'open_url': {
+            const safe = sanitizeSafeHttpUrl(interp(node.props.url || ''));
+            if (safe) { const a = document.createElement('a'); a.href = safe; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.click(); }
+            break;
+          }
+          case 'open_notification_center': openMashNotificationCenter(); break;
+          case 'set_wallpaper':
+            try { setMashWallpaper(interp(node.props.url || ''), perms); }
+            catch (err: any) { log('error', String(err?.message)); runErrorHandler('permission', String(err?.message)); }
+            break;
+          case 'get_sys_info': {
+            const k = node.props.key;
+            if (k === 'theme') assignVar(node.props.target, getMashSystemTheme());
+            else if (k === 'screenSize') assignVar(node.props.target, `${window.innerWidth}x${window.innerHeight}`);
+            else if (k === 'time') assignVar(node.props.target, new Date().toLocaleTimeString());
+            else if (k === 'battery') {
+              assignVar(node.props.target, 'Checking...');
+              void getBatteryStatusInfo().then((b) => {
+                if (!disposed) {
+                  runTimedBatch(`async:battery:${node.line}`, `get_sys_info(battery)`, 'async', node.line, () => {
+                    assignVar(node.props.target, b.summary);
+                  });
+                }
+              });
+            } else {
+              assignVar(node.props.target, getMashSystemInfo());
+            }
+            break;
+          }
+
+          // --- Data Storage & Collections ---
+          case 'data_op': {
+            const op = node.props.op;
+            const k = interp(node.props.key || '');
+            const v = interp(node.props.value || '');
+            if (op === 'save') store.save(k, v);
+            else if (op === 'load') assignVar(node.props.target, store.load(k, ''));
+            else if (op === 'update') store.update(k, v);
+            else if (op === 'delete') store.delete(k);
+            else if (op === 'clear') store.clear();
+            else if (op === 'export') assignVar(node.props.target || 'exportedData', store.exportAll());
+            else if (op === 'import') {
+              store.importAll(String(evalExpr(node.props.key || node.props.value)));
+              markAllDirty();
+            }
+            break;
+          }
+          case 'collection_op': {
+            const op = node.props.op;
+            const coll = interp(node.props.collection || '');
+            const val = interp(node.props.value || '');
+            if (op === 'create') store.createCollection(coll);
+            else if (op === 'add') store.addItem(coll, val);
+            else if (op === 'remove') store.removeItem(coll, val);
+            else if (op === 'find') assignVar(node.props.target, store.findItem(coll, val));
+            else if (op === 'filter') assignVar(node.props.target, store.filterItems(coll, val));
+            else if (op === 'sort') store.sortItems(coll, node.props.order || 'asc');
+            else if (op === 'count') assignVar(node.props.target, store.countItems(coll));
+            break;
+          }
+          case 'settings_op': {
+            const k = interp(node.props.key || '');
+            if (node.props.op === 'store') store.storeSetting(k, interp(node.props.value || ''));
+            else assignVar(node.props.target, store.loadSetting(k, ''));
+            break;
+          }
+          case 'json_op': {
+            const rawProp = String(node.props.value || '').trim();
+            const raw = (vars[rawProp] !== undefined ? String(vars[rawProp]) : interp(rawProp));
+            if (node.props.op === 'parse') {
+              try { assignVar(node.props.target, JSON.parse(raw)); }
+              catch (err: any) { throw new Error(`Invalid JSON: ${err?.message || 'parse error'}`); }
+            } else {
+              const obj: Record<string, string> = {};
+              raw.split(',').forEach((pair) => {
+                const idx = pair.indexOf('=');
+                if (idx > 0) obj[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
+              });
+              assignVar(node.props.target, JSON.stringify(obj));
+            }
+            break;
+          }
+
+          // --- Animations ---
+          case 'animate': {
+            const rec = resolveElement(node.props.target);
+            if (rec) anims.play(rec.el, node.props.anim, node.props.value);
+            break;
+          }
+          case 'anim_setting': {
+            const rec = resolveElement(node.props.target);
+            if (!rec) break;
+            if (node.props.setting === 'transition') anims.setTransition(rec.el, String(node.props.value));
+            else if (node.props.setting === 'duration') anims.setDuration(rec.el, Number(node.props.value));
+            else if (node.props.setting === 'delay') anims.setDelay(rec.el, Number(node.props.value));
+            else if (node.props.setting === 'stop') anims.stop(rec.el);
+            else if (node.props.setting === 'loading') anims.setLoading(rec.el, Boolean(node.props.value));
+            break;
+          }
+
+          // --- Media ---
+          case 'media_op': {
+            const op = node.props.op;
+            const id = node.props.id || undefined;
+            const mt = node.props.mediaType || 'audio';
+            if (op === 'play') media.play(id, mt, node.props.src ? sanitizeSafeHttpUrl(interp(node.props.src)) || undefined : undefined);
+            else if (op === 'pause') media.pause(id, mt);
+            else if (op === 'resume') media.resume(id, mt);
+            else if (op === 'stop') media.stop(id, mt);
+            else if (op === 'volume') media.setVolume(id, Number(node.props.value));
+            else if (op === 'source') { const s = sanitizeSafeHttpUrl(interp(node.props.src)); if (s) media.setSource(id, s); }
+            else if (op === 'speed') media.setSpeed(id, Number(node.props.value));
+            else if (op === 'duration') assignVar(node.props.target, media.getDuration(id));
+            break;
+          }
+
+          // --- Dev Tools ---
+          case 'log':
+            log(node.props.level || 'log', interp(node.props.text || ''));
+            break;
+          case 'clear_console':
+            options?.onClearLog?.();
+            break;
+          case 'inspect_var':
+            log('info', `[Inspect ${node.props.name}] = ${JSON.stringify(vars[node.props.name])}`);
+            break;
+          case 'validate_app': {
+            const errCount = result.diagnostics.filter((d) => d.level === 'error').length;
+            assignVar(node.props.target, errCount === 0 ? 'Valid (0 errors)' : `${errCount} error(s) found`);
+            break;
+          }
+          case 'set_app_meta': {
+            const k = node.props.key as keyof MashAppMetadata;
+            const v = interp(node.props.value || '');
+            if (k && k !== 'id') (appMeta as any)[k] = v;
+            if (k === 'icon') options?.onIconChange?.(v);
+            break;
+          }
+          case 'get_app_meta':
+            assignVar(node.props.target, node.props.key === 'version' ? appMeta.version : { ...appMeta });
+            break;
+          case 'component_def':
+            componentsMap.set(node.props.name, node.body || []);
+            break;
+          case 'component_use': {
+            const comp = componentsMap.get(node.props.name);
+            if (comp) executeStatements(comp, container, budget, callDepth + 1);
+            break;
+          }
+          case 'module_export':
+            mashModuleRegistry.set(node.props.name, result.ast);
+            break;
+          case 'module_import': {
+            const mod = mashModuleRegistry.get(node.props.name);
+            if (mod) log('info', `Imported module "${node.props.name}"`);
+            else log('warn', `Module "${node.props.name}" not found.`);
+            break;
+          }
+
+          // --- Networking (Permission-gated) ---
+          case 'net_timeout': netTimeoutMs = node.props.ms || 8000; break;
+          case 'net_status': assignVar(node.props.target, checkConnectionStatus()); break;
+          case 'net_parse': {
+            const src = vars[node.props.source];
+            try { assignVar(node.props.target, typeof src === 'string' ? JSON.parse(src) : src); }
+            catch { assignVar(node.props.target, src); }
+            break;
+          }
+          case 'net_request': {
+            const url = interp(node.props.url || '');
+            const body = node.props.body ? interp(node.props.body) : undefined;
+            void mashNetworkRequest(url, perms, { method: node.props.method, body, timeoutMs: netTimeoutMs })
+              .then((resp) => {
+                if (disposed) return;
+                runTimedBatch(`async:net:${node.line}`, `net_request`, 'async', node.line, () => {
+                  if (!resp.ok && resp.error) {
+                    log('warn', `Network error: ${resp.error}`);
+                    runErrorHandler('network', resp.error);
+                  }
+                  assignVar(node.props.target, resp.data ?? resp.text);
+                });
+              })
+              .catch((err: any) => {
+                if (!disposed) {
+                  const msg = String(err?.message || 'Network denied');
+                  log('error', msg);
+                  runErrorHandler(msg.includes('PERMISSION') ? 'permission' : 'network', msg);
+                }
+              });
+            break;
+          }
+
+          // --- Security & Permissions ---
+          case 'perm_op': {
+            const op = node.props.op;
+            const val = interp(node.props.value || '');
+            if (op === 'define') parseListString(val).forEach((p) => perms.define(p));
+            else if (op === 'check') assignVar(node.props.target, perms.check(val));
+            else if (op === 'revoke') perms.revoke(val);
+            else if (op === 'request') {
+              void perms.request(val).then((ok) => {
+                if (!disposed) {
+                  runTimedBatch(`async:perm:${node.line}`, `perm_request(${val})`, 'async', node.line, () => {
+                    if (node.props.target) assignVar(node.props.target, ok);
+                    if (!ok) runErrorHandler('permission', `Permission denied: ${val}`);
+                  });
+                }
+              });
+            }
+            break;
+          }
+          case 'validate_input': {
+            const val = resolveVarPath(vars, node.props.value) || interp(node.props.value || '');
+            assignVar(node.props.target, validateMashInput(val, node.props.rule));
+            break;
+          }
+          case 'sanitize_text': {
+            const val = resolveVarPath(vars, node.props.value) || interp(node.props.value || '');
+            assignVar(node.props.target, sanitizePlainText(String(val)));
+            break;
+          }
+          case 'check_identity':
+            assignVar(node.props.target, `${appMeta.name}@${appMeta.version} (${appMeta.author})`);
+            break;
+          case 'access_sandbox':
+            assignVar(node.props.target, sandboxFS.getSandboxRoot());
+            break;
+
+          // --- App Lifecycle ---
+          case 'lifecycle_hook':
+            lifecycleHandlers[node.props.event] = node.body || [];
+            break;
+          case 'state_op':
+            if (node.props.op === 'save') {
+              store.saveState(vars);
+            } else {
+              Object.assign(vars, store.restoreState());
+              markAllDirty();
+            }
+            break;
+          case 'restart_app':
+            options?.onRestart?.();
+            break;
+        }
+      } finally {
+        const totalDt = performance.now() - stmtStart;
+        const childDt = childTimeStack.pop() || 0;
+        const selfDt = Math.max(0, totalDt - childDt);
+        if (childTimeStack.length > 0) {
+          childTimeStack[childTimeStack.length - 1] += totalDt;
+        }
+
+        const key = `${node.line}:${node.kind}`;
+        let lstat = lineStats.get(key);
+        if (!lstat) {
+          lstat = { line: node.line, kind: node.kind, calls: 0, totalMs: 0, maxMs: 0 };
+          lineStats.set(key, lstat);
+        }
+        lstat.calls++;
+        lstat.totalMs += selfDt;
+        if (selfDt > lstat.maxMs) lstat.maxMs = selfDt;
+      }
+
+      if (flowSig) {
+        if (flowSig.type === 'stop' && node.kind === 'wait') return null;
+        return flowSig;
       }
     }
     return null;
   };
 
-  executeStatements(result.ast, root, { count: 0 }, 0);
-  refreshBindings();
+  runTimedBatch('init:mount', 'Initial Render & Script Init', 'init', 1, () => {
+    executeStatements(result.ast, root, { count: 0 }, 0);
+    flushBindings(true);
+  });
 
   const triggerLifecycle = (event: 'start' | 'close' | 'pause' | 'resume' | 'focus' | 'background') => {
     if (disposed && event !== 'close') return;
     const handler = lifecycleHandlers[event];
     if (handler) {
-      executeStatements(handler, root, { count: 0 }, 0);
-      refreshBindings();
+      runTimedBatch(`lifecycle:${event}`, `lifecycle.${event}`, 'lifecycle', handler[0]?.line, () => {
+        executeStatements(handler, root, { count: 0 }, 0);
+      });
     }
   };
 
@@ -3737,11 +4438,26 @@ export function mountMashScriptInto(
         disposed = true;
         stopAllTimers();
         media.dispose();
+        if (notifyTimer !== null) {
+          clearTimeout(notifyTimer);
+          notifyTimer = null;
+        }
+        scheduleProfileNotify(true);
+        profilerSubscribers.clear();
       },
       getVars: () => ({ ...vars }),
       getTitle: () => currentTitle,
       getSize: () => ({ width: currentWidth, height: currentHeight }),
-      triggerLifecycle
+      triggerLifecycle,
+      getProfile: buildProfileSnapshot,
+      subscribeProfiler: (cb: (snapshot: MashScriptProfilerSnapshot) => void) => {
+        profilerSubscribers.add(cb);
+        try { cb(buildProfileSnapshot()); } catch { /* ignore */ }
+        return () => {
+          profilerSubscribers.delete(cb);
+        };
+      },
+      resetProfiler
     }
   };
 }

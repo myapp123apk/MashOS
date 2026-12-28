@@ -39,8 +39,15 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
   },
   html: {
     extension: 'html',
-    defaultAppId: 'browser',
-    compatibleAppIds: ['browser', 'codeeditor', 'textviewer', 'notes'],
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
+    icon: 'code-xml',
+    label: 'HTML Document'
+  },
+  htm: {
+    extension: 'htm',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
     icon: 'code-xml',
     label: 'HTML Document'
   },
@@ -58,12 +65,68 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
     icon: 'file-code',
     label: 'JavaScript Source'
   },
+  ts: {
+    extension: 'ts',
+    defaultAppId: 'codeeditor',
+    compatibleAppIds: ['codeeditor', 'textviewer', 'notes'],
+    icon: 'file-code',
+    label: 'TypeScript Source'
+  },
+  tsx: {
+    extension: 'tsx',
+    defaultAppId: 'codeeditor',
+    compatibleAppIds: ['codeeditor', 'textviewer', 'notes'],
+    icon: 'file-code',
+    label: 'TSX Component'
+  },
   py: {
     extension: 'py',
     defaultAppId: 'codeeditor',
     compatibleAppIds: ['codeeditor', 'textviewer', 'notes'],
     icon: 'file-code',
     label: 'Python Source & Test Suite'
+  },
+  sql: {
+    extension: 'sql',
+    defaultAppId: 'codeeditor',
+    compatibleAppIds: ['codeeditor', 'textviewer', 'notes'],
+    icon: 'file-code',
+    label: 'SQL Script'
+  },
+  xml: {
+    extension: 'xml',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
+    icon: 'file-code',
+    label: 'XML Document'
+  },
+  yaml: {
+    extension: 'yaml',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
+    icon: 'file-code',
+    label: 'YAML Config'
+  },
+  yml: {
+    extension: 'yml',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
+    icon: 'file-code',
+    label: 'YAML Config'
+  },
+  log: {
+    extension: 'log',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'notes', 'codeeditor'],
+    icon: 'file-text',
+    label: 'Log File'
+  },
+  ini: {
+    extension: 'ini',
+    defaultAppId: 'textviewer',
+    compatibleAppIds: ['textviewer', 'notes', 'codeeditor'],
+    icon: 'file-text',
+    label: 'Configuration File'
   },
   msh: {
     extension: 'msh',
@@ -75,63 +138,77 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
   zip: {
     extension: 'zip',
     defaultAppId: 'archivemanager',
-    compatibleAppIds: ['archivemanager'],
+    compatibleAppIds: ['archivemanager', 'unknownviewer'],
     icon: 'archive',
     label: 'ZIP Archive Container'
   },
   png: {
     extension: 'png',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'paint', 'browser'],
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'paint'],
     icon: 'image',
     label: 'PNG Image'
   },
   jpg: {
     extension: 'jpg',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'paint', 'browser'],
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'paint'],
     icon: 'image',
     label: 'JPEG Image'
   },
   jpeg: {
     extension: 'jpeg',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'browser'],
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter'],
     icon: 'image',
     label: 'JPEG Image'
   },
   webp: {
     extension: 'webp',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'browser'],
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter'],
     icon: 'image',
     label: 'WebP Image'
   },
   gif: {
     extension: 'gif',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'browser'],
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter'],
     icon: 'image',
     label: 'GIF Image'
   },
   bmp: {
     extension: 'bmp',
-    defaultAppId: 'imageeditor',
-    compatibleAppIds: ['imageeditor', 'converter', 'imageviewer'],
+    defaultAppId: 'imageviewer',
+    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter'],
     icon: 'image',
     label: 'BMP Bitmap Image'
+  },
+  avif: {
+    extension: 'avif',
+    defaultAppId: 'imageviewer',
+    compatibleAppIds: ['imageviewer', 'converter'],
+    icon: 'image',
+    label: 'AVIF Image'
+  },
+  ico: {
+    extension: 'ico',
+    defaultAppId: 'imageviewer',
+    compatibleAppIds: ['imageviewer'],
+    icon: 'image',
+    label: 'Icon Image'
   },
   svg: {
     extension: 'svg',
     defaultAppId: 'imageviewer',
-    compatibleAppIds: ['imageviewer', 'imageeditor', 'converter', 'browser', 'textviewer'],
+    compatibleAppIds: ['imageviewer', 'textviewer', 'codeeditor', 'imageeditor', 'converter'],
     icon: 'file-image',
     label: 'SVG Vector Graphic'
   },
   pdf: {
     extension: 'pdf',
     defaultAppId: 'pdfviewer',
-    compatibleAppIds: ['pdfviewer', 'browser'],
+    compatibleAppIds: ['pdfviewer', 'unknownviewer'],
     icon: 'file-text',
     label: 'PDF Document'
   },
@@ -149,6 +226,34 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
     icon: 'music',
     label: 'WAV Audio'
   },
+  ogg: {
+    extension: 'ogg',
+    defaultAppId: 'audioplayer',
+    compatibleAppIds: ['audioplayer'],
+    icon: 'music',
+    label: 'OGG Audio'
+  },
+  m4a: {
+    extension: 'm4a',
+    defaultAppId: 'audioplayer',
+    compatibleAppIds: ['audioplayer'],
+    icon: 'music',
+    label: 'M4A Audio'
+  },
+  aac: {
+    extension: 'aac',
+    defaultAppId: 'audioplayer',
+    compatibleAppIds: ['audioplayer'],
+    icon: 'music',
+    label: 'AAC Audio'
+  },
+  flac: {
+    extension: 'flac',
+    defaultAppId: 'audioplayer',
+    compatibleAppIds: ['audioplayer'],
+    icon: 'music',
+    label: 'FLAC Audio'
+  },
   mp4: {
     extension: 'mp4',
     defaultAppId: 'videoplayer',
@@ -163,24 +268,38 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
     icon: 'video',
     label: 'WebM Video'
   },
+  mov: {
+    extension: 'mov',
+    defaultAppId: 'videoplayer',
+    compatibleAppIds: ['videoplayer'],
+    icon: 'video',
+    label: 'QuickTime Video'
+  },
+  mkv: {
+    extension: 'mkv',
+    defaultAppId: 'videoplayer',
+    compatibleAppIds: ['videoplayer'],
+    icon: 'video',
+    label: 'Matroska Video'
+  },
   mdoc: {
     extension: 'mdoc',
     defaultAppId: 'docs',
-    compatibleAppIds: ['docs', 'notes'],
+    compatibleAppIds: ['docs', 'notes', 'textviewer'],
     icon: 'file-text',
     label: 'Docs Document'
   },
   msheet: {
     extension: 'msheet',
     defaultAppId: 'spreadsheets',
-    compatibleAppIds: ['spreadsheets'],
+    compatibleAppIds: ['spreadsheets', 'textviewer'],
     icon: 'table',
     label: 'Spreadsheet'
   },
   mslide: {
     extension: 'mslide',
     defaultAppId: 'slides',
-    compatibleAppIds: ['slides'],
+    compatibleAppIds: ['slides', 'textviewer'],
     icon: 'presentation',
     label: 'Slides Presentation'
   },
@@ -200,15 +319,44 @@ export const FILE_ASSOCIATIONS: Record<string, FileAssociation> = {
   }
 };
 
+const KNOWN_BINARY_EXTS = new Set([
+  'bin', 'exe', 'dmg', 'iso', 'tar', 'gz', '7z', 'rar', 'docx', 'xlsx', 'pptx',
+  'wasm', 'dll', 'so', 'dylib', 'class', 'pyc', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'db', 'sqlite'
+]);
+
+const KNOWN_TEXT_EXTS = new Set([
+  'txt', 'md', 'markdown', 'json', 'csv', 'tsv', 'html', 'htm', 'css', 'scss', 'less',
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h',
+  'sh', 'bash', 'zsh', 'sql', 'xml', 'yaml', 'yml', 'toml', 'ini', 'env', 'conf', 'log', 'msh'
+]);
+
 export function getFileAssociation(filename: string): FileAssociation {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   if (FILE_ASSOCIATIONS[ext]) {
     return FILE_ASSOCIATIONS[ext];
   }
+  if (KNOWN_BINARY_EXTS.has(ext)) {
+    return {
+      extension: ext,
+      defaultAppId: 'unknownviewer',
+      compatibleAppIds: ['unknownviewer', 'textviewer'],
+      icon: 'file-question',
+      label: `${ext.toUpperCase()} Binary File`
+    };
+  }
+  if (KNOWN_TEXT_EXTS.has(ext)) {
+    return {
+      extension: ext,
+      defaultAppId: 'textviewer',
+      compatibleAppIds: ['textviewer', 'codeeditor', 'notes'],
+      icon: 'file-text',
+      label: `${ext.toUpperCase()} Text File`
+    };
+  }
   return {
     extension: ext,
-    defaultAppId: 'textviewer',
-    compatibleAppIds: ['textviewer', 'notes'],
+    defaultAppId: 'unknownviewer',
+    compatibleAppIds: ['unknownviewer', 'textviewer', 'notes'],
     icon: 'file',
     label: ext ? `${ext.toUpperCase()} File` : 'Generic File'
   };
@@ -226,8 +374,20 @@ export async function openFileInApp(path: string, customAppId?: string) {
   }
 
   const assoc = getFileAssociation(node.name);
-  const appId = customAppId || assoc.defaultAppId;
   const content = await filesystem.ensureFileContent(path);
+  let appId = customAppId || assoc.defaultAppId;
+
+  // If no explicit association matched, auto-detect readable plain text vs binary payload
+  if (!customAppId && appId === 'unknownviewer' && typeof content === 'string') {
+    const trimmed = content.trim();
+    const looksBinaryDataUri = /^data:(?!text\/|image\/svg\+xml)/i.test(trimmed);
+    const hasNullBytes = /\u0000/.test(content);
+    if (!looksBinaryDataUri && !hasNullBytes) {
+      appId = 'textviewer';
+    }
+  }
+
+  const ext = node.name.split('.').pop()?.toLowerCase() || '';
 
   // Set file payload for the target app
   (window as any)._activeOpenFile = {
@@ -235,7 +395,8 @@ export async function openFileInApp(path: string, customAppId?: string) {
     name: node.name,
     content,
     mime: node.mime || 'text/plain',
-    size: node.size
+    size: node.size,
+    ext
   };
 
   if (appId === 'mashscript' && node.name.toLowerCase().endsWith('.msh')) {
@@ -246,10 +407,14 @@ export async function openFileInApp(path: string, customAppId?: string) {
     }
   }
 
-  (window as any).MashCore?.apps?.open(appId);
   if (appId === 'codeeditor') {
+    (window as any).MashCodePending = { path, test: false };
+    (window as any).MashCore?.apps?.open('codeeditor');
     setTimeout(() => {
       (window as any).MashCodeCtrl?.loadFile(path, node.name);
     }, 60);
+    return;
   }
+
+  (window as any).MashCore?.apps?.open(appId, { reload: true });
 }

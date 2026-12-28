@@ -126,7 +126,9 @@ export const docsApp: AppDefinition = {
     `;
   },
   onMount() {
+    const mountedFile = (window as any)._activeOpenFile || null;
     (window as any).MashDocsCtrl = {
+      _mountedFile: mountedFile,
       debounceTimer: null,
       onContentChange() {
         this.updateStats();
@@ -311,6 +313,8 @@ export const docsApp: AppDefinition = {
       ctrl.debounceTimer = null;
       ctrl.save?.(true);
     }
-    (window as any)._activeOpenFile = null;
+    if (ctrl?._mountedFile && (window as any)._activeOpenFile === ctrl._mountedFile) {
+      (window as any)._activeOpenFile = null;
+    }
   }
 };

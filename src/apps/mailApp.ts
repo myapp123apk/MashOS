@@ -802,8 +802,16 @@ class MashMailController {
 
   private renderBannersHtml(): string {
     const active = mailService.getActiveAccount()!;
+    const isRestoring = mailService.hydrating || mailService.restoringSession;
     return `
-      ${mailService.needsReconnect ? `
+      ${isRestoring && !active.connectedInSession ? `
+        <div class="shrink-0 px-4 py-2 bg-sky-500/10 border-b border-sky-500/25 flex items-center gap-2 text-sky-200">
+          <i data-lucide="loader-2" class="w-4 h-4 text-sky-400 animate-spin shrink-0"></i>
+          <span class="truncate">Restoring encrypted Google session for <strong>${escapeHTML(active.email)}</strong>…</span>
+        </div>
+      ` : ''}
+
+      ${mailService.needsReconnect && !isRestoring ? `
         <div class="shrink-0 px-4 py-2 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-3 text-amber-100">
           <div class="flex items-center gap-2 min-w-0">
             <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0"></i>
@@ -1673,7 +1681,7 @@ class MashMailController {
     if (!acc) return;
     const ok = await osConfirm({
       title: 'Disconnect Gmail Account',
-      message: `Remove ${acc.email} from Mail? This clears the active session token in memory.`,
+      message: `Remove ${acc.email} from Mail? This disconnects the account from your MashOS profile.`,
       confirmText: 'Disconnect',
       danger: true
     });

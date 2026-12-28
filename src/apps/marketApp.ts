@@ -102,7 +102,7 @@ type MarketSortMode = 'default' | 'size' | 'rating' | 'name';
 let activeCategory: FilterTab = 'All';
 let searchQuery = '';
 let sortMode: MarketSortMode = 'default';
-let selectedAppId: string = 'atlas';
+let selectedAppId: string = marketService.getCatalog()[0]?.id || 'grok';
 let marketEventHandler: (() => void) | null = null;
 
 function getFilteredApps(): MarketAppEntry[] {
@@ -389,12 +389,9 @@ const marketCtrl = {
   async uninstallApp(id: string) {
     const entry = marketService.getEntry(id);
     if (!entry) return;
-    const isAtlas = id === 'atlas';
     const confirmed = await osConfirm({
       title: `Uninstall ${entry.name}?`,
-      message: isAtlas
-        ? `Uninstalling ATLAS AI frees ${entry.sizeLabel}, removes Atlas Voice controls, clears its chat & memories, and reverts system changes or files made by ATLAS.`
-        : `Uninstall ${entry.name} and free ${entry.sizeLabel}? Any system changes, app data, and files created by ${entry.name} will be reverted and removed.`,
+      message: `Uninstall ${entry.name} and free ${entry.sizeLabel}? Any system changes, app data, and files created by ${entry.name} will be reverted and removed.`,
       confirmText: 'Uninstall',
       danger: true
     });

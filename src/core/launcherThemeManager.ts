@@ -436,8 +436,8 @@ export class LauncherThemeManager {
             </div>
           </button>
 
-          <!-- Atlas AI Voice Horizontal Waves Box (Right of Windows Widgets Button, shown only when ATLAS AI is installed) -->
-          <div id="win11-voice-taskbar-wrap" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex flex-row items-center space-x-1 shrink-0">
+          <!-- Atlas AI Voice Horizontal Waves Box -->
+          <div id="win11-voice-taskbar-wrap" class="flex flex-row items-center space-x-1 shrink-0">
             <button id="win11-voice-taskbar-btn"
               onclick="window.AtlasVoice?.handleLauncherVoiceButtonClick?.()"
               oncontextmenu="window.AtlasVoice?.handleLauncherVoiceContextMenu?.(event)"
@@ -1070,7 +1070,7 @@ export class LauncherThemeManager {
         </div>
 
         <!-- Atlas AI Voice On/Off System Row -->
-        <div id="win11-ac-voice-card" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}p-2.5 bg-white/5 rounded-xl border border-white/10 flex items-center justify-between gap-2">
+        <div id="win11-ac-voice-card" class="p-2.5 bg-white/5 rounded-xl border border-white/10 flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2.5 min-w-0">
             <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-cyan-500/30 to-indigo-600/30 border border-cyan-400/30 text-cyan-300 flex items-center justify-center shrink-0">
               <i data-lucide="audio-lines" class="w-4 h-4"></i>
@@ -1426,8 +1426,8 @@ export class LauncherThemeManager {
             <i data-lucide="wifi" class="w-3.5 h-3.5 text-slate-200"></i>
           </button>
 
-          <!-- Atlas AI Voice Horizontal Waves Box (shown only when ATLAS AI is installed) -->
-          <div id="macos-voice-topbar-wrap" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}flex flex-row items-center space-x-1 shrink-0">
+          <!-- Atlas AI Voice Horizontal Waves Box -->
+          <div id="macos-voice-topbar-wrap" class="flex flex-row items-center space-x-1 shrink-0">
             <button id="macos-voice-topbar-btn"
               onclick="window.AtlasVoice?.handleLauncherVoiceButtonClick?.()"
               oncontextmenu="window.AtlasVoice?.handleLauncherVoiceContextMenu?.(event)"
@@ -1918,7 +1918,7 @@ export class LauncherThemeManager {
         </div>
 
         <!-- Atlas AI Voice On/Off Module -->
-        <div id="macos-cc-voice-card" class="${(window as any).MarketSvc?.isInstalled?.('atlas') ? '' : 'hidden '}p-3 bg-white/5 rounded-2xl border border-sky-400/35 flex items-center justify-between gap-2">
+        <div id="macos-cc-voice-card" class="p-3 bg-white/5 rounded-2xl border border-sky-400/35 flex items-center justify-between gap-2">
           <div class="flex items-center space-x-2.5 min-w-0">
             <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center text-white shrink-0">
               <i data-lucide="audio-lines" class="w-3.5 h-3.5"></i>

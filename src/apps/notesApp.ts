@@ -67,7 +67,9 @@ export const notesApp: AppDefinition = {
     `;
   },
   onMount() {
+    const mountedFile = (window as any)._activeOpenFile || null;
     (window as any).MashEditCtrl = {
+      _mountedFile: mountedFile,
       debounceTimer: null,
 
       onInput(el: HTMLTextAreaElement) {
@@ -222,6 +224,8 @@ export const notesApp: AppDefinition = {
       ctrl.debounceTimer = null;
       ctrl.saveToMashOS?.(true);
     }
-    (window as any)._activeOpenFile = null;
+    if (ctrl?._mountedFile && (window as any)._activeOpenFile === ctrl._mountedFile) {
+      (window as any)._activeOpenFile = null;
+    }
   }
 };

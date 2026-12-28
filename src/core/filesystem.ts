@@ -9,6 +9,19 @@ import { notifications } from './notifications.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 import { appChangeTracker, type AppChangeJournalEntry } from './appChangeTracker.ts';
 
+export const PROTECTED_DEFAULT_FOLDERS = new Set([
+  'home',
+  'home/desktop',
+  'home/documents',
+  'home/downloads',
+  'home/music',
+  'home/pictures',
+  'home/projects',
+  'home/shared',
+  'home/trash',
+  'home/videos'
+]);
+
 export interface StorageCategoryBreakdown {
   key: 'documents' | 'media' | 'apps' | 'trash' | 'other';
   label: string;
@@ -291,7 +304,6 @@ export class VirtualFilesystem {
         Desktop: { type: 'dir', name: 'Desktop', created: now, modified: now, children: {} },
         Documents: { type: 'dir', name: 'Documents', created: now, modified: now, children: {} },
         Downloads: { type: 'dir', name: 'Downloads', created: now, modified: now, children: {} },
-        Drive: { type: 'dir', name: 'Drive', created: now, modified: now, children: {} },
         Pictures: { type: 'dir', name: 'Pictures', created: now, modified: now, children: {} },
         Music: { type: 'dir', name: 'Music', created: now, modified: now, children: {} },
         Videos: { type: 'dir', name: 'Videos', created: now, modified: now, children: {} },
@@ -343,6 +355,22 @@ export class VirtualFilesystem {
     userCloudSync.setAppState('fs_meta', { ...cur, ...patch });
   }
 
+  public isProtectedPath(path: string): boolean {
+    const normalizedPath = String(path || '').replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/').toLowerCase();
+    return PROTECTED_DEFAULT_FOLDERS.has(normalizedPath);
+  }
+
+  private pruneExtraDriveFolder(tree: VDir): boolean {
+    if (!tree || tree.type !== 'dir' || !tree.children) return false;
+    const driveNode = tree.children['Drive'];
+    if (driveNode && driveNode.type === 'dir' && Object.keys(driveNode.children || {}).length === 0) {
+      delete tree.children['Drive'];
+      tree.modified = Date.now();
+      return true;
+    }
+    return false;
+  }
+
   public init() {
     const inVm = isVmSandboxMode();
     if (!this.structure) {
@@ -352,9 +380,13 @@ export class VirtualFilesystem {
       }
       // Keep lastLocalUpdatedAt at 0 for freshly initialized empty structure so existing cloud state wins on login
       this.saveLocal(false, false);
-    } else if (!inVm && !this.getFsMeta().localPruned) {
-      const changed = this.prunePremadeFiles(this.structure);
-      this.setFsMeta({ localPruned: true });
+    } else if (!inVm) {
+      let changed = false;
+      if (!this.getFsMeta().localPruned) {
+        changed = this.prunePremadeFiles(this.structure) || changed;
+        this.setFsMeta({ localPruned: true });
+      }
+      changed = this.pruneExtraDriveFolder(this.structure) || changed;
       if (changed) {
         this.saveLocal(false, true);
       }
@@ -521,6 +553,7 @@ export class VirtualFilesystem {
             pruned = this.prunePremadeFiles(nextTree);
             this.setFsMeta({ cloudPruned: true });
           }
+          pruned = this.pruneExtraDriveFolder(nextTree) || pruned;
           this.structure = nextTree;
           this.lastCloudUpdatedAt = remoteTime;
           this.lastLocalUpdatedAt = pruned ? Date.now() : remoteTime;
@@ -547,6 +580,7 @@ export class VirtualFilesystem {
               pruned = this.prunePremadeFiles(nextTree);
               this.setFsMeta({ cloudPruned: true });
             }
+            pruned = this.pruneExtraDriveFolder(nextTree) || pruned;
             this.structure = nextTree;
             this.lastCloudUpdatedAt = backupTime;
             this.lastLocalUpdatedAt = pruned ? Date.now() : backupTime;
@@ -631,6 +665,7 @@ export class VirtualFilesystem {
           pruned = this.prunePremadeFiles(nextTree);
           this.setFsMeta({ cloudPruned: true });
         }
+        pruned = this.pruneExtraDriveFolder(nextTree) || pruned;
         this.structure = nextTree;
         this.lastCloudUpdatedAt = remoteTime;
         this.lastLocalUpdatedAt = pruned ? Date.now() : remoteTime;
@@ -1036,20 +1071,7 @@ export class VirtualFilesystem {
 
   public deleteItem(path: string, toTrash: boolean = true): boolean {
     const normalizedPath = path.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
-    const protectedFolders = new Set([
-      'home',
-      'home/desktop',
-      'home/documents',
-      'home/downloads',
-      'home/drive',
-      'home/music',
-      'home/pictures',
-      'home/projects',
-      'home/shared',
-      'home/trash',
-      'home/videos'
-    ]);
-    if (protectedFolders.has(normalizedPath.toLowerCase())) return false;
+    if (this.isProtectedPath(normalizedPath)) return false;
 
     const p = this.getParent(normalizedPath);
     if (!p || !p.parent.children[p.name]) return false;
@@ -1403,14 +1425,24 @@ export class VirtualFilesystem {
           skippedForQuota++;
           continue;
         }
+        const ext = f.name.split('.').pop()?.toLowerCase() || '';
+        const isBinaryExt = /^(png|jpe?g|webp|gif|bmp|ico|avif|mp3|wav|ogg|m4a|aac|flac|mp4|webm|mov|mkv|pdf|zip|bin|exe|dmg|iso|woff2?)$/i.test(ext);
         const isImage = f.type.startsWith('image/');
-        const isBinary = isImage || f.type.startsWith('audio/') || f.type.startsWith('video/') || f.type === 'application/pdf';
+        const isBinary =
+          isImage ||
+          f.type.startsWith('audio/') ||
+          f.type.startsWith('video/') ||
+          f.type === 'application/pdf' ||
+          f.type === 'application/zip' ||
+          f.type === 'application/x-zip-compressed' ||
+          f.type === 'application/octet-stream' ||
+          isBinaryExt;
 
         let content = '';
         if (isBinary) {
           content = await new Promise<string>((resolve) => {
             const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
+            reader.onload = () => resolve(String(reader.result || ''));
             reader.onerror = () => resolve('');
             reader.readAsDataURL(f);
           });
@@ -1424,13 +1456,42 @@ export class VirtualFilesystem {
           continue;
         }
 
+        const fallbackMimeByExt: Record<string, string> = {
+          png: 'image/png',
+          jpg: 'image/jpeg',
+          jpeg: 'image/jpeg',
+          webp: 'image/webp',
+          gif: 'image/gif',
+          bmp: 'image/bmp',
+          svg: 'image/svg+xml',
+          ico: 'image/x-icon',
+          avif: 'image/avif',
+          pdf: 'application/pdf',
+          mp3: 'audio/mpeg',
+          wav: 'audio/wav',
+          ogg: 'audio/ogg',
+          m4a: 'audio/mp4',
+          aac: 'audio/aac',
+          flac: 'audio/flac',
+          mp4: 'video/mp4',
+          webm: 'video/webm',
+          mov: 'video/quicktime',
+          mkv: 'video/x-matroska',
+          zip: 'application/zip',
+          json: 'application/json',
+          html: 'text/html',
+          htm: 'text/html',
+          md: 'text/markdown',
+          csv: 'text/csv'
+        };
+
         const name = this.uniqueName(dir, f.name);
         const now = Date.now();
         dir.children[name] = {
           type: 'file',
           name,
           content,
-          mime: f.type || 'text/plain',
+          mime: f.type || fallbackMimeByExt[ext] || (isBinary ? 'application/octet-stream' : 'text/plain'),
           size: realBytes,
           created: now,
           modified: now

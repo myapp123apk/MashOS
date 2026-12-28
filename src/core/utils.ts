@@ -42,7 +42,7 @@ export function measureContentBytes(content: unknown): number {
     if (commaIdx > 0) {
       const meta = content.slice(5, commaIdx);
       const payload = content.slice(commaIdx + 1);
-      if (/;base64$/i.test(meta)) {
+      if (/;base64$/i.test(meta) || /;base64(?:;|$)/i.test(meta)) {
         const clean = payload.replace(/\s+/g, '');
         if (!clean.length) return 0;
         const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
@@ -84,10 +84,10 @@ export function isSafeHttpUrl(url: string): boolean {
 export function isSafeImageUrl(url: string): boolean {
   const trimmed = (url || '').trim();
   if (!trimmed) return false;
-  if (/^data:image\/(png|jpe?g|gif|webp|bmp|avif);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+  if (/^data:image\/(png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)(?:;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,[a-zA-Z0-9+/=\s]+$/i.test(trimmed)) {
     return true;
   }
-  if (/^\/assets\/[a-zA-Z0-9_.\-/]+\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(trimmed) && !trimmed.includes('..')) {
+  if (/^\/assets\/[a-zA-Z0-9_.\-/]+\.(png|jpe?g|webp|gif|bmp|avif|ico)$/i.test(trimmed) && !trimmed.includes('..')) {
     return true;
   }
   return isSafeHttpUrl(trimmed);
