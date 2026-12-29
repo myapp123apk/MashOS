@@ -1,0 +1,86 @@
+# MashOS v1.8.0
+
+> MashOS is a cloud-based web operating environment running directly in the browser, featuring a full window manager, real cloud filesystem, AI assistants, MashScript scripting platform, productivity suite, Google Workspace integrations, and 3D games.
+
+## Creator & Contact
+
+- **Creator & Lead Developer:** Darsh Mulgaonkar (13 years old, 2026)
+- **Edition:** MashOS 2026 Edition (Stable Release, v1.8.0)
+- **Contact:** mashosweb@gmail.com (`mailto:mashosweb@gmail.com`)
+- **Primary URL:** https://mash-os.ai.studio/
+
+## Overview & Desktop Experience
+
+- **Multitasking Window Manager:** Draggable, resizable, minimizable, maximizable windows with smooth screen-quadrant snapping (`Alt + 1–4`), half-screen snapping (`Alt + Left/Right`), and `Alt + Up` maximize.
+- **Virtual Desktops:** 4 independent workspaces with workspace indicators and per-workspace window state persistence.
+- **Launcher Environments:** Switch seamlessly between three desktop environments inside Settings:
+  - **MashOS (Default):** Top status bar, floating rounded Start menu with edge spacing, and frosted-glass vertical dock.
+  - **Windows 11 Mode:** Centered taskbar, pinned/all-apps Start menu, widgets board, and action center.
+  - **macOS Mode:** Top menu bar with Apple menu, floating bottom dock, Control Center, and Launchpad.
+- **Live Background Activity Indicator:** Compact right-edge frosted-glass tab near the bottom-right corner that appears automatically whenever background work is running (cloud sync, file sync, Google Drive transfers, or Gmail attachment downloads) with live progress and expandable activity details.
+- **Navigation & Productivity Shell:** Spotlight Universal Search (`Ctrl + Space`), Command Palette, Desktop Widgets gallery, Lock Screen, Clipboard History (`Ctrl + Shift + V`), Command Macros, Notifications & Do Not Disturb, and custom keyboard shortcuts (`Ctrl + /`).
+- **PWA & Desktop Shell:** Progressive Web App with offline shell caching, web push notification support, and Tauri desktop packaging support (`src-tauri/`).
+
+## Storage & Cloud Sync
+
+- **Per-User Quota:** 5 GB account storage quota with a 4.5 GB (90%) warning threshold, broken down by Apps, Documents, Media, and Trash.
+- **Cloud Filesystem:** Hierarchical virtual filesystem (`Home`, `Desktop`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, `Projects`, `Shared`, `Trash`) with protected default folders, Trash auto-empty options (off / 7 / 30 days), offline edit queue, and automatic background cloud sync.
+- **Persistence:** Powered by Firebase Authentication and Firebase Firestore for cross-device account data, workspace snapshots, files, settings, and app state.
+- **Google Drive Integration:** Virtual Google Drive view inside Files with bidirectional **Copy** and **Move** of files and folders between MashOS local storage and Google Drive, destination folder picker, folder creation, and live transfer progress.
+
+## AI Ecosystem
+
+- **ATLAS AI (System App):** Built-in autonomous OS assistant and voice interface (ATLAS Voice) with live visual screen awareness, animated pointer guidance, OS control actions, web browsing proxy, and full MashScript language support.
+- **Gemini:** Standalone Gemini chat app connected directly via the Gemini Interactions API using an isolated server-side API key, supporting streaming responses, Canvas split code editor with live sandboxed HTML/SVG preview, Think/Memory controls, and compact chat layout. Models include `gemini-3.5-flash-lite` (default), `gemini-helium`, and `gemini-4-hydrogen`.
+- **OpenRouter AI Apps (via Market):** Standalone **Grok**, **DeepSeek**, and **Meta AI** apps with independent chat histories, themes, Canvas editor, and memory.
+
+## MashScript & Developer Platform
+
+- **MashScript (`.msh`):** Custom declarative scripting language built for creating interactive mini-apps inside MashOS.
+- **Optimized Interpreter & Profiler:** Compiled runtime with expression caching, batched DOM updates, and real-time execution profiling for custom codelets.
+- **Developer Tools:** MashScript Studio, MashScript Learn (interactive tutorials), Code Studio (CodeMirror 6 multi-tab editor with HTML/CSS/JS/Markdown support), Unix-style Terminal, System Diagnostics, and Develop (feature suggestions & review).
+
+## Built-In System Apps
+
+- **Core:** ATLAS AI, Files, Settings (includes **About MashOS** tab with creator profile, specs, Diagnostics, and Contact MashOS), Market, Browser (Wikipedia), Mail (Gmail), Contacts, Calendar
+- **Productivity & Utilities:** Notes, Journal, Sticky Notes, Clock, Calculator, Focus Timer, Terminal, Task Manager, Archive Manager, Diagnostics, Automate (Modes & Routines), Wireless (nearby peer transfer), Vault, Voice Memos, Camera, Media Player, Paint, Maps, Develop
+- **MashScript:** MashScript Studio, MashScript Learn
+- **File Viewers:** Image Viewer, Audio Player, Video Player, PDF Viewer, Text Viewer, Unknown File Viewer
+
+## MashOS Market Apps & Games
+
+- **AI:** Gemini, Grok, DeepSeek, Meta AI
+- **Communication:** Chat (real-time messaging & cloud sync)
+- **Productivity:** Docs, Spreadsheets, Slides, Converter (universal file format converter)
+- **Creative:** Board (infinite whiteboard & diagramming canvas), Editor (photo/image editing studio)
+- **Developer & System:** Code Studio, VirtualOS (sandboxed virtual desktop environment), Widgets Store
+- **Games:** Speed Racer (3D), Ping Pong (3D), Chess Master, Royal Carrom, Minesweeper, Solitaire, Snake, Marvel Card Forge, Minecraft
+
+## Google Workspace Integrations
+
+- **Mail (Gmail):** Multi-tab inbox, labels, search, HTML/plain-text viewing inside sandboxed iframes, compose/reply with attachments, and one-click saving of Gmail attachments directly to MashOS **Home/Downloads** (plus **Save all to Downloads** for multi-file emails).
+- **Google Drive:** Browse, preview, create folders, and copy/move files and folders both ways between Google Drive and MashOS local storage.
+- **Maps:** Interactive mapping, places, and navigation powered by MapTiler / Google Maps tooling.
+
+## Security & Privacy
+
+- All third-party AI and service API credentials are stored strictly server-side and never exposed to client bundles.
+- Protected API routes require authenticated user sessions, apply rate limiting, input/model validation, and no-cache headers for sensitive endpoints.
+- Untrusted HTML (emails, Canvas previews, web views) is isolated inside sandboxed iframes.
+- No personal email addresses or phone numbers are published in the application source or metadata; public inquiries use `mashosweb@gmail.com`.
+
+## Technical Stack
+
+- **Frontend:** TypeScript, Vite, Tailwind CSS, Lucide Icons, CodeMirror 6, Three.js (WebGL 3D), Motion
+- **Backend:** Node.js, Express, WebSockets (`ws`), server-side `@google/genai` Interactions API
+- **Cloud & Storage:** Firebase Authentication, Cloud Firestore, Firebase Storage
+- **Media & Utilities:** jsPDF, JSZip, gifenc, QRCode, Web Push (`web-push`)
+
+## Key Resources
+
+- [Application Home](https://mash-os.ai.studio/): Main MashOS web desktop
+- [Web App Manifest (manifest.webmanifest)](/manifest.webmanifest): Primary PWA manifest
+- [Web App Manifest (manifest.json)](/manifest.json): JSON manifest mirror with creator attribution
+- [Robots Policy](/robots.txt): Crawler rules
+- [Sitemap](/sitemap.xml): XML sitemap
+- [LLM Summary](/llms.txt): This machine-readable overview

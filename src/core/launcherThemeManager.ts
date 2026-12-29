@@ -81,7 +81,7 @@ export const MASHOS_START_MENU_HTML = `
       </button>
     </div>
     <div class="flex items-center space-x-2">
-      <button onclick="window.MashCore.apps.open('about'); window.MashUI.toggleStartMenu();" class="hover:text-blue-400 p-1 rounded transition text-[11px] cursor-pointer flex items-center space-x-1">
+      <button onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('about'), 0); window.MashUI.toggleStartMenu();" class="hover:text-blue-400 p-1 rounded transition text-[11px] cursor-pointer flex items-center space-x-1">
         <i data-lucide="info" class="w-3.5 h-3.5 text-blue-400"></i>
         <span>About</span>
       </button>
@@ -139,9 +139,9 @@ export class LauncherThemeManager {
     if (startMenu && !this.originalStartMenuHTML) this.originalStartMenuHTML = startMenu.innerHTML;
     if (dock && !this.originalDockHTML) this.originalDockHTML = dock.innerHTML;
 
-    // Ensure main MashOS start-menu is in original style
+    // Ensure main MashOS start-menu is in floating style with edge spacing
     if (startMenu && this.currentMode === 'default') {
-      startMenu.className = "hidden fixed top-11 left-0 w-80 sm:w-96 glass-dark text-white rounded-r-2xl rounded-bl-none rounded-tl-none p-4 shadow-2xl z-50 animate-pop border-r border-b border-white/15";
+      startMenu.className = "hidden fixed top-[56px] left-3 w-80 sm:w-96 max-w-[calc(100vw-24px)] glass-dark text-white rounded-2xl p-4 shadow-2xl z-50 animate-pop border border-white/15";
       if (!startMenu.querySelector('#start-apps-grid')) {
         startMenu.innerHTML = MASHOS_START_MENU_HTML;
       }
@@ -1324,7 +1324,7 @@ export class LauncherThemeManager {
               </svg>
             </button>
             <div id="macos-apple-dropdown" class="macos-menu-dropdown hidden absolute top-full left-0 mt-1 w-56 bg-[#1a1a1f]/95 backdrop-blur-3xl rounded-xl border border-white/15 shadow-2xl py-1.5 z-50 text-xs">
-              <button onclick="window.MashCore?.apps?.open('about'); window.MashLauncherTheme.closeAllFlyouts();" class="w-full text-left px-3.5 py-1.5 hover:bg-blue-600 hover:text-white transition flex items-center justify-between cursor-pointer">
+              <button onclick="window.MashCore?.apps?.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('about'), 0); window.MashLauncherTheme.closeAllFlyouts();" class="w-full text-left px-3.5 py-1.5 hover:bg-blue-600 hover:text-white transition flex items-center justify-between cursor-pointer">
                 <span>About This Mac</span>
               </button>
               <div class="border-t border-white/10 my-1"></div>
@@ -2104,7 +2104,7 @@ export class LauncherThemeManager {
 
     const startMenu = document.getElementById('start-menu');
     if (startMenu) {
-      startMenu.className = "hidden fixed top-11 left-0 w-80 sm:w-96 glass-dark text-white rounded-r-2xl rounded-bl-none rounded-tl-none p-4 shadow-2xl z-50 animate-pop border-r border-b border-white/15";
+      startMenu.className = "hidden fixed top-[56px] left-3 w-80 sm:w-96 max-w-[calc(100vw-24px)] glass-dark text-white rounded-2xl p-4 shadow-2xl z-50 animate-pop border border-white/15";
       if (!startMenu.querySelector('#start-apps-grid')) {
         startMenu.innerHTML = MASHOS_START_MENU_HTML;
       }

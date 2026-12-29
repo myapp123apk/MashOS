@@ -111,6 +111,10 @@ function isValidGmailId(id: unknown): id is string {
   return typeof id === 'string' && /^[a-zA-Z0-9_\-]{1,256}$/.test(id);
 }
 
+function isValidGmailAttachmentId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-zA-Z0-9_\-=]{1,2048}$/.test(id);
+}
+
 function extractGmailAccessToken(req: Request): string | null {
   const raw = req.headers['x-gmail-access-token'];
   if (typeof raw !== 'string') return null;
@@ -929,7 +933,7 @@ export function registerMailRoutes(app: Express, deps: MailRouteDeps) {
     const token = requireGmailToken(req, res);
     if (!token) return;
     const { id, attachmentId } = req.params;
-    if (!isValidGmailId(id) || !isValidGmailId(attachmentId)) {
+    if (!isValidGmailId(id) || !isValidGmailAttachmentId(attachmentId)) {
       return res.status(400).json({ error: 'Invalid message or attachment ID.' });
     }
     try {

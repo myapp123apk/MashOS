@@ -197,7 +197,7 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   'archive': { id: 'archivemanager', name: 'Archive Manager' },
   'archivemanager': { id: 'archivemanager', name: 'Archive Manager' },
   'diagnostics': { id: 'diagnostics', name: 'System Diagnostics' },
-  'about': { id: 'about', name: 'About MashOS' },
+  'about': { id: 'settings', name: 'Settings (About MashOS)' },
   'contacts': { id: 'contacts', name: 'Contacts' },
   'calendar': { id: 'calendar', name: 'Calendar' },
   'docs': { id: 'docs', name: 'Docs' },
@@ -2162,8 +2162,7 @@ Documented autonomously by ATLAS AI on ${new Date().toLocaleDateString()}
           { name: 'sticky notes', id: 'stickynotes' },
           { name: 'stickynotes', id: 'stickynotes' },
           { name: 'archive', id: 'archivemanager' },
-          { name: 'diagnostics', id: 'diagnostics' },
-          { name: 'about', id: 'about' }
+          { name: 'diagnostics', id: 'diagnostics' }
         ];
 
         if (!websiteIntent && !isQuestion && (/\b(open|launch|start|play|run)\s+/i.test(lower) || /\band\s+open\s+/i.test(lower))) {
@@ -2607,7 +2606,7 @@ Emit all necessary action tags:
 - Settings: [ACTION:SETTINGS theme="dark"|"light"|"matrix"|"cyber"|"ocean"]
 - Code: [ACTION:CODE filename="example.ts" path="Home/Documents/example.ts"]code[/ACTION:CODE] (or .msh MashScript apps: [ACTION:CODE filename="app.msh" path="Home/Documents/app.msh"]...[/ACTION:CODE])
 - Open existing file (or run .msh MashScript file): [ACTION:OPEN_FILE path="Home/Documents/file.ext"]
-- Open app: [ACTION:OPEN_APP app="market"|"atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"mashscript"|"mashscriptlearn"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"|"about"]
+- Open app: [ACTION:OPEN_APP app="market"|"atlas"|"files"|"notes"|"docs"|"spreadsheets"|"slides"|"chat"|"codeeditor"|"mashscript"|"mashscriptlearn"|"imageeditor"|"converter"|"board"|"terminal"|"settings"|"calculator"|"paint"|"maps"|"clock"|"focustimer"|"stickynotes"|"archivemanager"|"diagnostics"|"taskmanager"|"mediaplayer"|"contacts"|"calendar"|"automate"|"wireless"|"develop"|"virtualos"]
 
 ${ATLAS_MASHSCRIPT_GUIDE}
 Present a clear checklist of every step completed with checkmarks.`;
@@ -2845,7 +2844,7 @@ Present a clear checklist of every step completed with checkmarks.`;
 Open windows: ${openWinNames} | Focused: ${focusedWinId} | Desktop Workspace: ${activeWs}/4
 ${filesSummary}
 ${liveChatScreen.textSummary}
-Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, mashscript, mashscriptlearn, imageeditor, converter, widgets_store, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, about, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
+Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, codeeditor, mashscript, mashscriptlearn, imageeditor, converter, widgets_store, board, terminal, settings, calculator, paint, maps, clock, focustimer, stickynotes, archivemanager, diagnostics, taskmanager, mediaplayer, contacts, calendar, automate, wireless, develop, virtualos, browser, chess, racer, pingpong, carrom, minesweeper, solitaire, snake, marvelcardforge.
 
 ${ATLAS_MASHSCRIPT_GUIDE}
 

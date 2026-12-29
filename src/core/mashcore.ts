@@ -24,7 +24,6 @@ import { taskManagerApp } from '../apps/taskManagerApp.ts';
 import { settingsApp } from '../apps/settingsApp.ts';
 import { stickyNotesApp } from '../apps/stickyNotesApp.ts';
 import { focusTimerApp } from '../apps/focusTimerApp.ts';
-import { aboutApp } from '../apps/aboutApp.ts';
 import { marketApp } from '../apps/marketApp.ts';
 import { marketService } from './marketService.ts';
 import { launcherTheme } from './launcherThemeManager.ts';
@@ -460,7 +459,6 @@ export class MashCoreEngine {
     this.apps.register(focusTimerApp);
     this.apps.register(paintApp);
     this.apps.register(mapsApp);
-    this.apps.register(aboutApp);
     this.apps.register(automateApp);
     this.apps.register(wirelessApp);
     this.apps.register(developApp);
@@ -546,7 +544,7 @@ export const mashUI = {
     const statusText = b.isFull
       ? 'Limit reached'
       : b.isWarning
-        ? 'Near 9 GB threshold'
+        ? 'Near 4.5 GB threshold'
         : `${b.remainingFormatted} free`;
 
     const nonZeroCats = b.categories.filter(c => c.bytes > 0);
@@ -583,7 +581,7 @@ export const mashUI = {
         </div>
         <div class="relative w-full h-1.5 bg-white/10 rounded-full overflow-hidden flex">
           ${segmentsHtml}
-          <span class="absolute top-0 bottom-0 w-px bg-white/30" style="left:90%" title="9 GB warning threshold"></span>
+          <span class="absolute top-0 bottom-0 w-px bg-white/30" style="left:90%" title="4.5 GB warning threshold"></span>
         </div>
         <div class="flex items-center justify-between gap-2 mt-1.5 text-[10px] text-gray-400">
           <div class="flex items-center gap-2 min-w-0 flex-wrap">
@@ -663,7 +661,7 @@ export const mashUI = {
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
     const prodIds = ['atlas', 'mail', 'docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
-    const utilIds = ['atlas', 'market', 'virtualos', 'maps', 'chat', 'about', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
+    const utilIds = ['atlas', 'market', 'virtualos', 'maps', 'chat', 'terminal', 'taskmanager', 'archivemanager', 'converter', 'imageeditor', 'calculator', 'clock', 'paint', 'stickynotes', 'diagnostics', 'settings', 'contacts', 'automate', 'wireless', 'develop', 'vault', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
 
     if (this.startMenuCategory === 'games') {
       launchableApps = launchableApps.filter(a => gameIds.includes(a.id));
@@ -782,6 +780,7 @@ export const mashUI = {
       { id: 'docs', fallbackName: 'Docs', defaultIcon: 'file-text', defaultBg: 'bg-sky-600/80' },
       { id: 'virtualos', fallbackName: getVirtualOsDisplayName(), defaultIcon: 'layers', defaultBg: 'bg-indigo-600/90' },
       { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' },
+      { id: 'gemini', fallbackName: 'Gemini', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400' },
       { id: 'grok', fallbackName: 'Grok', defaultIcon: 'zap', defaultBg: 'bg-neutral-900/95' },
       { id: 'deepseek', fallbackName: 'DeepSeek', defaultIcon: 'brain', defaultBg: 'bg-blue-700/95' },
       { id: 'metaai', fallbackName: 'Meta AI', defaultIcon: 'circle-dot', defaultBg: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600' }

@@ -103,6 +103,7 @@ function isSensitiveApiRoute(req: Request): boolean {
     p.startsWith('/api/auth') ||
     p.startsWith('/api/mail') ||
     p.startsWith('/api/openrouter') ||
+    p.startsWith('/api/gemini-app') ||
     p.startsWith('/api/atlas') ||
     p.startsWith('/api/push')
   );

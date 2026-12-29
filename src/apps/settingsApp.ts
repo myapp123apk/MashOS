@@ -300,7 +300,7 @@ function buildStorageWidgetHTML(): string {
       <div class="flex items-center justify-between gap-3 p-2.5 rounded-lg border text-xs ${b.isFull ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-900'}">
         <div class="flex items-center gap-2 min-w-0">
           <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0 ${b.isFull ? 'text-rose-600' : 'text-amber-600'}"></i>
-          <span><strong>${b.isFull ? 'Storage limit reached' : 'Approaching 10 GB limit'}</strong> — ${escapeHTML(b.sizeFormatted)} used (${escapeHTML(b.remainingFormatted)} free).</span>
+          <span><strong>${b.isFull ? 'Storage limit reached' : `Approaching ${escapeHTML(b.maxFormatted)} limit`}</strong> — ${escapeHTML(b.sizeFormatted)} used (${escapeHTML(b.remainingFormatted)} free).</span>
         </div>
         ${b.trash.bytes > 0 ? `
           <button type="button" onclick="window.MashSettingsAppCtrl.emptyTrashFromSettings()"
@@ -322,10 +322,10 @@ function buildStorageWidgetHTML(): string {
     </div>
     <div class="relative w-full h-3 bg-gray-200 rounded-full overflow-hidden flex" title="${b.percentUsed.toFixed(1)}% of ${escapeHTML(b.maxFormatted)} used">
       ${segmentsHtml}
-      <span class="absolute top-0 bottom-0 w-px bg-gray-500/50" style="left:90%" title="9 GB warning threshold"></span>
+      <span class="absolute top-0 bottom-0 w-px bg-gray-500/50" style="left:90%" title="4.5 GB warning threshold"></span>
     </div>
     <div class="flex items-center justify-between text-[11px] text-gray-500 tabular-nums">
-      <span>${b.percentUsed.toFixed(1)}% used · 9 GB warning threshold</span>
+      <span>${b.percentUsed.toFixed(1)}% used · 4.5 GB warning threshold</span>
       <span>${escapeHTML(b.remainingFormatted)} free of ${escapeHTML(b.maxFormatted)}</span>
     </div>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-1">
@@ -1150,13 +1150,20 @@ export const settingsApp: AppDefinition = {
             <!-- OS Header Card -->
             <div class="p-5 bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl shadow-md space-y-4">
               <div class="flex items-center space-x-4">
-                <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-3xl shadow-inner">
-                  🧬
+                <div class="relative w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-3xl shadow-inner shrink-0">
+                  <span class="animate-pulse">🧬</span>
+                  <div class="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-blue-500 text-white shadow-sm border border-slate-900">
+                    v1.8.0
+                  </div>
                 </div>
                 <div>
                   <h4 class="font-extrabold text-xl text-white tracking-tight">MashOS v1.8.0</h4>
                   <p class="text-xs text-indigo-200">Cloud Web Operating Environment</p>
-                  <p class="text-[11px] text-gray-400 mt-0.5 font-mono">Kernel v1.8.0-virtual • Year 2026</p>
+                  <div class="flex items-center space-x-2 mt-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/10 border border-white/15 text-gray-200">Edition 2026</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Stable Release</span>
+                  </div>
+                  <p class="text-[11px] text-gray-400 mt-1 font-mono">Kernel v1.8.0-virtual • Year 2026</p>
                 </div>
               </div>
               <p class="text-xs text-gray-300 leading-relaxed">
@@ -1169,7 +1176,7 @@ export const settingsApp: AppDefinition = {
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-bold uppercase tracking-wider text-gray-500 flex items-center space-x-1.5">
                   <i data-lucide="user-check" class="w-3.5 h-3.5 text-blue-600"></i>
-                  <span>Creator & Lead Architect</span>
+                  <span>Creator & Lead Developer</span>
                 </span>
                 <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-100 text-emerald-800">Verified Author</span>
               </div>
@@ -1181,22 +1188,23 @@ export const settingsApp: AppDefinition = {
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center space-x-2 flex-wrap">
                     <h4 class="font-bold text-base text-gray-900">Darsh Mulgaonkar</h4>
+                    <span class="text-[11px] text-gray-400">(Creator)</span>
                     <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-purple-100 text-purple-700">13 year old (2026)</span>
                   </div>
                   
                   <div class="mt-2 flex items-center space-x-2 text-xs text-gray-600">
                     <i data-lucide="mail" class="w-3.5 h-3.5 text-gray-400 shrink-0"></i>
-                    <a href="mailto:albus.severus.potter1239@gmail.com" class="text-blue-600 hover:underline truncate select-text">
-                      albus.severus.potter1239@gmail.com
+                    <a href="mailto:mashosweb@gmail.com" class="text-blue-600 hover:underline truncate select-text">
+                      mashosweb@gmail.com
                     </a>
-                    <button onclick="navigator.clipboard?.writeText('albus.severus.potter1239@gmail.com');"
+                    <button onclick="navigator.clipboard?.writeText('mashosweb@gmail.com');"
                       title="Copy Email" class="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-gray-800 transition cursor-pointer">
                       <i data-lucide="copy" class="w-3 h-3"></i>
                     </button>
                   </div>
 
                   <p class="text-xs text-gray-500 mt-2 leading-relaxed">
-                    Designed and engineered by Darsh Mulgaonkar. Young builder pushing the boundaries of what web browsers can execute with modern TypeScript, WebGL 3D, and cloud computing.
+                    Creator and visionary of MashOS. Designed as an authentic, high-performance web operating environment combining desktop multitasking, real cloud storage, and interactive 3D computing with modern TypeScript and WebGL 3D.
                   </p>
                 </div>
               </div>
@@ -1204,7 +1212,7 @@ export const settingsApp: AppDefinition = {
 
             <!-- System Specifications Grid -->
             <div class="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-3 text-xs">
-              <h5 class="font-bold text-gray-800 text-xs uppercase tracking-wider">System Specifications</h5>
+              <h5 class="font-bold text-gray-800 text-xs uppercase tracking-wider">Environment & System Specifications</h5>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] text-gray-600">
                 <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
                   <span class="text-gray-500">Edition:</span>
@@ -1212,7 +1220,7 @@ export const settingsApp: AppDefinition = {
                 </div>
                 <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
                   <span class="text-gray-500">Kernel:</span>
-                  <span class="font-mono font-semibold text-gray-800">Sandbox v1.8.0</span>
+                  <span class="font-mono font-semibold text-gray-800">MashOS Sandbox v1.8.0</span>
                 </div>
                 <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
                   <span class="text-gray-500">Cloud Storage:</span>
@@ -1223,14 +1231,26 @@ export const settingsApp: AppDefinition = {
                   <span class="font-semibold text-gray-900">Darsh Mulgaonkar</span>
                 </div>
                 <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
-                  <span class="text-gray-500">AI Assistant:</span>
+                  <span class="text-gray-500">AI Engine:</span>
                   <span class="font-semibold text-indigo-600">ATLAS AI & Gemini</span>
                 </div>
                 <div class="flex items-center justify-between p-2 bg-white rounded-xl border border-gray-100">
-                  <span class="text-gray-500">Graphics:</span>
+                  <span class="text-gray-500">3D Physics & Graphics:</span>
                   <span class="font-semibold text-gray-800">Three.js WebGL & Canvas 2D</span>
                 </div>
               </div>
+            </div>
+
+            <!-- Quick Action Buttons -->
+            <div class="flex items-center justify-end gap-2.5 pt-1 flex-wrap">
+              <button type="button" onclick="window.MashCore?.apps?.open('diagnostics');" class="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 border border-gray-200 rounded-xl text-xs font-semibold text-gray-800 transition cursor-pointer flex items-center space-x-1.5">
+                <i data-lucide="activity" class="w-3.5 h-3.5 text-emerald-600"></i>
+                <span>Diagnostics</span>
+              </button>
+              <a href="mailto:mashosweb@gmail.com?subject=MashOS%20Feedback" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-semibold text-white transition cursor-pointer flex items-center space-x-1.5 shadow-sm">
+                <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                <span>Contact MashOS</span>
+              </a>
             </div>
           </div>
 
@@ -1562,7 +1582,7 @@ export const settingsApp: AppDefinition = {
         if (!confirmed) return;
         await filesystem.emptyTrash();
         this.refreshStorageQuotaUI();
-        notifications.add('Trash Emptied', 'Freed space is now available in your 10 GB account quota.', 'success', { appId: 'settings' });
+        notifications.add('Trash Emptied', 'Freed space is now available in your 5 GB account quota.', 'success', { appId: 'settings' });
       },
 
       async refreshNotificationsPane() {

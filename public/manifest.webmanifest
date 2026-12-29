@@ -1,7 +1,9 @@
 {
   "name": "MashOS v1.8.0",
   "short_name": "MashOS",
-  "description": "Cloud Web Operating Environment with automation routines, wireless peer transfer, cloud filesystem, and productivity suite.",
+  "description": "Cloud Web Operating Environment with automation routines, wireless peer transfer, cloud filesystem, ATLAS AI, MashScript, and productivity suite.",
+  "author": "Darsh Mulgaonkar",
+  "creator": "Darsh Mulgaonkar",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

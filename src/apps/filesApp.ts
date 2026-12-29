@@ -989,7 +989,7 @@ export const filesApp: AppDefinition = {
         </div>`;
         })() : ''}
 
-        <!-- Storage Warning Banner (>= 9 GB or >= 10 GB) -->
+        <!-- Storage Warning Banner (>= 4.5 GB or >= 5 GB) -->
         ${(() => {
           const b = filesystem.getStorageBreakdown();
           if (!b.isWarning && !b.isFull) return '';

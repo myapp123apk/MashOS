@@ -248,6 +248,34 @@ class GoogleDriveService {
   private emitChange() {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent(DRIVE_CHANGED_EVENT));
+      if (this.transferState?.active) {
+        const total = Math.max(1, this.transferState.total);
+        const completed = Math.max(0, Math.min(total, this.transferState.completed));
+        const pct = Math.round((completed / total) * 100);
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: {
+            id: 'drive-transfer',
+            label: this.transferState.label || 'Transferring Drive files…',
+            detail: `${completed} of ${total} items`,
+            progress: pct,
+            active: true
+          }
+        }));
+      } else {
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: { id: 'drive-transfer', active: false }
+        }));
+      }
+
+      if (this.syncStatus === 'syncing' && !this.transferState?.active) {
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: { id: 'drive-sync', label: 'Syncing Google Drive…', active: true }
+        }));
+      } else {
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: { id: 'drive-sync', active: false }
+        }));
+      }
     }
   }
 

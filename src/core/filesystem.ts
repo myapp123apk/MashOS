@@ -446,6 +446,13 @@ export class VirtualFilesystem {
 
   private updateCloudStatus(status: 'Cloud Synced' | 'Syncing...' | 'Offline' | 'Pending Sync' | 'Sync Error') {
     this.lastCloudStatus = status;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+        detail: status === 'Syncing...'
+          ? { id: 'fs-cloud-sync', label: 'Syncing files…', active: true }
+          : { id: 'fs-cloud-sync', active: false }
+      }));
+    }
     const metrics = this.getTotalStorageMetrics();
     const pendingCount = this.getPendingSyncCount();
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -499,7 +506,7 @@ export class VirtualFilesystem {
         startStatus.innerText = 'Storage Full';
         startStatus.className = 'text-[10px] text-rose-400 font-semibold';
       } else if (metrics.isWarning) {
-        startStatus.innerText = 'Near 10 GB Limit';
+        startStatus.innerText = `Near ${MAX_USER_STORAGE_LABEL} Limit`;
         startStatus.className = 'text-[10px] text-amber-400 font-semibold';
       } else if (isOffline && pendingCount > 0) {
         startStatus.innerText = `${pendingCount} queued offline`;

@@ -14,6 +14,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import * as webpush from 'web-push';
 import { registerMailRoutes } from './server/mailRoutes.ts';
 import { registerOpenRouterRoutes } from './server/openrouterRoutes.ts';
+import { registerGeminiAppRoutes } from './server/geminiAppRoutes.ts';
 import { securityHeadersMiddleware } from './server/securityHeaders.ts';
 import { logSecurityEvent } from './server/securityAudit.ts';
 
@@ -871,10 +872,15 @@ Emit ALL necessary action tags in chronological order:
 
 Always present a clear multi-step execution breakdown (e.g. "Step 1: ..., Step 2: ...") so the user can verify every task being accomplished! Respond directly, concisely, and actionably.`;
 
+let cachedAtlasGeminiClient: { apiKey: string; client: GoogleGenAI } | null = null;
+
 function createGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return new GoogleGenAI({
+  if (cachedAtlasGeminiClient && cachedAtlasGeminiClient.apiKey === apiKey) {
+    return cachedAtlasGeminiClient.client;
+  }
+  const client = new GoogleGenAI({
     apiKey,
     apiVersion: 'v1beta',
     httpOptions: {
@@ -883,6 +889,8 @@ function createGeminiClient(): GoogleGenAI | null {
       }
     }
   });
+  cachedAtlasGeminiClient = { apiKey, client };
+  return client;
 }
 
 // Module-scope dedicated liveAi client with apiVersion: "v1beta" for Gemini Live API (gemini-4-live)
@@ -1595,7 +1603,9 @@ function extractRetryDelayMs(err: any): number {
 
 function buildGeminiConfig(modelName: string, extra: Record<string, any> = {}, abortSignal?: AbortSignal): Record<string, any> {
   const cfg: Record<string, any> = { ...extra };
-  if ((modelName === 'gemini-4-hydrogen' || modelName === 'gemini-helium') && !cfg.thinkingConfig) {
+  if (modelName === 'gemini-helium' && !cfg.thinkingConfig) {
+    cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+  } else if (modelName === 'gemini-4-hydrogen' && !cfg.thinkingConfig) {
     cfg.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
   }
   if (abortSignal) {
@@ -2771,8 +2781,11 @@ app.use('/api/mail', (req, res, next) => {
 
 registerMailRoutes(app, { requireFirebaseAuth, rateLimit });
 
-// Shared OpenRouter streaming backend for ChatGPT, Gemini, Claude, Grok, DeepSeek, and Meta AI apps
+// Shared OpenRouter streaming backend for Grok, DeepSeek, and Meta AI apps
 registerOpenRouterRoutes(app, { requireFirebaseAuth, rateLimit, aiQuotaGuard });
+
+// Dedicated Gemini app streaming backend (uses GEMINI_APP_API_KEY via Interactions API)
+registerGeminiAppRoutes(app, { requireFirebaseAuth, rateLimit, aiQuotaGuard });
 
 // ============================================================================
 // Health Endpoint & Vite / Production Static Mounting
@@ -2782,6 +2795,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
     hasGeminiKey: !!process.env.GEMINI_API_KEY?.trim(),
+    hasGeminiAppKey: !!process.env.GEMINI_APP_API_KEY?.trim(),
     hasOpenRouterKey: !!process.env.OPENROUTER_API_KEY?.trim(),
     hasMapTilerKey: !!process.env.MAPTILER_KEY?.trim(),
     hasWebPush: !!VAPID_CONFIG,

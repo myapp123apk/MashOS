@@ -237,10 +237,7 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
     if (msg.role === 'user') {
       return `
         <div class="mai-msg mai-msg-user" data-msg-id="${escapeHTML(msg.id)}">
-          <div class="mai-user-bubble">
-            ${msg.attachment ? `<div class="mai-attach-tag"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> ${escapeHTML(msg.attachment.name)}</div>` : ''}
-            <div class="mai-user-text">${escapeHTML(msg.content)}</div>
-          </div>
+          <div class="mai-user-bubble">${msg.attachment ? `<div class="mai-attach-tag"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> ${escapeHTML(msg.attachment.name)}</div>` : ''}<div class="mai-user-text">${escapeHTML(msg.content)}</div></div>
           <div class="mai-msg-tools is-user">
             <button type="button" title="Copy" onclick="window.${ctrlName}.copyMessage('${escapeHTML(msg.id)}')"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
             <button type="button" title="Edit & resend" onclick="window.${ctrlName}.editMessage('${escapeHTML(msg.id)}')"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
@@ -410,7 +407,7 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
             </div>
             <div class="mai-modal-body">
               <div class="mai-field">
-                <label>${escapeHTML(skin.providerLabel)} Model (via OpenRouter)</label>
+                <label>${escapeHTML(skin.modelSourceLabel || `${skin.providerLabel} Model (via OpenRouter)`)}</label>
                 <input type="text" placeholder="Filter ${escapeHTML(skin.providerLabel)} models..." value="${escapeHTML(state.modelFilter)}" oninput="window.${ctrlName}.setModelFilter(this.value)" />
                 <div class="mai-model-grid">
                   ${visibleModels
@@ -521,7 +518,9 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
 
     const statusWarning =
       state.configured === false
-        ? `<div class="mai-banner is-warn"><i data-lucide="key-round" class="w-4 h-4"></i><span>Add <code>OPENROUTER_API_KEY</code> to your server environment to enable live streaming responses across all five AI apps.</span></div>`
+        ? (skin.apiRoute === 'gemini'
+          ? `<div class="mai-banner is-warn"><i data-lucide="key-round" class="w-4 h-4"></i><span>Add <code>GEMINI_APP_API_KEY</code> in <strong>Settings &gt; Secrets</strong> to enable live responses exclusively for the Gemini app.</span></div>`
+          : `<div class="mai-banner is-warn"><i data-lucide="key-round" class="w-4 h-4"></i><span>Add <code>OPENROUTER_API_KEY</code> to your server environment to enable live streaming responses.</span></div>`)
         : state.bannerError
           ? `<div class="mai-banner is-err"><i data-lucide="alert-circle" class="w-4 h-4"></i><span>${escapeHTML(state.bannerError)}</span><button type="button" onclick="window.${ctrlName}.dismissBanner()">×</button></div>`
           : '';
@@ -728,13 +727,14 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
           persistChats();
           renderAll(true);
         }
-      }
+      },
+      skin.apiRoute || 'openrouter'
     );
   };
 
   const loadModels = async () => {
     try {
-      const resp = await fetchProviderModels(skin.id);
+      const resp = await fetchProviderModels(skin.id, skin.apiRoute || 'openrouter');
       state.configured = resp.configured;
       if (Array.isArray(resp.models) && resp.models.length > 0) {
         state.models = resp.models;

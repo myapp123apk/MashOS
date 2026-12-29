@@ -17,10 +17,10 @@ export function escapeHTML(str: unknown): string {
   return String(str ?? '').replace(/[&<>"']/g, ch => HTML_ENTITY_MAP[ch] || ch);
 }
 
-export const MAX_USER_STORAGE_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB per user
-export const MAX_USER_STORAGE_LABEL = '10 GB';
-export const STORAGE_WARNING_BYTES = 9 * 1024 * 1024 * 1024; // 9 GB warning threshold
-export const STORAGE_WARNING_LABEL = '9 GB';
+export const MAX_USER_STORAGE_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB per user
+export const MAX_USER_STORAGE_LABEL = '5 GB';
+export const STORAGE_WARNING_BYTES = Math.round(4.5 * 1024 * 1024 * 1024); // 4.5 GB warning threshold (90%)
+export const STORAGE_WARNING_LABEL = '4.5 GB';
 
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';

@@ -206,7 +206,7 @@
         }
         body.launcher-win11 #win11-start-menu {
             top: auto !important;
-            bottom: 56px !important;
+            bottom: 60px !important;
             left: 50% !important;
             transform: translateX(-50%) !important;
             width: 580px !important;
@@ -270,7 +270,7 @@
             padding: 16px !important;
         }
         body.launcher-macos #start-menu {
-            top: 32px !important;
+            top: 38px !important;
             left: 12px !important;
             border-radius: 1.25rem !important;
         }
@@ -841,8 +841,8 @@
             </div>
         </header>
 
-        <!-- START LAUNCHER POPUP (Pinned to left corner) -->
-        <div id="start-menu" class="hidden fixed top-11 left-0 w-80 sm:w-96 glass-dark text-white rounded-r-2xl rounded-bl-none rounded-tl-none p-4 shadow-2xl z-50 animate-pop border-r border-b border-white/15">
+        <!-- START LAUNCHER POPUP (Floating with spacing from screen edges) -->
+        <div id="start-menu" class="hidden fixed top-[56px] left-3 w-80 sm:w-96 max-w-[calc(100vw-24px)] glass-dark text-white rounded-2xl p-4 shadow-2xl z-50 animate-pop border border-white/15">
             <div class="flex items-center space-x-3 pb-3 border-b border-white/10 mb-3">
                 <div id="start-avatar" class="w-10 h-10 rounded-full bg-gradient-to-tr from-purple-500 to-indigo-600 flex items-center justify-center font-bold text-lg shadow-inner">MO</div>
                 <div>
@@ -901,7 +901,7 @@
                     </button>
                 </div>
                 <div class="flex items-center space-x-2">
-                    <button onclick="window.MashCore.apps.open('about'); window.MashUI.toggleStartMenu();" class="hover:text-blue-400 p-1 rounded transition text-[11px] cursor-pointer flex items-center space-x-1">
+                    <button onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('about'), 0); window.MashUI.toggleStartMenu();" class="hover:text-blue-400 p-1 rounded transition text-[11px] cursor-pointer flex items-center space-x-1">
                         <i data-lucide="info" class="w-3.5 h-3.5 text-blue-400"></i>
                         <span>About</span>
                     </button>
@@ -1086,6 +1086,27 @@
 
         <!-- APPLICATION WINDOWS CONTAINER (Viewport Coordinate Space, below dock/header) -->
         <div id="windows-container" class="fixed inset-0 pointer-events-none z-30 overflow-hidden"></div>
+
+        <!-- RIGHT-EDGE BACKGROUND ACTIVITY TAB (Visible only when background work is running) -->
+        <div id="bg-activity-wrap" class="hidden fixed right-0 bottom-[72px] z-[45] flex flex-col items-end pointer-events-none select-none">
+            <div id="bg-activity-popover" class="hidden mb-2 mr-3 w-64 glass-dark text-white rounded-2xl border border-white/15 shadow-2xl p-3 pointer-events-auto animate-pop">
+                <div class="flex items-center justify-between pb-2 mb-2 border-b border-white/10">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-sky-300">Background Activity</span>
+                    <span id="bg-activity-popover-count" class="text-[10px] text-gray-400 tabular-nums">0 active</span>
+                </div>
+                <div id="bg-activity-list" class="space-y-2 max-h-48 overflow-y-auto"></div>
+            </div>
+            <button id="bg-activity-tab" type="button"
+                class="pointer-events-auto relative overflow-hidden flex items-center gap-2 pl-3 pr-3.5 py-2 glass-dark text-white rounded-l-2xl rounded-r-none border border-r-0 border-white/20 shadow-2xl hover:bg-slate-800/90 transition cursor-pointer max-w-[220px]"
+                title="View background activity">
+                <span id="bg-activity-spinner" class="w-3.5 h-3.5 rounded-full border-2 border-sky-400/30 border-t-sky-400 animate-spin shrink-0"></span>
+                <span id="bg-activity-label" class="text-[11px] font-medium text-gray-100 truncate">Working…</span>
+                <span id="bg-activity-count" class="hidden text-[10px] font-semibold text-sky-300 tabular-nums shrink-0"></span>
+                <span id="bg-activity-progress-track" class="hidden absolute bottom-0 left-0 right-0 h-[2px] bg-white/10">
+                    <span id="bg-activity-progress-fill" class="block h-full bg-sky-400 transition-all duration-150" style="width:0%"></span>
+                </span>
+            </button>
+        </div>
     </div>
 
     <!-- MAIN OS GLOBAL RIGHT-CLICK CONTEXT MENU -->
@@ -1094,7 +1115,7 @@
             <span>MashOS Menu</span>
             <span class="text-blue-400">v1.8.0</span>
         </div>
-        <button onclick="window.MashCore.apps.open('about'); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-indigo-300 font-medium">
+        <button onclick="window.MashCore.apps.open('settings'); setTimeout(() => window.MashSettingsAppCtrl?.switchTab('about'), 0); window.MashUI.hideContextMenu();" class="w-full text-left px-3.5 py-1.5 hover:bg-white/15 flex items-center space-x-2.5 transition cursor-pointer text-indigo-300 font-medium">
             <i data-lucide="info" class="w-4 h-4 text-indigo-400"></i>
             <span>About MashOS</span>
         </button>

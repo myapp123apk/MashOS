@@ -6,6 +6,8 @@
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, authPersistenceReady } from '../firebase.ts';
 import { notifications } from '../notifications.ts';
+import { filesystem } from '../filesystem.ts';
+import { sanitizeTransferName, isTextLikeFile } from '../driveService.ts';
 import { CLOUD_APP_STATE_EVENT, userCloudSync } from '../userCloudSync.ts';
 import { isVmSandboxMode } from '../vmSandbox.ts';
 import {
@@ -2143,6 +2145,153 @@ class MashMailService {
       setTimeout(() => URL.revokeObjectURL(url), 5_000);
     } catch (err) {
       this.handleApiError(err, ctx.account, false);
+    }
+  }
+
+  private async blobToMashContent(blob: Blob, mimeType: string, safeName: string): Promise<string> {
+    if (isTextLikeFile(mimeType, safeName)) {
+      return blob.text();
+    }
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error(`Failed to read "${safeName}".`));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  public async saveAttachmentToDownloads(
+    messageId: string,
+    attachment: MailAttachmentMeta,
+    opts?: { silent?: boolean }
+  ): Promise<string | null> {
+    if (!attachment.attachmentId) {
+      if (!opts?.silent) {
+        notifications.add('Download Unavailable', `"${attachment.filename || 'Attachment'}" cannot be downloaded directly.`, 'warning', { appId: 'mail' });
+      }
+      return null;
+    }
+
+    let ctx: { account: MailAccount; accessToken: string };
+    try {
+      ctx = await this.getFreshActiveTokenOrThrow(true);
+    } catch {
+      return null;
+    }
+
+    const safeName = sanitizeTransferName(attachment.filename || 'attachment');
+    const mimeType = attachment.mimeType || 'application/octet-stream';
+    const taskId = `mail-dl-${attachment.attachmentId.slice(0, 12)}`;
+
+    if (!opts?.silent && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+        detail: {
+          id: taskId,
+          label: `Saving ${safeName}…`,
+          detail: 'To Home/Downloads',
+          active: true
+        }
+      }));
+    }
+
+    try {
+      const { result: blob } = await this.runWithActiveToken((c) =>
+        gmailProvider.downloadAttachment(
+          c.accessToken,
+          messageId,
+          attachment.attachmentId,
+          safeName,
+          mimeType
+        )
+      );
+
+      const content = await this.blobToMashContent(blob, mimeType, safeName);
+      const savedName = filesystem.createFile(`Home/Downloads/${safeName}`, content, mimeType);
+      if (!savedName) {
+        return null;
+      }
+
+      if (!opts?.silent) {
+        notifications.add(
+          'Saved to Downloads',
+          `"${savedName}" saved to Home/Downloads.`,
+          'success',
+          { appId: 'mail' }
+        );
+      }
+
+      void filesystem.syncToCloud?.(false);
+      (window as any).MashFilesUI?.refresh?.();
+      return savedName;
+    } catch (err) {
+      this.handleApiError(err, ctx.account, false);
+      if (!opts?.silent) {
+        notifications.add('Save Failed', `Could not save "${safeName}" to MashOS Downloads.`, 'error', { appId: 'mail' });
+      }
+      return null;
+    } finally {
+      if (!opts?.silent && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: { id: taskId, active: false }
+        }));
+      }
+    }
+  }
+
+  public async saveAllAttachmentsToDownloads(messageId: string, attachments: MailAttachmentMeta[]): Promise<number> {
+    const valid = attachments.filter((a) => Boolean(a.attachmentId));
+    if (valid.length === 0) return 0;
+
+    const taskId = `mail-dl-all-${messageId.slice(0, 10)}`;
+    let savedCount = 0;
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+        detail: {
+          id: taskId,
+          label: `Saving attachments (0/${valid.length})…`,
+          detail: 'To Home/Downloads',
+          progress: 0,
+          active: true
+        }
+      }));
+    }
+
+    try {
+      for (let i = 0; i < valid.length; i++) {
+        const att = valid[i];
+        const saved = await this.saveAttachmentToDownloads(messageId, att, { silent: true });
+        if (saved) savedCount++;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+            detail: {
+              id: taskId,
+              label: `Saving attachments (${i + 1}/${valid.length})…`,
+              detail: att.filename || 'To Home/Downloads',
+              progress: Math.round(((i + 1) / valid.length) * 100),
+              active: true
+            }
+          }));
+        }
+      }
+
+      if (savedCount > 0) {
+        notifications.add(
+          'Saved to Downloads',
+          `Saved ${savedCount} of ${valid.length} attachment${valid.length === 1 ? '' : 's'} to Home/Downloads.`,
+          'success',
+          { appId: 'mail' }
+        );
+      } else {
+        notifications.add('Save Failed', 'Could not save attachments to MashOS Downloads.', 'error', { appId: 'mail' });
+      }
+      return savedCount;
+    } finally {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mashos_bg_task_changed', {
+          detail: { id: taskId, active: false }
+        }));
+      }
     }
   }
 }

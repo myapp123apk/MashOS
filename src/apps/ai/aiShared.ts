@@ -1,7 +1,7 @@
 import { getFirebaseIdToken } from '../../core/firebase.ts';
 import { escapeHTML, isSafeHttpUrl } from '../../core/utils.ts';
 
-export type AIAppId = 'grok' | 'deepseek' | 'metaai';
+export type AIAppId = 'gemini' | 'grok' | 'deepseek' | 'metaai';
 
 export interface AIModelOption {
   id: string;
@@ -49,6 +49,8 @@ export interface AIAppSkin {
   id: AIAppId;
   name: string;
   providerLabel: string;
+  apiRoute?: 'openrouter' | 'gemini';
+  modelSourceLabel?: string;
   icon: string;
   brandSvg: string;
   defaultTheme: 'dark' | 'light';
@@ -97,8 +99,15 @@ async function buildAuthHeaders(extra?: Record<string, string>): Promise<Record<
   return headers;
 }
 
-export async function fetchProviderModels(appId: AIAppId): Promise<ModelsResponse> {
-  const res = await fetch(`/api/openrouter/models?app=${encodeURIComponent(appId)}`, {
+export async function fetchProviderModels(
+  appId: AIAppId,
+  apiRoute: 'openrouter' | 'gemini' = 'openrouter'
+): Promise<ModelsResponse> {
+  const url =
+    apiRoute === 'gemini'
+      ? '/api/gemini-app/models'
+      : `/api/openrouter/models?app=${encodeURIComponent(appId)}`;
+  const res = await fetch(url, {
     credentials: 'include'
   });
   const data = await res.json().catch(() => ({}));
@@ -120,14 +129,19 @@ export async function streamOpenRouterChat(
     maxTokens?: number;
   },
   signal: AbortSignal,
-  handlers: StreamHandlers
+  handlers: StreamHandlers,
+  apiRoute: 'openrouter' | 'gemini' = 'openrouter'
 ): Promise<void> {
   try {
     const headers = await buildAuthHeaders({
       'Content-Type': 'application/json',
       Accept: 'text/event-stream'
     });
-    const res = await fetch('/api/openrouter/chat', {
+    const endpoint =
+      apiRoute === 'gemini'
+        ? '/api/gemini-app/chat'
+        : '/api/openrouter/chat';
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers,
       credentials: 'include',

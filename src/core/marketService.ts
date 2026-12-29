@@ -11,6 +11,10 @@ import { appChangeTracker } from './appChangeTracker.ts';
 import { createLazyApp } from './lazyApp.ts';
 
 // Market-distributed apps loaded lazily when opened so main OS boot bundle remains tiny
+const geminiApp = createLazyApp(
+  { id: 'gemini', name: 'Gemini', icon: 'sparkles', width: '1100px', height: '720px' },
+  () => import('../apps/ai/geminiApp.ts').then((m) => m.geminiApp)
+);
 const grokApp = createLazyApp(
   { id: 'grok', name: 'Grok', icon: 'zap', width: '1100px', height: '720px' },
   () => import('../apps/ai/grokApp.ts').then((m) => m.grokApp)
@@ -141,6 +145,28 @@ const MARKET_CLOUD_APP_ID = 'market_installed';
 const MARKET_RATINGS_CLOUD_APP_ID = 'market_ratings';
 
 export const MARKET_CATALOG: MarketAppEntry[] = [
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    category: 'AI',
+    icon: 'sparkles',
+    iconBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400',
+    bannerGradient: 'linear-gradient(135deg, #0b1530 0%, #1d4ed8 55%, #38bdf8 100%)',
+    bannerAccent: '#93c5fd',
+    motif: 'prism',
+    version: '1.0',
+    sizeBytes: 53800,
+    sizeLabel: '52.5 KB',
+    tagline: 'Google Gemini powered directly by a dedicated GEMINI_APP_API_KEY.',
+    details: [
+      'Uses its own isolated server-side GEMINI_APP_API_KEY (separate from Atlas AI).',
+      'Built on the Gemini Interactions API with streaming responses.',
+      'Includes Gemini Helium, Gemini 3.5 Flash Lite, and Gemini 4 Hydrogen.',
+      'Canvas split coding editor with live sandboxed HTML/SVG preview and memory.',
+      'Independent chat history, settings, and light/dark themes.'
+    ],
+    appDef: geminiApp
+  },
   {
     id: 'grok',
     name: 'Grok',

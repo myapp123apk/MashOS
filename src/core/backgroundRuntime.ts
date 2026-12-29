@@ -11,6 +11,15 @@ import { syncVaultFromCloudSilent } from '../apps/vaultApp.ts';
 import { listUserCloudProjects } from './appCloudStore.ts';
 import { isVmSandboxMode } from './vmSandbox.ts';
 import { chatEngine } from './chatEngine.ts';
+import { escapeHTML } from './utils.ts';
+
+export interface BackgroundTaskEntry {
+  id: string;
+  label: string;
+  detail?: string;
+  progress?: number; // 0..100
+  startedAt: number;
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -45,6 +54,8 @@ class BackgroundRuntime {
   private restoredForUid: string | null = null;
   private resetSuspended = false;
   private sessionWorkspaceCache = new Map<string, WorkspaceSnapshotState>();
+  private activeBgTasks = new Map<string, BackgroundTaskEntry>();
+  private bgPopoverOpen = false;
 
   public suspendForReset() {
     this.resetSuspended = true;
@@ -80,7 +91,133 @@ class BackgroundRuntime {
     this.registerServiceWorker();
     this.setupInstallPrompt();
     this.setupLifecycleListeners();
+    this.setupBackgroundActivityUI();
     void this.setupTauriListeners();
+  }
+
+  private setupBackgroundActivityUI() {
+    window.addEventListener('mashos_bg_task_changed', (ev: Event) => {
+      const d = (ev as CustomEvent).detail as {
+        id?: string;
+        label?: string;
+        detail?: string;
+        progress?: number;
+        active?: boolean;
+      } | undefined;
+      if (!d || typeof d.id !== 'string' || !d.id) return;
+      if (d.active === false) {
+        this.clearBackgroundTask(d.id);
+      } else {
+        this.setBackgroundTask(d.id, d.label || 'Working in background…', {
+          detail: d.detail,
+          progress: d.progress
+        });
+      }
+    });
+
+    document.getElementById('bg-activity-tab')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.bgPopoverOpen = !this.bgPopoverOpen;
+      this.renderBackgroundActivityUI();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!this.bgPopoverOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest?.('#bg-activity-wrap')) {
+        this.bgPopoverOpen = false;
+        this.renderBackgroundActivityUI();
+      }
+    });
+
+    (window as any).MashBgActivity = {
+      start: (id: string, label: string, detail?: string, progress?: number) =>
+        this.setBackgroundTask(id, label, { detail, progress }),
+      update: (id: string, label: string, detail?: string, progress?: number) =>
+        this.setBackgroundTask(id, label, { detail, progress }),
+      end: (id: string) => this.clearBackgroundTask(id),
+      list: () => Array.from(this.activeBgTasks.values())
+    };
+  }
+
+  public setBackgroundTask(id: string, label: string, opts?: { detail?: string; progress?: number }) {
+    const existing = this.activeBgTasks.get(id);
+    const clampedProgress = typeof opts?.progress === 'number' && Number.isFinite(opts.progress)
+      ? Math.max(0, Math.min(100, opts.progress))
+      : undefined;
+    this.activeBgTasks.set(id, {
+      id,
+      label: String(label || 'Working…'),
+      detail: opts?.detail ? String(opts.detail) : undefined,
+      progress: clampedProgress,
+      startedAt: existing?.startedAt || Date.now()
+    });
+    this.renderBackgroundActivityUI();
+  }
+
+  public clearBackgroundTask(id: string) {
+    if (!this.activeBgTasks.delete(id)) return;
+    if (this.activeBgTasks.size === 0) {
+      this.bgPopoverOpen = false;
+    }
+    this.renderBackgroundActivityUI();
+  }
+
+  private renderBackgroundActivityUI() {
+    const wrap = document.getElementById('bg-activity-wrap');
+    if (!wrap) return;
+    const tasks = Array.from(this.activeBgTasks.values());
+    if (tasks.length === 0) {
+      wrap.classList.add('hidden');
+      document.getElementById('bg-activity-popover')?.classList.add('hidden');
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    const primary = tasks[0];
+    const labelEl = document.getElementById('bg-activity-label');
+    const countEl = document.getElementById('bg-activity-count');
+    const progressTrack = document.getElementById('bg-activity-progress-track');
+    const progressFill = document.getElementById('bg-activity-progress-fill');
+    const popover = document.getElementById('bg-activity-popover');
+    const popCount = document.getElementById('bg-activity-popover-count');
+    const listEl = document.getElementById('bg-activity-list');
+
+    if (labelEl) labelEl.textContent = primary.label;
+    if (countEl) {
+      if (tasks.length > 1) {
+        countEl.textContent = `+${tasks.length - 1}`;
+        countEl.classList.remove('hidden');
+      } else {
+        countEl.classList.add('hidden');
+      }
+    }
+    if (progressTrack && progressFill) {
+      if (typeof primary.progress === 'number') {
+        progressTrack.classList.remove('hidden');
+        progressFill.style.width = `${primary.progress.toFixed(0)}%`;
+      } else {
+        progressTrack.classList.add('hidden');
+      }
+    }
+
+    if (popover) popover.classList.toggle('hidden', !this.bgPopoverOpen);
+    if (popCount) popCount.textContent = `${tasks.length} active`;
+    if (listEl) {
+      listEl.innerHTML = tasks.map((t) => {
+        const hasPct = typeof t.progress === 'number';
+        return `
+          <div class="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1">
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-medium text-gray-100 truncate">${escapeHTML(t.label)}</span>
+              ${hasPct ? `<span class="text-[10px] text-sky-300 tabular-nums shrink-0">${Math.round(t.progress!)}%</span>` : `<span class="w-2.5 h-2.5 rounded-full border border-sky-400/30 border-t-sky-400 animate-spin shrink-0"></span>`}
+            </div>
+            ${t.detail ? `<div class="text-[10px] text-gray-400 truncate">${escapeHTML(t.detail)}</div>` : ''}
+            ${hasPct ? `<div class="h-1 bg-white/10 rounded-full overflow-hidden"><div class="h-full bg-sky-400 transition-all duration-150" style="width:${t.progress!.toFixed(0)}%"></div></div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
   }
 
   private async setupTauriListeners() {
@@ -354,6 +491,7 @@ class BackgroundRuntime {
       return;
     }
     this.isBgSyncRunning = true;
+    this.setBackgroundTask('bg-cloud-sync', 'Syncing cloud…', { detail: 'Refreshing files, apps & settings' });
     try {
       const fs = (window as any).MashCore?.files;
       const chatCtrl = (window as any).MashChatCtrl;
@@ -392,6 +530,7 @@ class BackgroundRuntime {
       /* ignore silent background refresh errors */
     } finally {
       this.isBgSyncRunning = false;
+      this.clearBackgroundTask('bg-cloud-sync');
     }
   }
 

@@ -1,0 +1,38 @@
+{
+  "name": "MashOS v1.8.0",
+  "short_name": "MashOS",
+  "description": "Cloud Web Operating Environment with automation routines, wireless peer transfer, cloud filesystem, ATLAS AI, MashScript, and productivity suite.",
+  "author": "Darsh Mulgaonkar",
+  "creator": "Darsh Mulgaonkar",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#090d16",
+  "background_color": "#090d16",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

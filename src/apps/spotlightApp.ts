@@ -143,7 +143,8 @@ export class SpotlightSearch {
           displayName.toLowerCase().includes(q) ||
           app.name.toLowerCase().includes(q) ||
           app.id.toLowerCase().includes(q) ||
-          (app.id === 'about' && (
+          (app.id === 'settings' && (
+            'about mashos'.includes(q) ||
             'darsh mulgaonkar'.includes(q) ||
             'darsh'.includes(q) ||
             'creator'.includes(q) ||
@@ -159,7 +160,7 @@ export class SpotlightSearch {
             bgClass: appearance.bgClass,
             bgStyle: appearance.bgStyle,
             title: displayName,
-            subtitle: app.id === 'about' ? 'By Darsh Mulgaonkar (13 yo, 2026)' : `Application (${app.id})`,
+            subtitle: `Application (${app.id})`,
             icon: appearance.icon,
             type: 'app',
             badge: 'App',
@@ -196,7 +197,7 @@ export class SpotlightSearch {
       { id: 'act-chat', keyword: 'chat', appId: 'chat', title: 'Open Chat', subtitle: 'Real-Time Messaging & Cloud Sync', icon: 'message-square', act: () => core?.apps?.open('chat') },
       { id: 'act-mail', keyword: 'mail email gmail inbox compose send', appId: 'mail', title: 'Open Mail', subtitle: 'Gmail Inbox, Composer & Sync', icon: 'mail', act: () => core?.apps?.open('mail') },
       { id: 'act-maps', keyword: 'maps', title: 'Explore Maps', subtitle: 'MapTiler Navigation, Places & Directions', icon: 'map', act: () => core?.apps?.open('maps') },
-      { id: 'act-about', keyword: 'about', title: 'About System', subtitle: 'System Info & Creator Darsh Mulgaonkar', icon: 'info', act: () => core?.apps?.open('about') },
+      { id: 'act-about', keyword: 'about darsh creator developer version system info', title: 'About MashOS', subtitle: 'Settings → System Info & Creator Darsh Mulgaonkar', icon: 'info', act: () => { core?.apps?.open('settings'); setTimeout(() => (window as any).MashSettingsAppCtrl?.switchTab('about'), 0); } },
       { id: 'act-widgets', keyword: 'widget', title: 'Desktop Widgets Gallery', subtitle: 'Add Clocks, Weather, Notes to Desktop', icon: 'layout-grid', act: () => (window as any).DesktopWidgetMgr?.openWidgetGallery() },
       { id: 'act-lockscreen', keyword: 'lock', title: 'Lock Screen', subtitle: 'Time, Weather & Session Security', icon: 'lock', act: () => (window as any).LockScreenMgr?.lock(true) },
       { id: 'act-automate', keyword: 'automate routine mode if then', title: 'Open Automate', subtitle: 'Modes & Routines Builder', icon: 'workflow', act: () => core?.apps?.open('automate') },

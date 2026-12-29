@@ -1313,16 +1313,25 @@ class MashMailController {
         </div>
 
         ${msg.attachments.length > 0 ? `
-          <div class="px-4 py-2.5 bg-slate-900/90 border-b border-white/10 flex flex-wrap gap-2">
+          <div class="px-4 py-2.5 bg-slate-900/90 border-b border-white/10 flex flex-wrap items-center gap-2">
             ${msg.attachments.map((att) => `
               <button type="button"
-                onclick="window.MashMailCtrl.downloadAttachment('${escapeHTML(msg.id)}', '${escapeHTML(att.attachmentId)}')"
-                class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-[11px] transition cursor-pointer max-w-[260px]">
-                <i data-lucide="paperclip" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
+                onclick="window.MashMailCtrl.saveAttachmentToDownloads('${escapeHTML(msg.id)}', '${escapeHTML(att.attachmentId)}')"
+                title="Save to MashOS Downloads folder"
+                class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-blue-500/20 border border-white/10 text-slate-200 text-[11px] transition cursor-pointer max-w-[280px]">
+                <i data-lucide="folder-down" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
                 <span class="truncate">${escapeHTML(att.filename)}</span>
                 <span class="text-[10px] text-slate-400 shrink-0 tabular-nums">${escapeHTML(formatBytes(att.size))}</span>
               </button>
             `).join('')}
+            ${msg.attachments.length > 1 ? `
+              <button type="button"
+                onclick="window.MashMailCtrl.saveAllAttachmentsToDownloads('${escapeHTML(msg.id)}')"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/30 text-blue-200 text-[11px] font-medium transition cursor-pointer ml-auto">
+                <i data-lucide="folder-down" class="w-3.5 h-3.5"></i>
+                <span>Save all to Downloads</span>
+              </button>
+            ` : ''}
           </div>
         ` : ''}
 
@@ -1931,6 +1940,19 @@ class MashMailController {
     const att = msg?.attachments.find((a) => a.attachmentId === attachmentId);
     if (!att) return;
     await mailService.downloadAttachment(messageId, att);
+  }
+
+  public async saveAttachmentToDownloads(messageId: string, attachmentId: string) {
+    const msg = mailService.selectedThread?.messages.find((m) => m.id === messageId);
+    const att = msg?.attachments.find((a) => a.attachmentId === attachmentId);
+    if (!att) return;
+    await mailService.saveAttachmentToDownloads(messageId, att);
+  }
+
+  public async saveAllAttachmentsToDownloads(messageId: string) {
+    const msg = mailService.selectedThread?.messages.find((m) => m.id === messageId);
+    if (!msg?.attachments.length) return;
+    await mailService.saveAllAttachmentsToDownloads(messageId, msg.attachments);
   }
 
   public async editSignature() {

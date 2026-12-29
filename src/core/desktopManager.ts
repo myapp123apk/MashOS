@@ -28,6 +28,7 @@ export const DEFAULT_SYSTEM_SHORTCUT_IDS = [
   'docs',
   'virtualos',
   'marvelcardforge',
+  'gemini',
   'grok',
   'deepseek',
   'metaai'
@@ -76,11 +77,11 @@ export const DEFAULT_APP_BG_MAP: Record<string, string> = {
   contacts: 'bg-indigo-600/90',
   diagnostics: 'bg-cyan-700/90',
   archivemanager: 'bg-amber-700/90',
-  about: 'bg-blue-600/90',
   widgets_store: 'bg-violet-600/90',
   camera: 'bg-emerald-600/90',
   mashscript: 'bg-teal-600/90',
   mashscriptlearn: 'bg-emerald-600/90',
+  gemini: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400',
   grok: 'bg-neutral-900/95',
   deepseek: 'bg-blue-700/95',
   metaai: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600'

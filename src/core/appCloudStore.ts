@@ -161,7 +161,7 @@ export async function saveUserCloudProject<T = any>(
         }
         if (!filesystem.canStoreAdditionalBytes(dataByteSize)) {
           filesystem.notifyStorageQuotaExceeded(dataByteSize);
-          throw new Error('Per-user 10 GB storage limit reached.');
+          throw new Error('Per-user 5 GB storage limit reached.');
         }
         const safeId = record.id.replace(/[^a-zA-Z0-9_-]/g, '_');
         const storagePath = `users/${authUid}/projects/${record.appId}/${safeId}.json`;
