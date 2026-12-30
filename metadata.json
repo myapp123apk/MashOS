@@ -1,6 +1,8 @@
 {
   "name": "MashOS v1.8.0",
   "description": "Cloud-based web operating system featuring real virtual filesystem, ATLAS AI, productivity apps, and window manager.",
+  "author": "Darsh Mulgaonkar",
+  "creator": "Darsh Mulgaonkar",
   "requestFramePermissions": [
     "microphone",
     "camera"

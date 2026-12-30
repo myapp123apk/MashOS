@@ -1,0 +1,8 @@
+# MashOS v1.8.0 Security Contact
+# Author & Creator: Darsh Mulgaonkar
+# Lead Developer: Darsh Mulgaonkar
+
+Contact: mailto:mashosweb@gmail.com
+Canonical: https://mash-os.ai.studio/.well-known/security.txt
+Expires: 2027-12-30T00:00:00.000Z
+Preferred-Languages: en

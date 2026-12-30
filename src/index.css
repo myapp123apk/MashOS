@@ -2344,10 +2344,12 @@ body.theme-light .mwiki-lang-select option {
 }
 
 .mai-preview-frame {
+  display: block;
   width: 100%;
   height: 100%;
   border: none;
   background: #ffffff;
+  pointer-events: auto;
 }
 
 .mai-canvas-foot {

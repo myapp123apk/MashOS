@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "MashOS v1.8.0",
   "short_name": "MashOS",
   "description": "Cloud Web Operating Environment with automation routines, wireless peer transfer, cloud filesystem, ATLAS AI, MashScript, and productivity suite.",

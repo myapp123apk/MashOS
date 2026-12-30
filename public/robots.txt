@@ -1,4 +1,13 @@
+# MashOS v1.8.0
+# Author & Creator: Darsh Mulgaonkar
+# Contact: mailto:mashosweb@gmail.com
+# llms-txt: https://mash-os.ai.studio/llms.txt
+
 User-agent: *
 Allow: /
+Allow: /llms.txt
+Allow: /humans.txt
+Allow: /ai.txt
+Allow: /.well-known/security.txt
 
 Sitemap: https://mash-os.ai.studio/sitemap.xml

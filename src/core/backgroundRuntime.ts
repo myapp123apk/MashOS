@@ -238,27 +238,53 @@ class BackgroundRuntime {
   }
 
   private setupInstallPrompt() {
+    const earlyPrompt = (window as any).__mashDeferredInstallPrompt as BeforeInstallPromptEvent | null | undefined;
+    if (earlyPrompt && !this.deferredInstallPrompt) {
+      this.deferredInstallPrompt = earlyPrompt;
+      window.dispatchEvent(new CustomEvent('mashos_pwa_install_available'));
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this.deferredInstallPrompt = e as BeforeInstallPromptEvent;
+      (window as any).__mashDeferredInstallPrompt = e;
       window.dispatchEvent(new CustomEvent('mashos_pwa_install_available'));
     });
 
     window.addEventListener('appinstalled', () => {
       this.deferredInstallPrompt = null;
+      (window as any).__mashDeferredInstallPrompt = null;
+      (window as any).__mashPwaInstalled = true;
       window.dispatchEvent(new CustomEvent('mashos_pwa_installed'));
     });
   }
 
+  public async ensureServiceWorkerRegistered(): Promise<ServiceWorkerRegistration | null> {
+    if (!('serviceWorker' in navigator) || tauriBridge.isTauri()) return null;
+    try {
+      const existing = await navigator.serviceWorker.getRegistration('/');
+      if (existing) {
+        this.swRegistration = existing;
+        return existing;
+      }
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      this.swRegistration = reg;
+      return reg;
+    } catch {
+      return null;
+    }
+  }
+
   private registerServiceWorker() {
     if (!('serviceWorker' in navigator) || tauriBridge.isTauri()) return;
-    window.addEventListener('load', () => {
-      void navigator.serviceWorker.register('/sw.js', { scope: '/' })
-        .then((reg) => {
-          this.swRegistration = reg;
-        })
-        .catch(() => { /* ignore registration errors in unsupported contexts */ });
-    });
+    const doRegister = () => {
+      void this.ensureServiceWorkerRegistered();
+    };
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      doRegister();
+    } else {
+      window.addEventListener('load', doRegister, { once: true });
+    }
 
     navigator.serviceWorker.addEventListener('message', (event) => {
       const data = event.data;
@@ -545,15 +571,25 @@ class BackgroundRuntime {
   }
 
   public getInstallState() {
+    const deferred = this.deferredInstallPrompt || ((window as any).__mashDeferredInstallPrompt as BeforeInstallPromptEvent | null | undefined) || null;
+    if (deferred && !this.deferredInstallPrompt) {
+      this.deferredInstallPrompt = deferred;
+    }
     const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches
       || (window.navigator as any).standalone === true
+      || Boolean((window as any).__mashPwaInstalled)
       || tauriBridge.isTauri();
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
+    const isOpera = /\bOPR\//i.test(ua);
+    const isOperaGX = isOpera && /\bGX\b/i.test(ua);
     return {
       isTauri: tauriBridge.isTauri(),
       isStandalone,
-      canPromptInstall: !!this.deferredInstallPrompt,
+      canPromptInstall: !!deferred,
       isIOS,
+      isOpera,
+      isOperaGX,
       swReady: !!this.swRegistration || ('serviceWorker' in navigator && !!navigator.serviceWorker.controller),
       online: navigator.onLine
     };
@@ -659,12 +695,33 @@ class BackgroundRuntime {
     };
   }
 
+  public waitForInstallPrompt(timeoutMs = 2500): Promise<boolean> {
+    if (this.deferredInstallPrompt || (window as any).__mashDeferredInstallPrompt) {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (found: boolean) => {
+        if (done) return;
+        done = true;
+        window.removeEventListener('mashos_pwa_install_available', onReady);
+        clearTimeout(timer);
+        resolve(found);
+      };
+      const onReady = () => finish(true);
+      const timer = setTimeout(() => finish(Boolean(this.deferredInstallPrompt || (window as any).__mashDeferredInstallPrompt)), timeoutMs);
+      window.addEventListener('mashos_pwa_install_available', onReady, { once: true });
+    });
+  }
+
   public async promptInstall(): Promise<'accepted' | 'dismissed' | 'unavailable'> {
-    if (!this.deferredInstallPrompt) return 'unavailable';
+    const promptEvent = this.deferredInstallPrompt || ((window as any).__mashDeferredInstallPrompt as BeforeInstallPromptEvent | null | undefined) || null;
+    if (!promptEvent) return 'unavailable';
+    this.deferredInstallPrompt = null;
+    (window as any).__mashDeferredInstallPrompt = null;
     try {
-      await this.deferredInstallPrompt.prompt();
-      const choice = await this.deferredInstallPrompt.userChoice;
-      this.deferredInstallPrompt = null;
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
       return choice.outcome;
     } catch {
       return 'unavailable';

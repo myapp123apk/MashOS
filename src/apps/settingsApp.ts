@@ -14,7 +14,7 @@ import { syncStickyNotesCloudNow } from './stickyNotesApp.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
 import { getVmSandboxOs, isVmSandboxMode } from '../core/vmSandbox.ts';
-import { osConfirm } from '../core/osDialog.ts';
+import { osAlert, osConfirm } from '../core/osDialog.ts';
 import { marketService } from '../core/marketService.ts';
 import { MASHOS_MAIL_CHANGED_EVENT, mailService } from '../core/mail/mailService.ts';
 
@@ -54,14 +54,14 @@ function buildGoogleAccountInlineHTML(): string {
 
   if (active && !active.connectedInSession) {
     return `
-      <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+      <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold" title="Linked to your MashOS account across devices until you click Disconnect">
         <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-        <span>${escapeHTML(active.email)}</span>
+        <span>Linked: ${escapeHTML(active.email)}</span>
       </span>
       <button id="settings-connect-google-btn" type="button" onclick="window.MashSettingsAppCtrl.reconnectGoogleAccount()"
         ${isConnecting ? 'disabled' : ''}
         class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[10px] font-semibold transition cursor-pointer">
-        <span>${isConnecting ? 'Connecting…' : 'Reconnect Google'}</span>
+        <span>${isConnecting ? 'Connecting…' : 'Refresh Here'}</span>
       </button>
       <button type="button" onclick="window.MashSettingsAppCtrl.disconnectGoogleAccount()"
         class="px-2 py-0.5 rounded-lg bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-700 text-[10px] font-semibold transition cursor-pointer">
@@ -166,7 +166,7 @@ function buildGoogleAccountCloudCardHTML(): string {
     <p class="text-gray-600 text-xs leading-relaxed">
       Connecting your Google account unlocks your real Gmail inbox and sending in <strong>Mail</strong>, plus your <strong>Drive</strong> folder in <strong>Files</strong>.
       <strong>Maps</strong> works automatically with Google Maps Platform and does not require signing in to Google.
-      Your Google connection stays encrypted in your MashOS cloud profile so it stays signed in across reloads and sessions.
+      Your Google link stays encrypted in your MashOS cloud account across all your devices until you click <strong>Disconnect</strong>, and refreshed tokens sync live automatically. On a new browser or after Google's short-lived token expires, click <strong>Refresh Here</strong> / <strong>Reconnect Google Account</strong> if prompted.
     </p>
     <div class="pt-1 flex flex-wrap items-center gap-2">
       ${actionButtons}
@@ -370,7 +370,7 @@ export const settingsApp: AppDefinition = {
           photoURL: undefined,
           emoji: vmOs === 'win11' ? '🪟' : vmOs === 'macos' ? '🍎' : '🖥️'
         }
-      : (authManager.getCurrentUser() || {
+      : (authManager.getDisplayUser() || {
           uid: 'guest',
           username: 'guest',
           cleanUsername: 'guest',
@@ -451,6 +451,18 @@ export const settingsApp: AppDefinition = {
             <i data-lucide="info" class="w-4 h-4"></i>
             <span>About MashOS</span>
           </button>
+
+          <div id="set-sidebar-pwa-wrap" class="pt-3 mt-3 border-t border-gray-200">
+            <button id="set-sidebar-pwa-btn" type="button" onclick="window.MashSettingsAppCtrl.triggerPwaInstall()"
+              class="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition cursor-pointer flex items-center justify-center space-x-2">
+              <i data-lucide="download" class="w-3.5 h-3.5 shrink-0"></i>
+              <span>Install MashOS Desktop</span>
+            </button>
+            <div id="set-sidebar-pwa-installed" class="hidden px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold flex items-center justify-center space-x-1.5">
+              <i data-lucide="check-circle-2" class="w-3.5 h-3.5 shrink-0"></i>
+              <span>Desktop App Installed</span>
+            </div>
+          </div>
         </div>
 
         <!-- Settings Content Pane -->
@@ -482,7 +494,7 @@ export const settingsApp: AppDefinition = {
                 </div>
                 <p class="text-xs text-gray-500 mt-0.5" id="settings-profile-preview-email">${escapeHTML(user.email || user.username)}</p>
                 <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-                  <span class="flex items-center space-x-1 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} font-medium">
+                  <span id="settings-auth-status-badge" class="flex items-center space-x-1 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} font-medium">
                     <i data-lucide="${isCloudActive ? 'shield-check' : 'hard-drive'}" class="w-3.5 h-3.5"></i>
                     <span>${isCloudActive ? 'Firebase Cloud Auth Active' : 'Local Guest Mode'}</span>
                   </span>
@@ -490,10 +502,8 @@ export const settingsApp: AppDefinition = {
                     <span id="settings-google-account-controls" class="inline-flex flex-wrap items-center gap-1.5">
                       ${buildGoogleAccountInlineHTML()}
                     </span>
+                    <button type="button" id="settings-reset-pw-btn" onclick="window.MashSettingsAppCtrl.sendPasswordReset()" class="${isRealEmail ? '' : 'hidden '}text-[10px] text-indigo-600 hover:underline font-semibold cursor-pointer">Reset Password</button>
                   ` : ''}
-                  ${isRealEmail
-                    ? `<button type="button" onclick="window.MashSettingsAppCtrl.sendPasswordReset()" class="text-[10px] text-indigo-600 hover:underline font-semibold cursor-pointer">Reset Password</button>`
-                    : ''}
                 </div>
                 <div id="settings-google-account-feedback" class="hidden mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border"></div>
               </div>
@@ -1088,7 +1098,7 @@ export const settingsApp: AppDefinition = {
               <div class="p-4 bg-gray-50 border rounded-xl space-y-3">
                 <div class="font-semibold text-gray-800 flex items-center justify-between">
                   <span>Cloud Session Status</span>
-                  <span class="inline-flex items-center space-x-1.5 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} text-[11px] font-semibold">
+                  <span id="settings-cloud-status-badge" class="inline-flex items-center space-x-1.5 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} text-[11px] font-semibold">
                     <span class="w-2 h-2 rounded-full ${isCloudActive ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
                     <span>${isCloudActive ? 'Synchronized' : 'Local Guest Mode'}</span>
                   </span>
@@ -1336,8 +1346,9 @@ export const settingsApp: AppDefinition = {
               </label>
               <div id="set-pwa-install-box" class="pt-2 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span id="set-pwa-status-text" class="text-gray-600">Checking PWA installability...</span>
-                <button id="set-pwa-install-btn" onclick="window.MashSettingsAppCtrl.triggerPwaInstall()" class="hidden px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer">
-                  Install MashOS App
+                <button id="set-pwa-install-btn" type="button" onclick="window.MashSettingsAppCtrl.triggerPwaInstall()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition">
+                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                  <span>Install MashOS Desktop</span>
                 </button>
               </div>
             </div>
@@ -1666,21 +1677,7 @@ export const settingsApp: AppDefinition = {
             : 'Runs quietly every 1 min without interrupting your work';
         }
 
-        const installState = backgroundRuntime.getInstallState();
-        const pwaText = document.getElementById('set-pwa-status-text');
-        const pwaBtn = document.getElementById('set-pwa-install-btn');
-        if (pwaText) {
-          if (installState.isStandalone) {
-            pwaText.textContent = `Running as installed app · ${installState.online ? 'Online' : 'Offline Mode'}`;
-          } else if (installState.isIOS) {
-            pwaText.textContent = 'iOS Safari: Use Share -> Add to Home Screen to install MashOS.';
-          } else if (installState.canPromptInstall) {
-            pwaText.textContent = `Ready to install MashOS to your desktop · Service Worker ${installState.swReady ? 'Active' : 'Ready'}`;
-          } else {
-            pwaText.textContent = `Web Mode (${installState.online ? 'Online' : 'Offline'}) · Service Worker ${installState.swReady ? 'Active' : 'Registered on load'}`;
-          }
-        }
-        if (pwaBtn) pwaBtn.classList.toggle('hidden', !installState.canPromptInstall || installState.isStandalone);
+        this.refreshPwaInstallUI();
 
         const tauriBadge = document.getElementById('set-tauri-env-badge');
         const tauriBg = document.getElementById('set-tauri-bg-toggle') as HTMLInputElement | null;
@@ -1782,12 +1779,113 @@ export const settingsApp: AppDefinition = {
         }
       },
 
-      async triggerPwaInstall() {
-        const outcome = await backgroundRuntime.promptInstall();
-        if (outcome === 'accepted') {
-          this.setNotifStatusMsg('success', 'MashOS installation started.');
+      refreshPwaInstallUI() {
+        const installState = backgroundRuntime.getInstallState();
+        const pwaText = document.getElementById('set-pwa-status-text');
+        const pwaBtn = document.getElementById('set-pwa-install-btn');
+        const sidebarBtn = document.getElementById('set-sidebar-pwa-btn');
+        const sidebarInstalled = document.getElementById('set-sidebar-pwa-installed');
+
+        if (pwaText) {
+          if (installState.isStandalone) {
+            pwaText.textContent = `Running as installed app · ${installState.online ? 'Online' : 'Offline Mode'}`;
+          } else if (installState.canPromptInstall) {
+            pwaText.textContent = `Ready to install MashOS Desktop · One-click install popup available`;
+          } else if (installState.isIOS) {
+            pwaText.textContent = 'iOS Safari: Tap Share → Add to Home Screen to install MashOS.';
+          } else if (installState.isOpera) {
+            pwaText.textContent = `Opera${installState.isOperaGX ? ' GX' : ''} detected · Use address-bar Install icon if popup is blocked`;
+          } else {
+            pwaText.textContent = `Web Mode (${installState.online ? 'Online' : 'Offline'}) · Service Worker ${installState.swReady ? 'Active' : 'Registering...'}`;
+          }
         }
-        await this.refreshNotificationsPane();
+
+        if (pwaBtn) {
+          pwaBtn.classList.toggle('hidden', installState.isStandalone);
+        }
+        if (sidebarBtn) {
+          sidebarBtn.classList.toggle('hidden', installState.isStandalone);
+          sidebarBtn.title = installState.canPromptInstall
+            ? 'Click to open the native MashOS Desktop install popup'
+            : 'Install MashOS Desktop as a standalone app';
+        }
+        if (sidebarInstalled) {
+          sidebarInstalled.classList.toggle('hidden', !installState.isStandalone);
+        }
+      },
+
+      async triggerPwaInstall() {
+        const installState = backgroundRuntime.getInstallState();
+        if (installState.isStandalone) {
+          this.setNotifStatusMsg('success', 'MashOS Desktop is already installed and running as an app.');
+          await osAlert({
+            title: 'Install MashOS Desktop',
+            message: 'MashOS Desktop is already installed on this device and running as a standalone app.',
+            buttonText: 'OK'
+          });
+          this.refreshPwaInstallUI();
+          return;
+        }
+
+        if (installState.canPromptInstall) {
+          const outcome = await backgroundRuntime.promptInstall();
+          if (outcome === 'accepted') {
+            this.setNotifStatusMsg('success', 'MashOS Desktop installation started.');
+          } else if (outcome === 'dismissed') {
+            this.setNotifStatusMsg('info', 'Installation prompt dismissed. Reload the page or click again once your browser allows it.');
+          }
+          this.refreshPwaInstallUI();
+          return;
+        }
+
+        // Ensure service worker is registered and give Chromium a moment to emit beforeinstallprompt
+        const sidebarBtn = document.getElementById('set-sidebar-pwa-btn') as HTMLButtonElement | null;
+        const pwaBtn = document.getElementById('set-pwa-install-btn') as HTMLButtonElement | null;
+        if (sidebarBtn) sidebarBtn.disabled = true;
+        if (pwaBtn) pwaBtn.disabled = true;
+        try {
+          await backgroundRuntime.ensureServiceWorkerRegistered();
+          const becameAvailable = await backgroundRuntime.waitForInstallPrompt(2500);
+          if (becameAvailable) {
+            const outcome = await backgroundRuntime.promptInstall();
+            if (outcome === 'accepted') {
+              this.setNotifStatusMsg('success', 'MashOS Desktop installation started.');
+            } else if (outcome === 'dismissed') {
+              this.setNotifStatusMsg('info', 'Installation prompt dismissed. You can install MashOS Desktop anytime from Settings.');
+            }
+            this.refreshPwaInstallUI();
+            return;
+          }
+        } finally {
+          if (sidebarBtn) sidebarBtn.disabled = false;
+          if (pwaBtn) pwaBtn.disabled = false;
+        }
+
+        if (installState.isIOS) {
+          await osAlert({
+            title: 'Install MashOS on iPhone / iPad',
+            message: '1. Tap the Share button in Safari.\n2. Scroll down and tap "Add to Home Screen".\n3. Tap "Add" to install MashOS Desktop.',
+            buttonText: 'Got it'
+          });
+          this.refreshPwaInstallUI();
+          return;
+        }
+
+        const inIframe = (() => {
+          try { return window.self !== window.top; } catch { return true; }
+        })();
+
+        const message = inIframe
+          ? 'Your browser only fires the native install popup in a top-level tab.\n\n1. Open MashOS directly in its own browser tab (outside any preview frame).\n2. Wait 2–3 seconds and click "Install MashOS Desktop" again.'
+          : installState.isOpera
+            ? 'Opera / Opera GX often blocks the JavaScript install popup (beforeinstallprompt).\n\nTo install MashOS Desktop in Opera GX:\n• Click the "Install" / monitor icon in the right side of the address bar, OR\n• Open the Opera menu → Page → Install MashOS.\n\nIf you want the one-click popup button, open MashOS in Google Chrome or Microsoft Edge on a fresh non-installed tab.'
+            : 'The browser has not fired its one-click install popup yet for this tab.\n\nCommon reasons in Chrome:\n• MashOS is already installed on this Chrome profile.\n• A previous install popup was dismissed (Chrome waits before allowing it again).\n• Incognito / Guest mode disables PWA install.\n\nYou can still install immediately via the Install icon on the right side of the Chrome address bar, or Menu (⋮) → Cast, save, and share → Install MashOS.';
+        await osAlert({
+          title: 'Install MashOS Desktop',
+          message,
+          buttonText: 'Close'
+        });
+        this.refreshPwaInstallUI();
       },
 
       async toggleTauriBackground(checked: boolean) {
@@ -1958,6 +2056,75 @@ export const settingsApp: AppDefinition = {
         }
       },
 
+      refreshAccountProfileUI() {
+        if (isVmSandboxMode()) return;
+        const resolved = authManager.getDisplayUser();
+        const user = resolved || {
+          uid: 'guest',
+          username: 'guest',
+          cleanUsername: 'guest',
+          fullname: 'Guest User',
+          email: 'guest@mashos.local',
+          userId: 'MO----',
+          createdAt: Date.now(),
+          photoURL: undefined,
+          emoji: '🧬'
+        };
+        const isCloudActive = Boolean(auth?.currentUser && user.uid !== 'guest');
+        const authEmail = (auth?.currentUser?.email || user.email || '').trim().toLowerCase();
+        const isRealEmail = Boolean(authEmail && isStrictEmailAddress(authEmail));
+        const moId = user.userId || 'MO----';
+        const safePhoto = user.photoURL && isSafeImageUrl(user.photoURL) ? user.photoURL : '';
+
+        const avatarEl = document.getElementById('settings-profile-preview-avatar');
+        if (avatarEl && !this.selectedPhotoUrl && !this.selectedEmoji) {
+          avatarEl.innerHTML = safePhoto
+            ? `<img src="${escapeHTML(safePhoto)}" class="w-full h-full object-cover" alt="avatar" />`
+            : escapeHTML(user.emoji || user.fullname.substring(0, 2).toUpperCase());
+        }
+        const nameEl = document.getElementById('settings-profile-preview-name');
+        if (nameEl) nameEl.innerText = user.fullname;
+        const emailEl = document.getElementById('settings-profile-preview-email');
+        if (emailEl) emailEl.innerText = user.email || user.username;
+        const idEl = document.getElementById('settings-profile-preview-id');
+        if (idEl) idEl.innerText = moId;
+        const displayIdEl = document.getElementById('profile-display-userid');
+        if (displayIdEl) displayIdEl.innerText = moId;
+        const inputIdEl = document.getElementById('profile-input-userid') as HTMLInputElement | null;
+        if (inputIdEl) inputIdEl.value = moId;
+
+        const authBadge = document.getElementById('settings-auth-status-badge');
+        if (authBadge) {
+          authBadge.className = `flex items-center space-x-1 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} font-medium`;
+          authBadge.innerHTML = `<i data-lucide="${isCloudActive ? 'shield-check' : 'hard-drive'}" class="w-3.5 h-3.5"></i><span>${isCloudActive ? 'Firebase Cloud Auth Active' : 'Local Guest Mode'}</span>`;
+          refreshIcons(authBadge);
+        }
+
+        const cloudBadge = document.getElementById('settings-cloud-status-badge');
+        if (cloudBadge) {
+          cloudBadge.className = `inline-flex items-center space-x-1.5 ${isCloudActive ? 'text-emerald-600' : 'text-amber-600'} text-[11px] font-semibold`;
+          cloudBadge.innerHTML = `<span class="w-2 h-2 rounded-full ${isCloudActive ? 'bg-emerald-500' : 'bg-amber-500'}"></span><span>${isCloudActive ? 'Synchronized' : 'Local Guest Mode'}</span>`;
+        }
+
+        const resetBtn = document.getElementById('settings-reset-pw-btn');
+        if (resetBtn) {
+          resetBtn.classList.toggle('hidden', !isRealEmail);
+        }
+
+        const fullnameInput = document.getElementById('profile-input-fullname') as HTMLInputElement | null;
+        if (fullnameInput && document.activeElement !== fullnameInput && user.uid !== 'guest') {
+          fullnameInput.value = user.fullname;
+        }
+        const emailInput = document.getElementById('profile-input-email') as HTMLInputElement | null;
+        if (emailInput && document.activeElement !== emailInput && user.uid !== 'guest') {
+          emailInput.value = user.email || '';
+        }
+        const photoInput = document.getElementById('profile-input-photourl') as HTMLInputElement | null;
+        if (photoInput && document.activeElement !== photoInput && !this.selectedPhotoUrl && user.uid !== 'guest') {
+          photoInput.value = user.photoURL || '';
+        }
+      },
+
       async connectGoogleAccount() {
         if (isVmSandboxMode()) {
           this.setGoogleAccountFeedback('error', 'Google Account connection is disabled inside isolated Guest VM frames.');
@@ -1968,7 +2135,7 @@ export const settingsApp: AppDefinition = {
           return;
         }
         this.setGoogleAccountFeedback('info', 'Opening Google sign-in…');
-        const loginHint = (auth?.currentUser?.email || authManager.getCurrentUser()?.email || '').trim();
+        const loginHint = (auth?.currentUser?.email || authManager.getDisplayUser()?.email || '').trim();
         const ok = await mailService.connectGmailAccount(isStrictEmailAddress(loginHint) ? loginHint : undefined);
         this.refreshGoogleAccountUI();
         if (ok) {
@@ -2023,7 +2190,7 @@ export const settingsApp: AppDefinition = {
       },
 
       async sendPasswordReset() {
-        const email = auth?.currentUser?.email || authManager.getCurrentUser()?.email || '';
+        const email = auth?.currentUser?.email || authManager.getDisplayUser()?.email || '';
         if (!email || !isStrictEmailAddress(email)) {
           (window as any).MashCore?.notifications?.add('Password Reset', 'Add a valid personal email address to reset your password via Firebase.', 'warning');
           return;
@@ -2380,15 +2547,38 @@ export const settingsApp: AppDefinition = {
       window.removeEventListener('mashos_bg_cloud_refreshed', existingStorageHandler);
       window.removeEventListener('mashos_user_changed', existingStorageHandler);
     }
+    const existingUserHandler = (window as any).__mashSettingsUserHandler;
+    if (existingUserHandler) {
+      window.removeEventListener('mashos_user_changed', existingUserHandler);
+    }
     const storageHandler = () => {
       if (document.getElementById('set-storage-widget')) {
         (window as any).MashSettingsAppCtrl?.refreshStorageQuotaUI?.();
       }
     };
+    const userHandler = () => {
+      storageHandler();
+      (window as any).MashSettingsAppCtrl?.refreshAccountProfileUI?.();
+      (window as any).MashSettingsAppCtrl?.refreshGoogleAccountUI?.();
+    };
     (window as any).__mashSettingsStorageHandler = storageHandler;
+    (window as any).__mashSettingsUserHandler = userHandler;
     window.addEventListener('mashos_storage_changed', storageHandler);
     window.addEventListener('mashos_cloud_synced', storageHandler);
     window.addEventListener('mashos_bg_cloud_refreshed', storageHandler);
-    window.addEventListener('mashos_user_changed', storageHandler);
+    window.addEventListener('mashos_user_changed', userHandler);
+    const existingPwaHandler = (window as any).__mashSettingsPwaHandler;
+    if (existingPwaHandler) {
+      window.removeEventListener('mashos_pwa_install_available', existingPwaHandler);
+      window.removeEventListener('mashos_pwa_installed', existingPwaHandler);
+    }
+    const pwaHandler = () => {
+      (window as any).MashSettingsAppCtrl?.refreshPwaInstallUI?.();
+    };
+    (window as any).__mashSettingsPwaHandler = pwaHandler;
+    window.addEventListener('mashos_pwa_install_available', pwaHandler);
+    window.addEventListener('mashos_pwa_installed', pwaHandler);
+
+    (window as any).MashSettingsAppCtrl?.refreshPwaInstallUI?.();
   }
 };

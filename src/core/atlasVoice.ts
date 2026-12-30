@@ -942,7 +942,7 @@ export class AtlasVoiceController {
       'sound lab': 'mediaplayer',
       'soundlab': 'mediaplayer',
       'spotify': 'mediaplayer',
-      'youtube': 'browser',
+      'youtube': 'youtube',
       'gmail': 'browser',
       'system diagnostics': 'diagnostics',
       'health': 'diagnostics',
@@ -2266,11 +2266,15 @@ export class AtlasVoiceController {
         }
 
         case 'press_key': {
-          result = atlasPointer.pressKey(String(args.key || 'Enter'), {
-            ctrlKey: Boolean(args.ctrlKey),
-            shiftKey: Boolean(args.shiftKey),
-            altKey: Boolean(args.altKey)
-          });
+          result = atlasPointer.pressKey(
+            String(args.key || 'Enter'),
+            {
+              ctrlKey: Boolean(args.ctrlKey),
+              shiftKey: Boolean(args.shiftKey),
+              altKey: Boolean(args.altKey)
+            },
+            typeof args.holdMs === 'number' ? args.holdMs : undefined
+          );
           this.schedulePostActionScreenFrame(260);
           break;
         }
@@ -2278,18 +2282,27 @@ export class AtlasVoiceController {
         case 'press_key_sequence': {
           const keys = Array.isArray(args.keys) ? args.keys.map(k => String(k)) : [];
           const delayMs = typeof args.delayMs === 'number' && args.delayMs > 0 ? args.delayMs : 120;
-          result = await atlasPointer.pressKeySequence(keys, delayMs);
+          const holdMs = typeof args.holdMs === 'number' && args.holdMs >= 0 ? args.holdMs : undefined;
+          result = await atlasPointer.pressKeySequence(keys, delayMs, holdMs);
           this.schedulePostActionScreenFrame(260);
           break;
         }
 
         case 'key_down': {
-          result = atlasPointer.keyDown(String(args.key || ''));
+          result = atlasPointer.keyDown(String(args.key || ''), {
+            ctrlKey: Boolean(args.ctrlKey),
+            shiftKey: Boolean(args.shiftKey),
+            altKey: Boolean(args.altKey)
+          });
           break;
         }
 
         case 'key_up': {
-          result = atlasPointer.keyUp(String(args.key || ''));
+          result = atlasPointer.keyUp(String(args.key || ''), {
+            ctrlKey: Boolean(args.ctrlKey),
+            shiftKey: Boolean(args.shiftKey),
+            altKey: Boolean(args.altKey)
+          });
           break;
         }
 

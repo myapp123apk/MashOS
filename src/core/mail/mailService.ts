@@ -15,7 +15,9 @@ import {
   deleteGoogleConnectionFromFirestore,
   loadGoogleConnectionsFromFirestore,
   saveGoogleConnectionToFirestore,
-  updateGoogleConnectionMetaInFirestore
+  subscribeGoogleConnectionsFromFirestore,
+  updateGoogleConnectionMetaInFirestore,
+  type PersistedGoogleConnection
 } from './googleConnectionStore.ts';
 import {
   clearAllGmailTokens,
@@ -152,6 +154,8 @@ class MashMailService {
   private lastUserUid: string | null = null;
   private hydratedUid: string | null = null;
   private hydratingPromise: Promise<void> | null = null;
+  private subscribedUid: string | null = null;
+  private unsubscribeConnections: (() => void) | null = null;
 
   // Strictly in-memory session caches (zero persistent storage; wiped on sign-out / account removal)
   private folderCache = new Map<string, { messages: MailMessageSummary[]; nextPageToken: string | null; cachedAt: number }>();
@@ -210,6 +214,7 @@ class MashMailService {
           this.loadMetaFromCloud();
         }
         if (nextUid) {
+          this.ensureConnectionsSubscription(nextUid);
           void this.hydrateConnectionsFromFirestore();
         }
         this.emitChange();
@@ -232,13 +237,16 @@ class MashMailService {
       }
       this.loadMetaFromCloud();
       if (nextUid) {
+        this.ensureConnectionsSubscription(nextUid);
         void this.hydrateConnectionsFromFirestore();
       }
       this.emitChange();
     });
 
     window.addEventListener('mashos_user_unlocked', () => {
-      if (auth?.currentUser?.uid) {
+      const uid = auth?.currentUser?.uid || null;
+      if (uid) {
+        this.ensureConnectionsSubscription(uid);
         void this.hydrateConnectionsFromFirestore();
       }
     });
@@ -309,9 +317,152 @@ class MashMailService {
     this.lastSavedMetaSignature = '';
     this.hydratedUid = null;
     this.hydratingPromise = null;
+    this.teardownConnectionsSubscription();
     if (this.proactiveRefreshTimer) {
       clearTimeout(this.proactiveRefreshTimer);
       this.proactiveRefreshTimer = null;
+    }
+  }
+
+  private teardownConnectionsSubscription() {
+    if (this.unsubscribeConnections) {
+      try {
+        this.unsubscribeConnections();
+      } catch { /* ignore */ }
+      this.unsubscribeConnections = null;
+    }
+    this.subscribedUid = null;
+  }
+
+  private ensureConnectionsSubscription(uid: string) {
+    if (!uid || isVmSandboxMode()) return;
+    if (this.subscribedUid === uid && this.unsubscribeConnections) return;
+    this.teardownConnectionsSubscription();
+    this.subscribedUid = uid;
+    this.unsubscribeConnections = subscribeGoogleConnectionsFromFirestore(
+      uid,
+      ({ connections, removedAccountIds, isInitial }) => {
+        if (auth?.currentUser?.uid !== uid) return;
+        this.applyRemoteConnectionsSnapshot(connections, removedAccountIds, isInitial);
+      }
+    );
+  }
+
+  private applyRemoteConnectionsSnapshot(
+    connections: PersistedGoogleConnection[],
+    removedAccountIds: string[],
+    isInitial: boolean
+  ) {
+    const now = Date.now();
+    let changed = false;
+    let shouldRefreshMailbox = false;
+
+    if (!isInitial && removedAccountIds.length > 0) {
+      const removedSet = new Set(removedAccountIds);
+      for (const acc of this.accounts) {
+        if (removedSet.has(acc.id)) {
+          this.invalidateAccountCaches(acc.id);
+          if (acc.provider === 'gmail') clearGmailToken(acc.email);
+          delete this.signatureByAccount[acc.id];
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.accounts = this.accounts.filter((a) => !removedSet.has(a.id));
+        if (removedSet.has(this.activeAccountId)) {
+          this.activeAccountId = this.accounts[0]?.id || '';
+          this.messages = [];
+          this.nextPageToken = null;
+          this.labels = [];
+          this.selectedThread = null;
+          this.selectedMessageId = null;
+          this.selectedDraftId = null;
+          this.selectedIds.clear();
+          this.draftCount = 0;
+          const next = this.getActiveAccount();
+          this.needsReconnect = Boolean(next && !next.connectedInSession);
+          this.restoringSession = false;
+          this.error = null;
+          if (next?.connectedInSession) shouldRefreshMailbox = true;
+        }
+      }
+    }
+
+    for (const conn of connections) {
+      const existing = this.accounts.find((a) => a.id === conn.accountId);
+      const cached = getCachedGmailEntry(conn.email);
+      let hasValidToken = Boolean(cached);
+
+      // Adopt a fresher encrypted token pushed by another device automatically
+      if (
+        conn.tokenDecrypted &&
+        conn.accessToken &&
+        conn.expiresAt > now + 30_000 &&
+        (!cached || conn.expiresAt > cached.expiresAt + 10_000)
+      ) {
+        const stored = storeGmailTokenAt(conn.email, conn.accessToken, conn.expiresAt, conn.scope);
+        if (stored) {
+          hasValidToken = true;
+          changed = true;
+        }
+      }
+
+      const merged: MailAccount = {
+        id: conn.accountId,
+        provider: conn.provider,
+        email: conn.email,
+        displayName: conn.displayName || existing?.displayName || conn.email.split('@')[0],
+        picture: conn.picture || existing?.picture || '',
+        historyId: existing?.historyId || conn.historyId || '',
+        lastSyncedAt: Math.max(existing?.lastSyncedAt || 0, conn.lastSyncedAt || 0) || undefined,
+        messagesTotal: conn.messagesTotal ?? existing?.messagesTotal,
+        threadsTotal: conn.threadsTotal ?? existing?.threadsTotal,
+        connectedInSession: hasValidToken,
+        needsReconnect: !hasValidToken
+      };
+
+      if (existing) {
+        if (
+          existing.connectedInSession !== merged.connectedInSession ||
+          existing.displayName !== merged.displayName ||
+          existing.picture !== merged.picture ||
+          existing.historyId !== merged.historyId
+        ) {
+          changed = true;
+        }
+        const idx = this.accounts.indexOf(existing);
+        this.accounts[idx] = merged;
+      } else {
+        this.accounts.push(merged);
+        changed = true;
+      }
+
+      if (!this.activeAccountId) {
+        this.activeAccountId = merged.id;
+        changed = true;
+      }
+
+      if (merged.id === this.activeAccountId && hasValidToken) {
+        this.needsReconnect = false;
+        this.restoringSession = false;
+        if (this.error && /session.*expired|reconnect/i.test(this.error)) {
+          this.error = null;
+        }
+        if (merged.lastSyncedAt) {
+          this.lastSyncedAt = Math.max(this.lastSyncedAt, merged.lastSyncedAt);
+        }
+        this.scheduleProactiveRefresh();
+        if (this.messages.length === 0) {
+          shouldRefreshMailbox = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.emitChange();
+    }
+    if (shouldRefreshMailbox && !this.syncing && !this.loadingList) {
+      void this.refreshMailbox(true);
     }
   }
 
@@ -482,6 +633,7 @@ class MashMailService {
     if (!force && this.hydratedUid === uid) {
       return;
     }
+    this.ensureConnectionsSubscription(uid);
     if (this.hydratingPromise) {
       await this.hydratingPromise;
       return;
@@ -586,9 +738,7 @@ class MashMailService {
                 this.restoringSession = false;
                 this.needsReconnect = true;
               }
-              void updateGoogleConnectionMetaInFirestore('gmail', acc.email, {
-                needsUserAction: true
-              }).catch(() => {});
+              // Keep needsReconnect local to this browser so another device's active session stays intact.
             }
             this.emitChange();
           }
@@ -817,6 +967,18 @@ class MashMailService {
       if (refreshed) token = refreshed.accessToken;
     }
 
+    if (!token) {
+      // Check Firestore once in case another device just refreshed the token
+      try {
+        const persisted = await loadGoogleConnectionsFromFirestore();
+        const match = persisted.find((c) => c.accountId === account.id);
+        if (match?.tokenDecrypted && match.accessToken && match.expiresAt > Date.now() + 30_000) {
+          const restored = storeGmailTokenAt(match.email, match.accessToken, match.expiresAt, match.scope);
+          if (restored) token = restored.accessToken;
+        }
+      } catch { /* ignore */ }
+    }
+
     if (!token && allowSilentRefresh) {
       const refreshed = await refreshGmailTokenSilently(account.email, { ignoreCooldown: true });
       if (refreshed) token = refreshed.accessToken;
@@ -951,8 +1113,8 @@ class MashMailService {
       this.restoringSession = false;
       this.lastSyncedAt = now;
 
-      await saveGoogleConnectionToFirestore({
-        provider: 'gmail',
+      const connectionPayload = {
+        provider: 'gmail' as const,
         email,
         displayName: account.displayName,
         picture: account.picture,
@@ -964,9 +1126,29 @@ class MashMailService {
         messagesTotal: account.messagesTotal,
         threadsTotal: account.threadsTotal,
         needsUserAction: false
-      }).catch((err) => {
-        console.warn('Unable to persist Google connection to Firestore:', err);
-      });
+      };
+
+      let savedToCloud = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await saveGoogleConnectionToFirestore(connectionPayload);
+          savedToCloud = true;
+          break;
+        } catch (saveErr) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 800));
+          } else {
+            console.warn('Unable to persist Google connection to Firestore:', saveErr);
+          }
+        }
+      }
+      if (!savedToCloud) {
+        this.syncNotice = 'Connected in this tab, but cloud sync to your MashOS account did not finish yet. Check your connection and try again to sync across devices.';
+      }
+
+      if (auth?.currentUser?.uid) {
+        this.ensureConnectionsSubscription(auth.currentUser.uid);
+      }
 
       this.saveMetaToCloud(true);
       this.scheduleProactiveRefresh();
@@ -1258,9 +1440,6 @@ class MashMailService {
         account.connectedInSession = false;
         account.needsReconnect = true;
         this.needsReconnect = true;
-        void updateGoogleConnectionMetaInFirestore('gmail', account.email, {
-          needsUserAction: true
-        }).catch(() => {});
         this.emitChange();
       }
       return;

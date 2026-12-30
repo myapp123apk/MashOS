@@ -1406,19 +1406,19 @@ export const racer3DApp: AppDefinition = {
             this.keys = { up: false, down: false, left: false, right: false, nitro: false };
             return;
           }
-          const active = document.activeElement as HTMLElement | null;
-          if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+          const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
             return;
           }
           this.resumeAudio();
           const k = e.key.toLowerCase();
-          if (k === 'w' || k === 'arrowup') this.keys.up = true;
-          if (k === 's' || k === 'arrowdown') this.keys.down = true;
-          if (k === 'a' || k === 'arrowleft') this.keys.left = true;
-          if (k === 'd' || k === 'arrowright') this.keys.right = true;
-          if (k === ' ' || k === 'shift') this.keys.nitro = true;
-          if (k === 'c') this.toggleCamera();
-          if (k === 'r' && this.isGameOver) this.restart();
+          if (k === 'w' || k === 'arrowup' || e.code === 'ArrowUp' || e.code === 'KeyW') this.keys.up = true;
+          if (k === 's' || k === 'arrowdown' || e.code === 'ArrowDown' || e.code === 'KeyS') this.keys.down = true;
+          if (k === 'a' || k === 'arrowleft' || e.code === 'ArrowLeft' || e.code === 'KeyA') this.keys.left = true;
+          if (k === 'd' || k === 'arrowright' || e.code === 'ArrowRight' || e.code === 'KeyD') this.keys.right = true;
+          if (k === ' ' || k === 'shift' || e.code === 'Space') this.keys.nitro = true;
+          if (k === 'c' || e.code === 'KeyC') this.toggleCamera();
+          if ((k === 'r' || e.code === 'KeyR') && this.isGameOver) this.restart();
         };
 
         this.keyUpHandler = (e: KeyboardEvent) => {

@@ -33,22 +33,93 @@
     </script>
     <title>MashOS – Browser-Based Desktop Environment</title>
     <meta name="description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
-    <meta name="keywords" content="MashOS, browser-based desktop, virtual operating system, cloud desktop, web OS, ATLAS AI, productivity suite, virtual filesystem" />
+    <meta name="keywords" content="MashOS, browser-based desktop, virtual operating system, cloud desktop, web OS, ATLAS AI, productivity suite, virtual filesystem, Darsh Mulgaonkar" />
+    <meta name="author" content="Darsh Mulgaonkar" />
+    <meta name="creator" content="Darsh Mulgaonkar" />
+    <meta name="publisher" content="Darsh Mulgaonkar" />
     <link rel="canonical" href="https://mash-os.ai.studio/" />
+    <link rel="author" href="/humans.txt" />
+    <link rel="alternate" type="text/plain" title="LLMs.txt" href="/llms.txt" />
+    <meta property="og:site_name" content="MashOS" />
     <meta property="og:title" content="MashOS – Browser-Based Desktop Environment" />
     <meta property="og:description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://mash-os.ai.studio/" />
+    <meta property="article:author" content="Darsh Mulgaonkar" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="MashOS – Browser-Based Desktop Environment" />
     <meta name="twitter:description" content="MashOS is an advanced browser-based desktop environment featuring ATLAS AI intelligence, robust productivity tools, virtual filesystem, and secure cloud integration." />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="twitter:creator" content="Darsh Mulgaonkar" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Person",
+            "@id": "https://mash-os.ai.studio/#creator",
+            "name": "Darsh Mulgaonkar",
+            "email": "mailto:mashosweb@gmail.com",
+            "url": "https://mash-os.ai.studio/"
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://mash-os.ai.studio/#website",
+            "name": "MashOS",
+            "url": "https://mash-os.ai.studio/",
+            "author": { "@id": "https://mash-os.ai.studio/#creator" },
+            "creator": { "@id": "https://mash-os.ai.studio/#creator" },
+            "publisher": { "@id": "https://mash-os.ai.studio/#creator" }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://mash-os.ai.studio/#app",
+            "name": "MashOS v1.8.0",
+            "url": "https://mash-os.ai.studio/",
+            "applicationCategory": "OperatingSystem",
+            "operatingSystem": "All",
+            "description": "Cloud-based browser desktop environment featuring ATLAS AI intelligence, virtual filesystem, MashScript scripting platform, productivity suite, Google Workspace integrations, and 3D games.",
+            "author": { "@id": "https://mash-os.ai.studio/#creator" },
+            "creator": { "@id": "https://mash-os.ai.studio/#creator" },
+            "publisher": { "@id": "https://mash-os.ai.studio/#creator" },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          }
+        ]
+      }
+    </script>
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#090d16" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="MashOS" />
+    <script>
+      (function () {
+        window.__mashDeferredInstallPrompt = null;
+        window.__mashPwaInstalled = false;
+
+        window.addEventListener('beforeinstallprompt', function (event) {
+          event.preventDefault();
+          window.__mashDeferredInstallPrompt = event;
+          window.dispatchEvent(new CustomEvent('mashos_pwa_install_available'));
+        });
+
+        window.addEventListener('appinstalled', function () {
+          window.__mashDeferredInstallPrompt = null;
+          window.__mashPwaInstalled = true;
+          window.dispatchEvent(new CustomEvent('mashos_pwa_installed'));
+        });
+
+        if ('serviceWorker' in navigator && !window.__TAURI__) {
+          navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {});
+        }
+      })();
+    </script>
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>

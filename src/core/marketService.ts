@@ -143,6 +143,14 @@ export interface MarketAppEntry {
 export const MARKET_CHANGED_EVENT = 'mashos_market_changed';
 const MARKET_CLOUD_APP_ID = 'market_installed';
 const MARKET_RATINGS_CLOUD_APP_ID = 'market_ratings';
+const MARKET_LOCAL_KEY_PREFIX = 'mashos_market_installed_v1_';
+
+interface LocalMarketBackup {
+  installedIds: string[];
+  removedIds: string[];
+  updatedAt: number;
+  dirty: boolean;
+}
 
 export const MARKET_CATALOG: MarketAppEntry[] = [
   {
@@ -639,6 +647,10 @@ const MARKET_ID_SET = new Set(MARKET_CATALOG.map((a) => a.id));
 
 export class MarketService {
   private installedIds: Set<string> = new Set();
+  private removedIds: Set<string> = new Set();
+  private localUpdatedAt = 0;
+  private localDirty = false;
+  private activeScopeKey = 'guest';
   private ratings: Map<string, number> = new Map();
   private initialized = false;
   private listenersBound = false;
@@ -711,6 +723,91 @@ export class MarketService {
     return id;
   }
 
+  private getScopeKey(): string {
+    const uid = userCloudSync.getUid();
+    return uid ? `u_${uid}` : 'guest';
+  }
+
+  private readLocalBackup(scopeKey: string): LocalMarketBackup | null {
+    if (isVmSandboxMode() || typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(`${MARKET_LOCAL_KEY_PREFIX}${scopeKey}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const installedIds = Array.isArray(parsed.installedIds)
+        ? parsed.installedIds.filter((id: any) => typeof id === 'string' && MARKET_ID_SET.has(id))
+        : [];
+      const removedIds = Array.isArray(parsed.removedIds)
+        ? parsed.removedIds.filter((id: any) => typeof id === 'string' && MARKET_ID_SET.has(id))
+        : [];
+      return {
+        installedIds,
+        removedIds,
+        updatedAt: Number(parsed.updatedAt || 0),
+        dirty: Boolean(parsed.dirty)
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeLocalBackup(scopeKey = this.activeScopeKey) {
+    if (isVmSandboxMode() || typeof window === 'undefined') return;
+    try {
+      const payload: LocalMarketBackup = {
+        installedIds: Array.from(this.installedIds),
+        removedIds: Array.from(this.removedIds),
+        updatedAt: this.localUpdatedAt,
+        dirty: this.localDirty
+      };
+      localStorage.setItem(`${MARKET_LOCAL_KEY_PREFIX}${scopeKey}`, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private mergeRemoteInstalled(remoteIdsRaw: any[], remoteUpdatedAt: number): boolean {
+    const remoteSet = new Set(
+      remoteIdsRaw.filter((id: any) => typeof id === 'string' && MARKET_ID_SET.has(id))
+    );
+    const localIds = new Set(this.installedIds);
+    let needsCloudPush = false;
+
+    if (this.localDirty || this.localUpdatedAt > remoteUpdatedAt) {
+      // Keep local installs/uninstalls and also absorb any remote app not explicitly removed locally
+      const merged = new Set(localIds);
+      for (const id of remoteSet) {
+        if (!this.removedIds.has(id)) {
+          merged.add(id);
+        }
+      }
+      this.installedIds = merged;
+      needsCloudPush = true;
+    } else if (remoteSet.size === 0 && localIds.size > 0 && remoteUpdatedAt === 0) {
+      // Guard against an empty/uninitialized cloud response wiping existing local downloads
+      needsCloudPush = true;
+    } else {
+      // Remote is genuinely newer or equal — adopt it, keeping nothing explicitly removed locally
+      const merged = new Set(remoteSet);
+      for (const id of this.removedIds) {
+        if (merged.has(id) && remoteUpdatedAt <= this.localUpdatedAt) {
+          merged.delete(id);
+          needsCloudPush = true;
+        }
+      }
+      this.installedIds = merged;
+      if (remoteUpdatedAt > this.localUpdatedAt) {
+        this.localUpdatedAt = remoteUpdatedAt;
+        this.removedIds.clear();
+      }
+      this.localDirty = needsCloudPush;
+    }
+
+    this.writeLocalBackup(this.activeScopeKey);
+    return needsCloudPush;
+  }
+
   public init() {
     appChangeTracker.init();
     this.loadFromCache();
@@ -720,8 +817,16 @@ export class MarketService {
       window.addEventListener(CLOUD_APP_STATE_EVENT, (ev: Event) => {
         const detail = (ev as CustomEvent)?.detail;
         if (detail?.appId === MARKET_CLOUD_APP_ID) {
+          const scopeKey = this.getScopeKey();
+          if (scopeKey !== this.activeScopeKey) {
+            this.loadFromCache();
+          }
           const ids = Array.isArray(detail?.data?.installedIds) ? detail.data.installedIds : [];
-          this.installedIds = new Set(ids.filter((id: any) => typeof id === 'string' && MARKET_ID_SET.has(id)));
+          const remoteUpdatedAt = userCloudSync.getAppStateUpdatedAt(MARKET_CLOUD_APP_ID);
+          const needsPush = this.mergeRemoteInstalled(ids, remoteUpdatedAt);
+          if (needsPush && userCloudSync.getUid()) {
+            this.pushToCloudOnly();
+          }
           this.syncSystemVisibility();
         } else if (detail?.appId === MARKET_RATINGS_CLOUD_APP_ID) {
           this.loadRatingsFromCache();
@@ -731,7 +836,30 @@ export class MarketService {
         }
       });
       window.addEventListener('mashos_user_changed', () => {
+        const prevScope = this.activeScopeKey;
+        const prevIds = new Set(this.installedIds);
+        const nextScope = this.getScopeKey();
         this.loadFromCache();
+        // If user just signed in from guest after installing apps, carry those installs into their account
+        if (prevScope === 'guest' && nextScope !== 'guest' && prevIds.size > 0) {
+          let added = false;
+          for (const id of prevIds) {
+            if (!this.installedIds.has(id) && !this.removedIds.has(id)) {
+              this.installedIds.add(id);
+              added = true;
+            }
+          }
+          if (added) {
+            this.localUpdatedAt = Date.now();
+            this.localDirty = true;
+            this.writeLocalBackup(nextScope);
+            this.pushToCloudOnly();
+          }
+        }
+        // If this UID has pending local installs, push them immediately now that auth is active
+        if (nextScope !== 'guest' && this.localDirty) {
+          this.pushToCloudOnly();
+        }
         this.syncSystemVisibility();
       });
     }
@@ -741,14 +869,45 @@ export class MarketService {
   private loadFromCache() {
     if (isVmSandboxMode()) {
       this.installedIds = new Set();
+      this.removedIds = new Set();
+      this.localUpdatedAt = 0;
+      this.localDirty = false;
       this.ratings.clear();
       return;
     }
-    const state = userCloudSync.getAppState<{ installedIds?: string[] }>(MARKET_CLOUD_APP_ID, {
-      installedIds: []
-    });
-    const list = Array.isArray(state?.installedIds) ? state.installedIds : [];
-    this.installedIds = new Set(list.filter((id) => typeof id === 'string' && MARKET_ID_SET.has(id)));
+    const nextScope = this.getScopeKey();
+    const isScopeSwitch = nextScope !== this.activeScopeKey;
+    const prevInstalled = new Set(this.installedIds);
+    this.activeScopeKey = nextScope;
+
+    const backup = this.readLocalBackup(nextScope);
+    if (backup) {
+      this.installedIds = new Set(backup.installedIds);
+      this.removedIds = new Set(backup.removedIds);
+      this.localUpdatedAt = backup.updatedAt;
+      this.localDirty = backup.dirty;
+    } else if (!isScopeSwitch && prevInstalled.size > 0) {
+      // Keep current in-memory installed apps until cloud confirms otherwise
+      this.installedIds = prevInstalled;
+    } else {
+      this.installedIds = new Set();
+      this.removedIds = new Set();
+      this.localUpdatedAt = 0;
+      this.localDirty = false;
+    }
+
+    // Only apply cloud cache once it has actually been loaded for this session
+    if (userCloudSync.hasLoadedApp(MARKET_CLOUD_APP_ID)) {
+      const state = userCloudSync.getAppState<{ installedIds?: string[] }>(MARKET_CLOUD_APP_ID, {
+        installedIds: []
+      });
+      const list = Array.isArray(state?.installedIds) ? state.installedIds : [];
+      const remoteUpdatedAt = userCloudSync.getAppStateUpdatedAt(MARKET_CLOUD_APP_ID);
+      const needsPush = this.mergeRemoteInstalled(list, remoteUpdatedAt);
+      if (needsPush && userCloudSync.getUid()) {
+        this.pushToCloudOnly();
+      }
+    }
     this.loadRatingsFromCache();
   }
 
@@ -767,8 +926,23 @@ export class MarketService {
     }
   }
 
+  private pushToCloudOnly() {
+    if (isVmSandboxMode() || !userCloudSync.getUid()) return;
+    userCloudSync.setAppState(
+      MARKET_CLOUD_APP_ID,
+      { installedIds: Array.from(this.installedIds) },
+      true
+    );
+    this.localDirty = false;
+    this.writeLocalBackup(this.activeScopeKey);
+  }
+
   private persist() {
     if (isVmSandboxMode()) return;
+    this.activeScopeKey = this.getScopeKey();
+    this.localUpdatedAt = Date.now();
+    this.localDirty = !userCloudSync.getUid();
+    this.writeLocalBackup(this.activeScopeKey);
     userCloudSync.setAppState(
       MARKET_CLOUD_APP_ID,
       { installedIds: Array.from(this.installedIds) },
@@ -857,6 +1031,7 @@ export class MarketService {
     await new Promise((resolve) => setTimeout(resolve, 650));
 
     this.installingIds.delete(id);
+    this.removedIds.delete(id);
     this.installedIds.add(id);
     appChangeTracker.onInstall(id);
     this.persist();
@@ -876,6 +1051,7 @@ export class MarketService {
     if (!entry || !this.installedIds.has(id)) return false;
 
     this.installedIds.delete(id);
+    this.removedIds.add(id);
     this.persist();
     this.syncSystemVisibility();
 

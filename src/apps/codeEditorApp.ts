@@ -15,6 +15,8 @@ import { launchMashScriptWindow } from './mashScriptApp.ts';
 import { mountMashProfilerPanel } from '../core/mashscript/profilerUi.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, refreshIcons } from '../core/utils.ts';
+import { buildSandboxedPreviewDoc, canPreviewLanguage, INTERACTIVE_PREVIEW_SANDBOX, isPythonLanguage } from './ai/aiShared.ts';
+import { mountPythonPreviewPanel, type PythonPreviewHandle } from './ai/pythonPreviewPanel.ts';
 
 export interface EditorTab {
   id: string;
@@ -206,7 +208,7 @@ export const codeEditorApp: AppDefinition = {
 
               <!-- HTML Live Frame (Shown for HTML files) -->
               <div class="hidden w-1/2 border-l border-slate-800 bg-white" id="code-test-html-pane">
-                <iframe id="code-test-iframe" class="w-full h-full border-none" sandbox="allow-scripts allow-modals"></iframe>
+                <iframe id="code-test-iframe" class="w-full h-full border-none" sandbox="${INTERACTIVE_PREVIEW_SANDBOX}" allow="fullscreen; pointer-lock"></iframe>
               </div>
             </div>
           </div>
@@ -253,6 +255,7 @@ export const codeEditorApp: AppDefinition = {
       _activeMashCanvasHost: null as HTMLElement | null,
       _activeMashSourceKey: '' as string,
       _activeProfilerCleanup: null as (() => void) | null,
+      _activePythonPreviewHandle: null as PythonPreviewHandle | null,
 
       async init() {
         if ((window as any).MashCodePending) {
@@ -1467,6 +1470,10 @@ if __name__ == '__main__':
           this._activeProfilerCleanup();
           this._activeProfilerCleanup = null;
         }
+        if (this._activePythonPreviewHandle) {
+          this._activePythonPreviewHandle.dispose();
+          this._activePythonPreviewHandle = null;
+        }
 
         const isMash = tab.language === 'mashscript' || tab.name.toLowerCase().endsWith('.msh');
         if (!isMash) {
@@ -1596,12 +1603,53 @@ if __name__ == '__main__':
           return;
         }
 
-        pane.className = 'w-1/2 bg-slate-950 p-4 border-l border-slate-800 overflow-y-auto select-text prose prose-invert max-w-none text-xs';
-        if (tab.language === 'markdown' || tab.name.endsWith('.md') || tab.name.endsWith('.txt')) {
+        const lowerName = tab.name.toLowerCase();
+        const extLang = lowerName.includes('.') ? lowerName.split('.').pop() || '' : '';
+        const isPy = isPythonLanguage(tab.language) || isPythonLanguage(extLang);
+        const previewLang = !isPy && (canPreviewLanguage(tab.language) ? tab.language : (canPreviewLanguage(extLang) ? extLang : ''));
+
+        if (tab.language === 'markdown' || lowerName.endsWith('.md') || lowerName.endsWith('.txt')) {
+          pane.className = 'w-1/2 bg-slate-950 p-4 border-l border-slate-800 overflow-y-auto select-text prose prose-invert max-w-none text-xs';
           pane.innerHTML = parseMarkdownToHTML(tab.content);
-        } else if (tab.language === 'html' || tab.name.endsWith('.html')) {
-          pane.innerHTML = `<iframe sandbox="allow-scripts" srcdoc="${escapeHTML(tab.content)}" class="w-full h-full bg-white rounded border border-slate-700"></iframe>`;
+        } else if (isPy) {
+          pane.className = 'w-1/2 bg-slate-950 border-l border-slate-800 overflow-hidden flex flex-col';
+          this._activePythonPreviewHandle = mountPythonPreviewPanel(
+            pane,
+            () => this.getActiveTab()?.content || '',
+            {
+              title: `${tab.name} · Python 3.12`,
+              autoWarmup: true,
+              onLog: (level, text) => this.addLog(level, text)
+            }
+          );
+        } else if (previewLang) {
+          pane.className = 'w-1/2 bg-slate-950 border-l border-slate-800 overflow-hidden flex flex-col';
+          pane.innerHTML = '';
+
+          const bar = document.createElement('div');
+          bar.className = 'h-9 shrink-0 px-3 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-300 bg-slate-900/70';
+          const lbl = document.createElement('span');
+          lbl.textContent = `Interactive ${previewLang.toUpperCase()} Preview`;
+          const reloadBtn = document.createElement('button');
+          reloadBtn.type = 'button';
+          reloadBtn.className = 'px-2.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-medium cursor-pointer';
+          reloadBtn.textContent = 'Reload';
+          bar.appendChild(lbl);
+          bar.appendChild(reloadBtn);
+
+          const frame = document.createElement('iframe');
+          frame.setAttribute('sandbox', INTERACTIVE_PREVIEW_SANDBOX);
+          frame.setAttribute('allow', 'fullscreen; pointer-lock');
+          frame.className = 'flex-1 w-full h-full bg-white border-0';
+          frame.srcdoc = buildSandboxedPreviewDoc(tab.content, previewLang);
+          reloadBtn.addEventListener('click', () => {
+            frame.srcdoc = buildSandboxedPreviewDoc(tab.content, previewLang);
+          });
+
+          pane.appendChild(bar);
+          pane.appendChild(frame);
         } else {
+          pane.className = 'w-1/2 bg-slate-950 p-4 border-l border-slate-800 overflow-y-auto select-text prose prose-invert max-w-none text-xs';
           pane.innerHTML = `<pre class="text-emerald-300 font-mono text-[11px]">${escapeHTML(tab.content)}</pre>`;
         }
       }
@@ -1614,6 +1662,10 @@ if __name__ == '__main__':
     terminateAllPythonWorkers();
     const ctrl = (window as any).MashCodeCtrl;
     ctrl?.disposeMashRuntime?.();
+    if (ctrl?._activePythonPreviewHandle) {
+      ctrl._activePythonPreviewHandle.dispose();
+      ctrl._activePythonPreviewHandle = null;
+    }
     if (ctrl?._activeWorkerTimer) {
       clearTimeout(ctrl._activeWorkerTimer);
       ctrl._activeWorkerTimer = null;

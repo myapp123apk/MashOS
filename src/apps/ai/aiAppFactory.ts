@@ -7,6 +7,9 @@ import {
   fetchProviderModels,
   getExtensionForLanguage,
   groupChatsByDate,
+  INTERACTIVE_PREVIEW_SANDBOX,
+  isMashScriptLanguage,
+  isPythonLanguage,
   renderSafeMarkdown,
   streamOpenRouterChat,
   uid,
@@ -18,6 +21,8 @@ import {
   type AISettings,
   type CodeBlock
 } from './aiShared.ts';
+import { mountPythonPreviewPanel, type PythonPreviewHandle } from './pythonPreviewPanel.ts';
+import { mountMashScriptInto, type MashScriptSession } from '../../core/mashScriptEngine.ts';
 
 interface AppRuntimeState {
   chats: AIChat[];
@@ -320,9 +325,12 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
           </div>
           <div class="mai-canvas-tabs">
             <button type="button" class="mai-canvas-tab${state.canvasTab === 'code' ? ' is-active' : ''}" onclick="window.${ctrlName}.setCanvasTab('code')">Code</button>
-            <button type="button" class="mai-canvas-tab${state.canvasTab === 'preview' ? ' is-active' : ''}"${previewable ? '' : ' disabled title="Preview available for HTML and SVG"'} onclick="window.${ctrlName}.setCanvasTab('preview')">Preview</button>
+            <button type="button" class="mai-canvas-tab${state.canvasTab === 'preview' ? ' is-active' : ''}"${previewable ? '' : ' disabled title="Preview available for HTML, SVG, CSS, JS, JSX, TSX, Python, and MashScript"'} onclick="window.${ctrlName}.setCanvasTab('preview')">Preview</button>
           </div>
           <div class="mai-canvas-btns">
+            ${state.canvasTab === 'preview' && previewable
+              ? `<button type="button" class="mai-icon-btn" title="Reload interactive preview" onclick="window.${ctrlName}.reloadCanvasPreview()"><i data-lucide="refresh-cw" class="w-4 h-4"></i></button>`
+              : ''}
             <button type="button" class="mai-icon-btn" title="Copy code" onclick="window.${ctrlName}.copyCanvas()"><i data-lucide="copy" class="w-4 h-4"></i></button>
             <button type="button" class="mai-icon-btn" title="Download file" onclick="window.${ctrlName}.downloadCanvas()"><i data-lucide="download" class="w-4 h-4"></i></button>
             <button type="button" class="mai-icon-btn" title="Close ${escapeHTML(skin.canvasLabel)}" onclick="window.${ctrlName}.closeCanvas()"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -331,7 +339,11 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
 
         <div class="mai-canvas-body">
           ${state.canvasTab === 'preview' && previewable
-            ? `<iframe id="mai-${skin.id}-preview-frame" class="mai-preview-frame" sandbox="allow-scripts" title="${escapeHTML(skin.canvasLabel)} preview"></iframe>`
+            ? (isMashScriptLanguage(state.canvasLang)
+                ? `<div id="mai-${skin.id}-mash-preview" class="mai-preview-frame" style="background:#0b1120;overflow:auto;"></div>`
+                : isPythonLanguage(state.canvasLang)
+                  ? `<div id="mai-${skin.id}-python-preview" class="mai-preview-frame" style="background:#020617;overflow:hidden;"></div>`
+                  : `<iframe id="mai-${skin.id}-preview-frame" class="mai-preview-frame" sandbox="${INTERACTIVE_PREVIEW_SANDBOX}" allow="fullscreen; pointer-lock" title="${escapeHTML(skin.canvasLabel)} interactive preview"></iframe>`)
             : `<textarea id="mai-${skin.id}-canvas-editor" class="mai-canvas-editor" spellcheck="false" oninput="window.${ctrlName}.updateCanvasCode(this.value)">${escapeHTML(state.canvasCode)}</textarea>`}
         </div>
 
@@ -469,8 +481,50 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
     return '';
   };
 
+  let activeMashSession: MashScriptSession | null = null;
+  let activePythonPreview: PythonPreviewHandle | null = null;
+  const disposeActiveMashPreview = () => {
+    if (activeMashSession) {
+      try { activeMashSession.dispose(); } catch { /* ignore */ }
+      activeMashSession = null;
+    }
+  };
+  const disposeActivePythonPreview = () => {
+    if (activePythonPreview) {
+      try { activePythonPreview.dispose(); } catch { /* ignore */ }
+      activePythonPreview = null;
+    }
+  };
+
   const syncPreviewIframe = () => {
-    if (!state.canvasOpen || state.canvasTab !== 'preview' || !canPreviewLanguage(state.canvasLang)) return;
+    if (!state.canvasOpen || state.canvasTab !== 'preview' || !canPreviewLanguage(state.canvasLang)) {
+      disposeActiveMashPreview();
+      disposeActivePythonPreview();
+      return;
+    }
+    if (isMashScriptLanguage(state.canvasLang)) {
+      disposeActivePythonPreview();
+      const host = el('mash-preview');
+      if (!host) return;
+      disposeActiveMashPreview();
+      host.innerHTML = '';
+      const { session } = mountMashScriptInto(host, state.canvasCode);
+      activeMashSession = session;
+      return;
+    }
+    if (isPythonLanguage(state.canvasLang)) {
+      disposeActiveMashPreview();
+      const host = el('python-preview');
+      if (!host) return;
+      disposeActivePythonPreview();
+      activePythonPreview = mountPythonPreviewPanel(host, () => state.canvasCode, {
+        title: state.canvasTitle || 'Python 3.12 Sandbox',
+        autoWarmup: true
+      });
+      return;
+    }
+    disposeActiveMashPreview();
+    disposeActivePythonPreview();
     const frame = el('preview-frame') as HTMLIFrameElement | null;
     if (frame) {
       frame.srcdoc = buildSandboxedPreviewDoc(state.canvasCode, state.canvasLang);
@@ -1024,9 +1078,19 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
     },
 
     closeCanvas() {
+      disposeActiveMashPreview();
+      disposeActivePythonPreview();
       state.canvasOpen = false;
       state.canvasMode = false;
       renderAll(true);
+    },
+
+    reloadCanvasPreview() {
+      if (isPythonLanguage(state.canvasLang) && activePythonPreview) {
+        void activePythonPreview.run('auto');
+        return;
+      }
+      syncPreviewIframe();
     },
 
     setCanvasTab(tab: 'code' | 'preview') {
@@ -1181,6 +1245,8 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
     },
 
     onClose() {
+      disposeActiveMashPreview();
+      disposeActivePythonPreview();
       ctrl.stop();
     }
   };

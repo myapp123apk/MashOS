@@ -1,0 +1,14 @@
+/* TEAM */
+Author: Darsh Mulgaonkar
+Creator: Darsh Mulgaonkar
+Lead Developer: Darsh Mulgaonkar
+Contact: mashosweb@gmail.com
+Site: https://mash-os.ai.studio/
+
+/* SITE */
+Name: MashOS v1.8.0
+Edition: 2026 Edition (Stable Release)
+Last update: 2026/12/30
+Language: English
+Standards: HTML5, CSS3, TypeScript, WebGL, PWA
+Software: Vite, Tailwind CSS, Node.js, Express, Firebase, Three.js, CodeMirror 6

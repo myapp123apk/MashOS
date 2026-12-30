@@ -41,6 +41,7 @@ const PYODIDE_CDN_SOURCES = [
 const PYTHON_HARNESS_CODE = `
 import ast
 import builtins
+import inspect
 import io
 import json
 import sys
@@ -64,7 +65,7 @@ def __mash_run(code_str, mode, stdin_str=''):
             stdin_idx[0] += 1
             stdout_buf.write(val + '\\n')
             return val
-        raise EOFError('input() called with no remaining stdin lines. Provide input values in Code Studio or avoid interactive input().')
+        raise EOFError('input() called with no remaining stdin lines. Enter values in the stdin box (one per line) and run again.')
 
     try:
         ast.parse(code_str, filename='script.py', mode='exec')
@@ -236,12 +237,37 @@ def __mash_run(code_str, mode, stdin_str=''):
 
         unittest_classes = []
         for k, v in list(user_mod.__dict__.items()):
-            if isinstance(v, type) and issubclass(v, unittest.TestCase) and v is not unittest.TestCase:
+            if (
+                isinstance(v, type)
+                and issubclass(v, unittest.TestCase)
+                and v is not unittest.TestCase
+                and getattr(v, '__module__', None) == user_mod.__name__
+            ):
                 unittest_classes.append(v)
 
         test_functions = []
         for k, v in list(user_mod.__dict__.items()):
-            if callable(v) and k.startswith('test') and not isinstance(v, type):
+            if (
+                callable(v)
+                and k.startswith('test')
+                and not isinstance(v, type)
+                and getattr(v, '__module__', None) == user_mod.__name__
+            ):
+                try:
+                    sig = inspect.signature(v)
+                    has_required = any(
+                        p.default is inspect.Parameter.empty
+                        and p.kind in (
+                            inspect.Parameter.POSITIONAL_ONLY,
+                            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                            inspect.Parameter.KEYWORD_ONLY
+                        )
+                        for p in sig.parameters.values()
+                    )
+                    if has_required:
+                        continue
+                except (TypeError, ValueError):
+                    pass
                 test_functions.append((k, v))
 
         for name, func in test_functions:
@@ -638,7 +664,12 @@ function executeInWorker<T>(
   return task;
 }
 
-export async function runPythonScript(code: string, timeoutMs = 30000, stdin?: string): Promise<PythonExecResult> {
+export async function runPythonScript(
+  code: string,
+  timeoutMs = 30000,
+  stdin?: string,
+  onReady?: () => void
+): Promise<PythonExecResult> {
   if (typeof code !== 'string' || code.length > 100_000) {
     return {
       success: false,
@@ -648,7 +679,7 @@ export async function runPythonScript(code: string, timeoutMs = 30000, stdin?: s
       durationMs: 0
     };
   }
-  return executeInWorker<PythonExecResult>(code, 'run', timeoutMs, stdin);
+  return executeInWorker<PythonExecResult>(code, 'run', timeoutMs, stdin, onReady);
 }
 
 export async function runPythonTests(

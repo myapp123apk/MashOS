@@ -2,9 +2,9 @@
 
 > MashOS is a cloud-based web operating environment running directly in the browser, featuring a full window manager, real cloud filesystem, AI assistants, MashScript scripting platform, productivity suite, Google Workspace integrations, and 3D games.
 
-## Creator & Contact
+## Author, Creator & Contact
 
-- **Creator & Lead Developer:** Darsh Mulgaonkar (13 years old, 2026)
+- **Author, Creator & Lead Developer:** Darsh Mulgaonkar (13 years old, 2026)
 - **Edition:** MashOS 2026 Edition (Stable Release, v1.8.0)
 - **Contact:** mashosweb@gmail.com (`mailto:mashosweb@gmail.com`)
 - **Primary URL:** https://mash-os.ai.studio/
@@ -79,8 +79,11 @@
 ## Key Resources
 
 - [Application Home](https://mash-os.ai.studio/): Main MashOS web desktop
-- [Web App Manifest (manifest.webmanifest)](/manifest.webmanifest): Primary PWA manifest
-- [Web App Manifest (manifest.json)](/manifest.json): JSON manifest mirror with creator attribution
+- [Web App Manifest (manifest.webmanifest)](/manifest.webmanifest): Primary PWA manifest with author and creator attribution
+- [Web App Manifest (manifest.json)](/manifest.json): JSON manifest mirror with author and creator attribution
+- [Humans Credits](/humans.txt): Author and creator attribution
+- [AI Crawler Metadata](/ai.txt): AI attribution and crawling metadata
+- [Security Contact](/.well-known/security.txt): Public security contact policy
 - [Robots Policy](/robots.txt): Crawler rules
 - [Sitemap](/sitemap.xml): XML sitemap
 - [LLM Summary](/llms.txt): This machine-readable overview

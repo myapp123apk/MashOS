@@ -178,6 +178,8 @@ class AtlasPointerController {
   private keyboardEl: HTMLElement | null = null;
   private keyHighlightTimer: ReturnType<typeof setTimeout> | null = null;
   private keyboardInactivityTimer: ReturnType<typeof setTimeout> | null = null;
+  private heldKeys = new Set<string>();
+  private pressReleaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   public hideKeyboard() {
     if (this.keyboardInactivityTimer) {
@@ -208,8 +210,14 @@ class AtlasPointerController {
     if (this.keyboardInactivityTimer) {
       clearTimeout(this.keyboardInactivityTimer);
     }
+    if (this.heldKeys.size > 0) {
+      this.keyboardInactivityTimer = null;
+      return;
+    }
     this.keyboardInactivityTimer = setTimeout(() => {
-      this.hideKeyboard();
+      if (this.heldKeys.size === 0) {
+        this.hideKeyboard();
+      }
     }, 5000);
   }
 
@@ -357,46 +365,160 @@ class AtlasPointerController {
     this.keyboardEl = kb;
   }
 
-  public highlightKey(key: string) {
-    this.showKeyboard();
-    if (!this.keyboardEl) return;
-    const display = this.keyboardEl.querySelector('#atlas-key-display');
-    if (display) {
-      display.textContent = key === ' ' ? 'Space' : key.length > 8 ? key.slice(0, 7) + '…' : key;
-      display.className = 'px-2 py-0.5 rounded-lg bg-cyan-400 border border-cyan-200 text-[10px] font-mono text-slate-950 font-extrabold min-w-[42px] text-center shadow-[0_0_10px_#22d3ee]';
-    }
+  private normalizeKeySpec(rawKey: string): { key: string; code: string; keyCode: number; label: string; isPrintable: boolean } {
+    const k = String(rawKey ?? '');
+    const lower = k.trim().toLowerCase();
 
-    const cleanK = key.toLowerCase();
+    if (k === ' ' || lower === 'space' || lower === 'spacebar') {
+      return { key: ' ', code: 'Space', keyCode: 32, label: 'Space', isPrintable: true };
+    }
+    const specialMap: Record<string, { key: string; code: string; keyCode: number; label?: string }> = {
+      arrowup: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+      up: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+      arrowdown: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 },
+      down: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 },
+      arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 },
+      left: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 },
+      arrowright: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+      right: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+      enter: { key: 'Enter', code: 'Enter', keyCode: 13 },
+      return: { key: 'Enter', code: 'Enter', keyCode: 13 },
+      escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
+      esc: { key: 'Escape', code: 'Escape', keyCode: 27 },
+      backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
+      tab: { key: 'Tab', code: 'Tab', keyCode: 9 },
+      shift: { key: 'Shift', code: 'ShiftLeft', keyCode: 16 },
+      shiftleft: { key: 'Shift', code: 'ShiftLeft', keyCode: 16 },
+      shiftright: { key: 'Shift', code: 'ShiftRight', keyCode: 16 },
+      control: { key: 'Control', code: 'ControlLeft', keyCode: 17, label: 'Ctrl' },
+      ctrl: { key: 'Control', code: 'ControlLeft', keyCode: 17, label: 'Ctrl' },
+      controlleft: { key: 'Control', code: 'ControlLeft', keyCode: 17, label: 'Ctrl' },
+      controlright: { key: 'Control', code: 'ControlRight', keyCode: 17, label: 'Ctrl' },
+      alt: { key: 'Alt', code: 'AltLeft', keyCode: 18 },
+      altleft: { key: 'Alt', code: 'AltLeft', keyCode: 18 },
+      altright: { key: 'Alt', code: 'AltRight', keyCode: 18 },
+      meta: { key: 'Meta', code: 'MetaLeft', keyCode: 91, label: 'Win' },
+      win: { key: 'Meta', code: 'MetaLeft', keyCode: 91, label: 'Win' },
+      cmd: { key: 'Meta', code: 'MetaLeft', keyCode: 91, label: 'Cmd' },
+      command: { key: 'Meta', code: 'MetaLeft', keyCode: 91, label: 'Cmd' },
+      delete: { key: 'Delete', code: 'Delete', keyCode: 46, label: 'Del' },
+      del: { key: 'Delete', code: 'Delete', keyCode: 46, label: 'Del' },
+      capslock: { key: 'CapsLock', code: 'CapsLock', keyCode: 20, label: 'Caps' }
+    };
+    if (specialMap[lower]) {
+      const s = specialMap[lower];
+      return { key: s.key, code: s.code, keyCode: s.keyCode, label: s.label || s.key, isPrintable: false };
+    }
+    const fMatch = lower.match(/^f([1-9]|1[0-2])$/);
+    if (fMatch) {
+      const num = parseInt(fMatch[1], 10);
+      const fk = `F${num}`;
+      return { key: fk, code: fk, keyCode: 111 + num, label: fk, isPrintable: false };
+    }
+    if (k.length === 1) {
+      if (k >= '0' && k <= '9') {
+        return { key: k, code: `Digit${k}`, keyCode: k.charCodeAt(0), label: k, isPrintable: true };
+      }
+      if (/^[a-zA-Z]$/.test(k)) {
+        const up = k.toUpperCase();
+        return { key: k, code: `Key${up}`, keyCode: up.charCodeAt(0), label: up, isPrintable: true };
+      }
+      const punctMap: Record<string, { code: string; keyCode: number }> = {
+        '`': { code: 'Backquote', keyCode: 192 }, '~': { code: 'Backquote', keyCode: 192 },
+        '-': { code: 'Minus', keyCode: 189 }, '_': { code: 'Minus', keyCode: 189 },
+        '=': { code: 'Equal', keyCode: 187 }, '+': { code: 'Equal', keyCode: 187 },
+        '[': { code: 'BracketLeft', keyCode: 219 }, '{': { code: 'BracketLeft', keyCode: 219 },
+        ']': { code: 'BracketRight', keyCode: 221 }, '}': { code: 'BracketRight', keyCode: 221 },
+        '\\': { code: 'Backslash', keyCode: 220 }, '|': { code: 'Backslash', keyCode: 220 },
+        ';': { code: 'Semicolon', keyCode: 186 }, ':': { code: 'Semicolon', keyCode: 186 },
+        "'": { code: 'Quote', keyCode: 222 }, '"': { code: 'Quote', keyCode: 222 },
+        ',': { code: 'Comma', keyCode: 188 }, '<': { code: 'Comma', keyCode: 188 },
+        '.': { code: 'Period', keyCode: 190 }, '>': { code: 'Period', keyCode: 190 },
+        '/': { code: 'Slash', keyCode: 191 }, '?': { code: 'Slash', keyCode: 191 }
+      };
+      if (punctMap[k]) {
+        return { key: k, code: punctMap[k].code, keyCode: punctMap[k].keyCode, label: k, isPrintable: true };
+      }
+      return { key: k, code: `Key${k.toUpperCase()}`, keyCode: k.toUpperCase().charCodeAt(0), label: k, isPrintable: true };
+    }
+    return { key: k, code: k, keyCode: 0, label: k, isPrintable: false };
+  }
+
+  private setKeyElActive(el: HTMLElement, active: boolean) {
+    if (active) {
+      el.classList.remove('bg-slate-900', 'border-white/10', 'hover:border-cyan-400/50');
+      el.classList.add('bg-cyan-400', 'text-slate-950', 'font-bold', 'border-cyan-200', 'shadow-[0_0_10px_#22d3ee]', 'scale-105', 'transition');
+    } else {
+      el.classList.remove('bg-cyan-400', 'text-slate-950', 'font-bold', 'border-cyan-200', 'shadow-[0_0_10px_#22d3ee]', 'scale-105');
+      el.classList.add('bg-slate-900', 'border-white/10', 'hover:border-cyan-400/50');
+    }
+  }
+
+  private matchKeyboardKeyEl(el: HTMLElement, normalizedKey: string): boolean {
+    const cleanK = normalizedKey.toLowerCase();
     const symbolMap: Record<string, string> = {
       '~': '`', '!': '1', '@': '2', '#': '3', '$': '4', '%': '5', '^': '6', '&': '7', '*': '8', '(': '9', ')': '0',
       '_': '-', '+': '=', '{': '[', '}': ']', '|': '\\', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/',
       'esc': 'escape', 'ctrl': 'control', 'win': 'meta', 'cmd': 'meta', 'command': 'meta', 'return': 'enter', 'space': ' '
     };
     const targetKey = symbolMap[cleanK] || cleanK;
+    const kVal = (el.getAttribute('data-k') || '').toLowerCase();
+    return kVal === cleanK || kVal === targetKey;
+  }
 
+  private syncKeyboardHighlights(displayLabel?: string, ephemeral = false) {
+    if (!this.keyboardEl) return;
+    const display = this.keyboardEl.querySelector('#atlas-key-display');
     const keys = Array.from(this.keyboardEl.querySelectorAll<HTMLElement>('.kb-key'));
+    const activeSet = new Set(this.heldKeys);
+
     keys.forEach((el) => {
-      const kVal = (el.getAttribute('data-k') || '').toLowerCase();
-      const matched = kVal === cleanK || kVal === targetKey || (cleanK === ' ' && kVal === ' ');
-      if (matched) {
-        el.className = 'kb-key px-1 py-1 rounded bg-cyan-400 text-slate-950 font-bold border border-cyan-200 text-center shadow-[0_0_10px_#22d3ee] scale-105 transition';
-      } else {
-        el.className = 'kb-key px-1 py-1 rounded bg-slate-900 border border-white/10 text-center cursor-pointer hover:border-cyan-400/50';
+      let matched = false;
+      for (const hk of activeSet) {
+        if (this.matchKeyboardKeyEl(el, hk)) {
+          matched = true;
+          break;
+        }
       }
+      this.setKeyElActive(el, matched);
     });
 
-    if (this.keyHighlightTimer) clearTimeout(this.keyHighlightTimer);
-    this.keyHighlightTimer = setTimeout(() => {
-      if (display) {
+    if (display) {
+      if (activeSet.size > 0 || (ephemeral && displayLabel)) {
+        const text = activeSet.size > 0
+          ? Array.from(activeSet).map(k => this.normalizeKeySpec(k).label).join(' + ')
+          : (displayLabel || 'ready');
+        display.textContent = text.length > 14 ? text.slice(0, 13) + '…' : text;
+        display.className = 'px-2 py-0.5 rounded-lg bg-cyan-400 border border-cyan-200 text-[10px] font-mono text-slate-950 font-extrabold min-w-[42px] text-center shadow-[0_0_10px_#22d3ee]';
+      } else {
         display.textContent = 'ready';
         display.className = 'px-2 py-0.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-[10px] font-mono text-cyan-200 font-bold min-w-[42px] text-center';
       }
-      keys.forEach((el) => {
-        el.className = 'kb-key px-1 py-1 rounded bg-slate-900 border border-white/10 text-center cursor-pointer hover:border-cyan-400/50';
-      });
-    }, 700);
+    }
+  }
 
-    // Keep active for 5s of inactivity, then auto-hide
+  public highlightKey(key: string) {
+    this.showKeyboard();
+    if (!this.keyboardEl) return;
+    const spec = this.normalizeKeySpec(key);
+    const keys = Array.from(this.keyboardEl.querySelectorAll<HTMLElement>('.kb-key'));
+    keys.forEach((el) => {
+      const matched = this.matchKeyboardKeyEl(el, spec.key) || this.heldKeys.has((el.getAttribute('data-k') || '').toLowerCase());
+      this.setKeyElActive(el, matched);
+    });
+    const display = this.keyboardEl.querySelector('#atlas-key-display');
+    if (display) {
+      const label = spec.label;
+      display.textContent = label.length > 12 ? label.slice(0, 11) + '…' : label;
+      display.className = 'px-2 py-0.5 rounded-lg bg-cyan-400 border border-cyan-200 text-[10px] font-mono text-slate-950 font-extrabold min-w-[42px] text-center shadow-[0_0_10px_#22d3ee]';
+    }
+
+    if (this.keyHighlightTimer) clearTimeout(this.keyHighlightTimer);
+    this.keyHighlightTimer = setTimeout(() => {
+      this.syncKeyboardHighlights();
+    }, 550);
+
+    // Keep active for 5s of inactivity, then auto-hide (unless keys are held)
     this.resetKeyboardInactivityTimer();
   }
 
@@ -1988,107 +2110,285 @@ class AtlasPointerController {
     };
   }
 
-  public pressKey(key: string, mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }): { success: boolean; key: string } {
-    this.highlightKey(key);
-    const target = (document.activeElement as HTMLElement | null) || document.body;
-    let code = key;
-    let keyCode = 0;
-    if (key.length === 1) {
-      code = `Key${key.toUpperCase()}`;
-      keyCode = key.toUpperCase().charCodeAt(0);
-    } else if (key === ' ') {
-      code = 'Space';
-      keyCode = 32;
-    } else if (key === 'Enter') {
-      code = 'Enter';
-      keyCode = 13;
-    } else if (key === 'Escape' || key === 'Esc') {
-      code = 'Escape';
-      keyCode = 27;
-    } else if (key === 'Backspace') {
-      code = 'Backspace';
-      keyCode = 8;
-    } else if (key === 'Tab') {
-      code = 'Tab';
-      keyCode = 9;
-    } else if (key.startsWith('Arrow')) {
-      code = key;
-      keyCode = key === 'ArrowLeft' ? 37 : key === 'ArrowUp' ? 38 : key === 'ArrowRight' ? 39 : 40;
-    } else {
-      code = `Key${key.toUpperCase()}`;
+  private getTopFocusedWindow(): { el: HTMLElement; appId: string } | null {
+    const wins = Array.from(document.querySelectorAll<HTMLElement>('.os-window'));
+    let best: HTMLElement | null = null;
+    let bestZ = -Infinity;
+    for (const w of wins) {
+      if (w.classList.contains('hidden') || w.style.display === 'none') continue;
+      const z = parseInt(getComputedStyle(w).zIndex || '0', 10) || 0;
+      if (z >= bestZ) {
+        bestZ = z;
+        best = w;
+      }
+    }
+    if (!best) return null;
+    return { el: best, appId: best.id.replace(/^win-/, '').toLowerCase() };
+  }
+
+  private resolveKeyboardTarget(): {
+    target: EventTarget;
+    isGameFocused: boolean;
+    isInputTarget: boolean;
+    iframeBlockedNote?: string;
+    appId?: string;
+  } {
+    const gameIds = new Set(['snake', 'racer', 'pingpong', 'carrom', 'chess', 'minesweeper', 'solitaire', 'minecraft']);
+    const topWin = this.getTopFocusedWindow();
+    const active = document.activeElement as HTMLElement | null;
+    const activeIsEditable = Boolean(
+      active &&
+      (active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement ||
+        active.isContentEditable)
+    );
+
+    if (topWin && gameIds.has(topWin.appId)) {
+      const iframe = topWin.el.querySelector('iframe');
+      if (iframe) {
+        try {
+          iframe.focus();
+          iframe.contentWindow?.focus?.();
+          const iDoc = iframe.contentDocument;
+          if (iDoc) {
+            const innerTarget = (iDoc.activeElement as HTMLElement | null) || iDoc.querySelector('canvas') || iDoc.body;
+            return { target: innerTarget, isGameFocused: true, isInputTarget: false, appId: topWin.appId };
+          }
+        } catch {
+          return {
+            target: topWin.el.querySelector('canvas') || topWin.el,
+            isGameFocused: true,
+            isInputTarget: false,
+            appId: topWin.appId,
+            iframeBlockedNote: 'Game runs inside a cross-origin iframe; browsers block synthetic key events inside cross-origin frames.'
+          };
+        }
+      }
+      const canvas = topWin.el.querySelector('canvas') as HTMLElement | null;
+      const target = canvas || topWin.el;
+      return { target, isGameFocused: true, isInputTarget: false, appId: topWin.appId };
     }
 
+    if (active && activeIsEditable) {
+      return { target: active, isGameFocused: false, isInputTarget: true, appId: topWin?.appId };
+    }
+
+    if (active instanceof HTMLIFrameElement) {
+      try {
+        active.contentWindow?.focus?.();
+        const iDoc = active.contentDocument;
+        if (iDoc) {
+          const innerTarget = (iDoc.activeElement as HTMLElement | null) || iDoc.body;
+          return { target: innerTarget, isGameFocused: false, isInputTarget: false, appId: topWin?.appId };
+        }
+      } catch {
+        return {
+          target: active,
+          isGameFocused: false,
+          isInputTarget: false,
+          appId: topWin?.appId,
+          iframeBlockedNote: 'Cross-origin iframe focused; browsers block synthetic key events inside cross-origin frames.'
+        };
+      }
+    }
+
+    return {
+      target: active && active !== document.body ? active : (topWin?.el || document.body),
+      isGameFocused: false,
+      isInputTarget: false,
+      appId: topWin?.appId
+    };
+  }
+
+  private buildKeyboardEventInit(
+    rawKey: string,
+    mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean },
+    repeat = false
+  ): { spec: ReturnType<AtlasPointerController['normalizeKeySpec']>; init: KeyboardEventInit & { keyCode?: number; which?: number } } {
+    const spec = this.normalizeKeySpec(rawKey);
     const init: KeyboardEventInit & { keyCode?: number; which?: number } = {
-      key,
-      code,
-      keyCode,
-      which: keyCode,
+      key: spec.key,
+      code: spec.code,
+      keyCode: spec.keyCode,
+      which: spec.keyCode,
       bubbles: true,
       cancelable: true,
-      ctrlKey: Boolean(mods?.ctrlKey),
-      shiftKey: Boolean(mods?.shiftKey),
-      altKey: Boolean(mods?.altKey)
+      composed: true,
+      repeat,
+      ctrlKey: Boolean(mods?.ctrlKey || this.heldKeys.has('control')),
+      shiftKey: Boolean(mods?.shiftKey || this.heldKeys.has('shift')),
+      altKey: Boolean(mods?.altKey || this.heldKeys.has('alt'))
     };
+    return { spec, init };
+  }
 
-    target.dispatchEvent(new KeyboardEvent('keydown', init));
-    target.dispatchEvent(new KeyboardEvent('keypress', init));
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
+  private dispatchSingleKeyboardEvent(target: EventTarget, type: 'keydown' | 'keypress' | 'keyup', init: KeyboardEventInit) {
+    const ev = new KeyboardEvent(type, init);
+    target.dispatchEvent(ev);
+    // Events with bubbles: true already propagate from connected DOM elements to window.
+    // Only dispatch directly on window when target is disconnected or not a DOM node.
+    if (target !== window && target instanceof Node && !target.isConnected) {
+      window.dispatchEvent(new KeyboardEvent(type, init));
+    }
+  }
 
-    // Also dispatch to window and document so global MashOS shortcuts and games capture keyboard signals
-    window.dispatchEvent(new KeyboardEvent('keydown', init));
-    window.dispatchEvent(new KeyboardEvent('keyup', init));
-    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', { detail: { key, code, keyCode } }));
+  public pressKey(
+    key: string,
+    mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean },
+    holdMs?: number
+  ): { success: boolean; key: string; code: string; heldMs: number; note?: string } {
+    const { spec, init } = this.buildKeyboardEventInit(key, mods, false);
+    const resolved = this.resolveKeyboardTarget();
+    const effectiveHoldMs =
+      typeof holdMs === 'number' && holdMs >= 0
+        ? Math.min(holdMs, 2000)
+        : (resolved.isGameFocused ? 95 : 0);
 
-    // If target is input/textarea, insert character if single char
-    if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && key.length === 1) {
-      const inputEl = target as HTMLInputElement | HTMLTextAreaElement;
+    // Clear any pending auto-release for the same key so rapid re-taps emit clean down/up pairs
+    const normId = spec.key.toLowerCase();
+    const existingTimer = this.pressReleaseTimers.get(normId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.pressReleaseTimers.delete(normId);
+    }
+
+    // Dispatch ONE bubbling keydown (+ keypress for printable keys) so game listeners fire ONCE
+    this.dispatchSingleKeyboardEvent(resolved.target, 'keydown', init);
+    if (spec.isPrintable) {
+      this.dispatchSingleKeyboardEvent(resolved.target, 'keypress', init);
+    }
+    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', {
+      detail: { key: spec.key, code: spec.code, keyCode: spec.keyCode, state: 'down', appId: resolved.appId }
+    }));
+
+    // Insert character only when genuinely typing into a non-game input/textarea
+    if (
+      resolved.isInputTarget &&
+      (resolved.target instanceof HTMLInputElement || resolved.target instanceof HTMLTextAreaElement) &&
+      spec.key.length === 1
+    ) {
+      const inputEl = resolved.target;
       const start = inputEl.selectionStart ?? inputEl.value.length;
       const end = inputEl.selectionEnd ?? inputEl.value.length;
-      inputEl.value = inputEl.value.slice(0, start) + key + inputEl.value.slice(end);
+      inputEl.value = inputEl.value.slice(0, start) + spec.key + inputEl.value.slice(end);
       inputEl.selectionStart = inputEl.selectionEnd = start + 1;
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
       inputEl.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
-    return { success: true, key };
-  }
-
-  public async pressKeySequence(keys: string[], delayMs = 90): Promise<{ success: boolean; sequence: string[] }> {
-    for (const k of keys) {
-      this.pressKey(k);
-      await new Promise(r => setTimeout(r, Math.max(30, delayMs)));
+    if (effectiveHoldMs > 0) {
+      this.heldKeys.add(normId);
+      this.showKeyboard();
+      this.syncKeyboardHighlights(spec.label);
+      const timer = setTimeout(() => {
+        this.pressReleaseTimers.delete(normId);
+        this.heldKeys.delete(normId);
+        this.dispatchSingleKeyboardEvent(resolved.target, 'keyup', init);
+        window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', {
+          detail: { key: spec.key, code: spec.code, keyCode: spec.keyCode, state: 'up', appId: resolved.appId }
+        }));
+        this.syncKeyboardHighlights();
+        this.resetKeyboardInactivityTimer();
+      }, effectiveHoldMs);
+      this.pressReleaseTimers.set(normId, timer);
+    } else {
+      this.highlightKey(spec.key);
+      this.dispatchSingleKeyboardEvent(resolved.target, 'keyup', init);
+      window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', {
+        detail: { key: spec.key, code: spec.code, keyCode: spec.keyCode, state: 'up', appId: resolved.appId }
+      }));
     }
-    return { success: true, sequence: keys };
+
+    return {
+      success: true,
+      key: spec.key,
+      code: spec.code,
+      heldMs: effectiveHoldMs,
+      ...(resolved.iframeBlockedNote ? { note: resolved.iframeBlockedNote } : {})
+    };
   }
 
-  public keyDown(key: string, mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }): { success: boolean; key: string } {
-    this.highlightKey(key);
-    const target = (document.activeElement as HTMLElement | null) || document.body;
-    let code = key;
-    let keyCode = key.length === 1 ? key.toUpperCase().charCodeAt(0) : 13;
-    const init: KeyboardEventInit & { keyCode?: number; which?: number } = {
-      key, code, keyCode, which: keyCode, bubbles: true, cancelable: true,
-      ctrlKey: Boolean(mods?.ctrlKey), shiftKey: Boolean(mods?.shiftKey), altKey: Boolean(mods?.altKey)
-    };
-    target.dispatchEvent(new KeyboardEvent('keydown', init));
-    window.dispatchEvent(new KeyboardEvent('keydown', init));
-    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', { detail: { key, code, keyCode, state: 'down' } }));
-    return { success: true, key };
+  public async pressKeySequence(
+    keys: string[],
+    delayMs = 120,
+    holdMs?: number
+  ): Promise<{ success: boolean; sequence: string[]; heldMs: number }> {
+    const resolved = this.resolveKeyboardTarget();
+    const effectiveHold =
+      typeof holdMs === 'number' && holdMs >= 0
+        ? Math.min(holdMs, 1000)
+        : (resolved.isGameFocused ? 80 : 0);
+    const stepDelay = Math.max(40, delayMs, effectiveHold + 25);
+    const normalizedSeq: string[] = [];
+    for (const k of keys) {
+      const res = this.pressKey(k, undefined, effectiveHold);
+      normalizedSeq.push(res.key);
+      await new Promise(r => setTimeout(r, stepDelay));
+    }
+    return { success: true, sequence: normalizedSeq, heldMs: effectiveHold };
   }
 
-  public keyUp(key: string, mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }): { success: boolean; key: string } {
-    this.highlightKey(key);
-    const target = (document.activeElement as HTMLElement | null) || document.body;
-    let code = key;
-    let keyCode = key.length === 1 ? key.toUpperCase().charCodeAt(0) : 13;
-    const init: KeyboardEventInit & { keyCode?: number; which?: number } = {
-      key, code, keyCode, which: keyCode, bubbles: true, cancelable: true,
-      ctrlKey: Boolean(mods?.ctrlKey), shiftKey: Boolean(mods?.shiftKey), altKey: Boolean(mods?.altKey)
+  public keyDown(
+    key: string,
+    mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }
+  ): { success: boolean; key: string; code: string; note?: string } {
+    const { spec, init } = this.buildKeyboardEventInit(key, mods, this.heldKeys.has(this.normalizeKeySpec(key).key.toLowerCase()));
+    const resolved = this.resolveKeyboardTarget();
+    const normId = spec.key.toLowerCase();
+
+    const pendingRelease = this.pressReleaseTimers.get(normId);
+    if (pendingRelease) {
+      clearTimeout(pendingRelease);
+      this.pressReleaseTimers.delete(normId);
+    }
+
+    this.heldKeys.add(normId);
+    this.showKeyboard();
+    this.syncKeyboardHighlights(spec.label);
+
+    this.dispatchSingleKeyboardEvent(resolved.target, 'keydown', init);
+    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', {
+      detail: { key: spec.key, code: spec.code, keyCode: spec.keyCode, state: 'down', appId: resolved.appId }
+    }));
+    return {
+      success: true,
+      key: spec.key,
+      code: spec.code,
+      ...(resolved.iframeBlockedNote ? { note: resolved.iframeBlockedNote } : {})
     };
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
-    window.dispatchEvent(new KeyboardEvent('keyup', init));
-    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', { detail: { key, code, keyCode, state: 'up' } }));
-    return { success: true, key };
+  }
+
+  public keyUp(
+    key: string,
+    mods?: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }
+  ): { success: boolean; key: string; code: string } {
+    const { spec, init } = this.buildKeyboardEventInit(key, mods, false);
+    const resolved = this.resolveKeyboardTarget();
+    const normId = spec.key.toLowerCase();
+
+    const pendingRelease = this.pressReleaseTimers.get(normId);
+    if (pendingRelease) {
+      clearTimeout(pendingRelease);
+      this.pressReleaseTimers.delete(normId);
+    }
+
+    this.heldKeys.delete(normId);
+    this.dispatchSingleKeyboardEvent(resolved.target, 'keyup', init);
+    window.dispatchEvent(new CustomEvent('atlas_voice_keyboard_signal', {
+      detail: { key: spec.key, code: spec.code, keyCode: spec.keyCode, state: 'up', appId: resolved.appId }
+    }));
+    this.syncKeyboardHighlights();
+    this.resetKeyboardInactivityTimer();
+    return { success: true, key: spec.key, code: spec.code };
+  }
+
+  public releaseAllKeys(): { success: boolean; released: string[] } {
+    const keys = Array.from(this.heldKeys);
+    for (const k of keys) {
+      this.keyUp(k);
+    }
+    return { success: true, released: keys };
   }
 }
 

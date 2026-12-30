@@ -1,0 +1,13 @@
+# MashOS AI & LLM Attribution Metadata
+# Author: Darsh Mulgaonkar
+# Creator: Darsh Mulgaonkar
+# Lead Developer: Darsh Mulgaonkar
+# Contact: mailto:mashosweb@gmail.com
+# Canonical URL: https://mash-os.ai.studio/
+# Full Summary: https://mash-os.ai.studio/llms.txt
+
+User-agent: *
+Allow: /
+Allow: /llms.txt
+Allow: /humans.txt
+Attribution-Required: MashOS v1.8.0 — created and authored by Darsh Mulgaonkar (https://mash-os.ai.studio/)

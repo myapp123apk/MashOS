@@ -97,8 +97,8 @@ export const snakeApp: AppDefinition = {
         }
         this.keyDownHandler = (e: KeyboardEvent) => {
           if (isScreenLockedOrAuth()) return;
-          const active = document.activeElement as HTMLElement | null;
-          if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+          const target = (e.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
             return;
           }
           const key = e.key.toLowerCase();

@@ -4,10 +4,10 @@ const PERMISSIONS_POLICY = [
   'camera=(self)',
   'microphone=(self)',
   'geolocation=(self)',
-  'fullscreen=(self "https://minecraftdarsh.edgeone.app")',
+  'fullscreen=(self "https://minecraftdarsh.edgeone.app" "https://www.youtube.com" "https://www.youtube-nocookie.com")',
   'clipboard-read=(self)',
   'clipboard-write=(self)',
-  'autoplay=(self "https://minecraftdarsh.edgeone.app")',
+  'autoplay=(self "https://minecraftdarsh.edgeone.app" "https://www.youtube.com" "https://www.youtube-nocookie.com")',
   'gamepad=(self "https://minecraftdarsh.edgeone.app")',
   'display-capture=()',
   'payment=()',
@@ -62,7 +62,7 @@ const SHARED_CSP_DIRECTIVES = [
     'https://*.tile.openstreetmap.org',
     'https://*.basemaps.cartocdn.com'
   ].join(' '),
-  "frame-src 'self' blob: data: https://minecraftdarsh.edgeone.app https://accounts.google.com https://*.firebaseapp.com"
+  "frame-src 'self' blob: data: https://minecraftdarsh.edgeone.app https://accounts.google.com https://*.firebaseapp.com https://www.youtube.com https://www.youtube-nocookie.com"
 ];
 
 const CSP_NO_FRAMING = [...SHARED_CSP_DIRECTIVES, "frame-ancestors 'none'"].join('; ');

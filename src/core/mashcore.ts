@@ -52,6 +52,10 @@ const mediaPlayerApp = createLazyApp(
   { id: 'mediaplayer', name: 'Media Player', icon: 'music', width: '620px', height: '460px' },
   () => import('../apps/mediaPlayerApp.ts').then((m) => m.mediaPlayerApp)
 );
+const youtubeApp = createLazyApp(
+  { id: 'youtube', name: 'YouTube', icon: 'play-circle', width: '1040px', height: '660px' },
+  () => import('../apps/youtubeApp.ts').then((m) => m.youtubeApp)
+);
 const archiveApp = createLazyApp(
   { id: 'archivemanager', name: 'Archive Manager', icon: 'archive', width: '720px', height: '480px' },
   () => import('../apps/archiveApp.ts').then((m) => m.archiveApp)
@@ -453,6 +457,7 @@ export class MashCoreEngine {
     this.apps.register(terminalApp);
     this.apps.register(taskManagerApp);
     this.apps.register(mediaPlayerApp);
+    this.apps.register(youtubeApp);
     this.apps.register(diagnosticsApp);
     this.apps.register(archiveApp);
     this.apps.register(stickyNotesApp);
@@ -772,18 +777,9 @@ export const mashUI = {
 
     const defaultSystemShortcuts = [
       { id: 'atlas', fallbackName: 'ATLAS AI', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-sky-500 via-indigo-600 to-violet-600' },
-      { id: 'market', fallbackName: 'Market', defaultIcon: 'shopping-bag', defaultBg: 'bg-sky-600/90' },
       { id: 'files', fallbackName: 'Files', defaultIcon: 'folder-open', defaultBg: 'bg-amber-600/80' },
-      { id: 'maps', fallbackName: 'Maps', defaultIcon: 'map', defaultBg: 'bg-emerald-600/80' },
-      { id: 'chat', fallbackName: 'Chat', defaultIcon: 'message-square', defaultBg: 'bg-amber-500/90' },
-      { id: 'mail', fallbackName: 'Mail', defaultIcon: 'mail', defaultBg: 'bg-blue-600/90' },
-      { id: 'docs', fallbackName: 'Docs', defaultIcon: 'file-text', defaultBg: 'bg-sky-600/80' },
-      { id: 'virtualos', fallbackName: getVirtualOsDisplayName(), defaultIcon: 'layers', defaultBg: 'bg-indigo-600/90' },
-      { id: 'marvelcardforge', fallbackName: 'Marvel Card Forge', defaultIcon: 'shield', defaultBg: 'bg-emerald-700/90' },
-      { id: 'gemini', fallbackName: 'Gemini', defaultIcon: 'sparkles', defaultBg: 'bg-gradient-to-tr from-blue-600 via-indigo-500 to-sky-400' },
-      { id: 'grok', fallbackName: 'Grok', defaultIcon: 'zap', defaultBg: 'bg-neutral-900/95' },
-      { id: 'deepseek', fallbackName: 'DeepSeek', defaultIcon: 'brain', defaultBg: 'bg-blue-700/95' },
-      { id: 'metaai', fallbackName: 'Meta AI', defaultIcon: 'circle-dot', defaultBg: 'bg-gradient-to-tr from-blue-600 via-sky-500 to-purple-600' }
+      { id: 'market', fallbackName: 'Market', defaultIcon: 'shopping-bag', defaultBg: 'bg-sky-600/90' },
+      { id: 'chat', fallbackName: 'Chat', defaultIcon: 'message-square', defaultBg: 'bg-amber-500/90' }
     ];
 
     const shortcutMap = new Map<string, { id: string; name: string; icon: string; bgClass: string; bgStyle: string }>();

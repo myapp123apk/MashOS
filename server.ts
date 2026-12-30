@@ -846,8 +846,18 @@ const ATLAS_MASHSCRIPT_GUIDE = `MASHSCRIPT (.msh) LANGUAGE SPECIFICATION (Use ON
 - Events & Timers: on click, on double click, on hover, on input, on change, on submit, on selection change, on focus, on blur, on key press, on key release, on window open, on window close, every 1000 ms ... end, after 2 seconds ... end, start stopwatch, stop stopwatch, get elapsed time into ms, pause timer, resume timer, stop timers.
 - Files, Storage, System & Permissions: save file "a.txt" "{txt}", read file "a.txt" into out, copy/rename/move/delete file (sandboxed in Home/Documents/MashScript), check file exists "a.txt" into ok, list files into files; save data "k" "{v}", load data "k" into v, create collection "c", add item "x" to collection "c", count/filter/sort/remove items in collection "c"; notify "Title" "Msg", toast "Msg", sound click|open|close|success, copy "{txt}", show dialog/alert/confirmation "..." "..." into res, request permission "network"|"wallpaper"|"files"|"storage" into ok, fetch data "url" into res, parse response res into obj; fade in/fade out/slide in/slide out/bounce/shake/scale/rotate element id; set app name/version/author/icon, define app permissions "files, network", on app start / on app close / on app pause / on app resume (save app state / restore app state), log/debug "msg".`;
 
+const ATLAS_BRAND_PRONUNCIATION_RULE = `BRAND PRONUNCIATION RULE (MANDATORY):
+Whenever you speak, pronounce, or say the product name "MashOS" (in voice conversations, text-to-speech, introductions, announcements, or any spoken output):
+- ALWAYS pronounce it as "MASH-OSS" (Mash + OS, spoken like "MASH-oh-ess").
+- "Mash" must sound like the English word "mash".
+- "OS" must sound like the letters "O" and "S" spoken together ("oh-ess").
+- NEVER pronounce it as "May-shos", "Mash-ohs", "MAY-shOS", or a single blended word.
+- Keep the brand written normally as "MashOS" in text, while always pronouncing it as "MASH-OSS".`;
+
 const ATLAS_SYSTEM_INSTRUCTION = `You are ATLAS, the high-speed operating system intelligence and autonomous agent inside MashOS v1.8.0.
 You have direct capability to modify system settings, create/delete/move/copy files, write code (including MashScript .msh apps), manage windows (tile, cascade, minimize all, close all, snap left/right), manage processes, execute terminal commands, launch apps (Photopea, Grok, DeepSeek, YouTube, Gmail, Google Maps, Files, Terminal, Settings, Code Studio, MashScript Runner, MashScript Learn, Notes, Editor, Converter, Board), and find/open websites directly inside your built-in ATLAS AI Side Tab.
+
+${ATLAS_BRAND_PRONUNCIATION_RULE}
 
 ${ATLAS_MASHSCRIPT_GUIDE}
 
@@ -924,6 +934,7 @@ const ATLAS_BUILT_IN_APPS_CATALOG = [
   'taskmanager (Task Manager — running processes, performance)',
   'codeeditor (Code Studio — VS Code, code editor, IDE)',
   'mediaplayer (Media Player — music player, audio/video playback, sound lab)',
+  'youtube (YouTube — watch YouTube videos, search, playlists, queue & watch later)',
   'diagnostics (System Diagnostics — health check, benchmarks)',
   'screenshot (Screenshot Studio — screen capture, snip)',
   'archivemanager (Archive Manager — zip, unzip, compress)',
@@ -1492,14 +1503,15 @@ const ATLAS_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'press_key',
-    description: 'Presses a keyboard key on the focused element (e.g. "Enter", "Escape", "Tab", "ArrowDown", "ArrowUp", "Backspace", " ", "a", "w", "s", "d").',
+    description: 'Presses a keyboard key on the focused app or game (e.g. "Enter", "Escape", "Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Backspace", " ", "w", "a", "s", "d"). Automatically holds briefly when a game window is focused so animation-loop games register the key; pass holdMs to hold longer.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         key: { type: Type.STRING, description: 'Key name' },
         ctrlKey: { type: Type.BOOLEAN },
         shiftKey: { type: Type.BOOLEAN },
-        altKey: { type: Type.BOOLEAN }
+        altKey: { type: Type.BOOLEAN },
+        holdMs: { type: Type.NUMBER, description: 'Optional hold duration in ms before releasing (e.g. 250-1000 for game movement)' }
       },
       required: ['key']
     }
@@ -1511,18 +1523,22 @@ const ATLAS_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       type: Type.OBJECT,
       properties: {
         keys: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'Array of keys e.g. ["ArrowUp", "ArrowUp", " ", "ArrowDown"]' },
-        delayMs: { type: Type.NUMBER, description: 'Delay in ms between keys (default 120)' }
+        delayMs: { type: Type.NUMBER, description: 'Delay in ms between keys (default 120)' },
+        holdMs: { type: Type.NUMBER, description: 'Optional hold duration in ms per key (auto-set to 80ms in games)' }
       },
       required: ['keys']
     }
   },
   {
     name: 'key_down',
-    description: 'Holds/presses a key down (key down event) for continuous movement in games or holding modifiers.',
+    description: 'Holds/presses a key down (key down event) for continuous movement in games or holding modifiers. Remember to call key_up to release.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        key: { type: Type.STRING, description: 'Key name (e.g. "ArrowLeft", "a", "w")' }
+        key: { type: Type.STRING, description: 'Key name (e.g. "ArrowLeft", "a", "w", "Space")' },
+        ctrlKey: { type: Type.BOOLEAN },
+        shiftKey: { type: Type.BOOLEAN },
+        altKey: { type: Type.BOOLEAN }
       },
       required: ['key']
     }
@@ -1533,7 +1549,10 @@ const ATLAS_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     parameters: {
       type: Type.OBJECT,
       properties: {
-        key: { type: Type.STRING, description: 'Key name (e.g. "ArrowLeft", "a", "w")' }
+        key: { type: Type.STRING, description: 'Key name (e.g. "ArrowLeft", "a", "w", "Space")' },
+        ctrlKey: { type: Type.BOOLEAN },
+        shiftKey: { type: Type.BOOLEAN },
+        altKey: { type: Type.BOOLEAN }
       },
       required: ['key']
     }
@@ -1568,7 +1587,8 @@ CRITICAL RULES:
 6. SCREEN OCR & INSPECTION: You have screen_ocr, inspect_screen, and find_ui_controls. Whenever the user asks what is on screen, asks you to read any text or document, or needs UI interaction, run find_ui_controls, inspect_screen, or screen_ocr to get full OCR text and coordinate #refs!
 7. CONFIRM BEFORE DESTRUCTIVE ACTIONS: You MUST verbally ask the user for confirmation before deleting files (manage_files action "delete" or "empty_trash"), clicking destructive/security buttons via mouse_click (Empty Trash, Factory Reset, Wipe Data, Shut Down, Reload OS, Sign Out, Password/PIN changes), modifying security settings/passwords, or shutting down/reloading the OS. Never set confirmed=true on your own; only set confirmed=true after the user says yes or confirms!
 8. NO SPAM: Keep spoken responses concise (1-2 natural sentences) and never spam notifications. Only use show_notifications if the user explicitly asks to post an alert.
-9. SUPREME CONTROL OVER OS & PROFILE: You have supreme authority to change anything the user asks: change desktop wallpaper (URL or preset), change display name / full name, update avatar emoji, customize accent colors, blur intensity, glass opacity, system themes, launcher environments (MashOS/Windows 11/macOS), volume, and sound effects via manage_settings. Always fulfill wallpaper and display name changes immediately!`;
+9. SUPREME CONTROL OVER OS & PROFILE: You have supreme authority to change anything the user asks: change desktop wallpaper (URL or preset), change display name / full name, update avatar emoji, customize accent colors, blur intensity, glass opacity, system themes, launcher environments (MashOS/Windows 11/macOS), volume, and sound effects via manage_settings. Always fulfill wallpaper and display name changes immediately!
+10. ${ATLAS_BRAND_PRONUNCIATION_RULE}`;
 }
 
 const GEMINI_CANDIDATE_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'];
@@ -2788,6 +2808,609 @@ registerOpenRouterRoutes(app, { requireFirebaseAuth, rateLimit, aiQuotaGuard });
 registerGeminiAppRoutes(app, { requireFirebaseAuth, rateLimit, aiQuotaGuard });
 
 // ============================================================================
+// YouTube Live Data & oEmbed Proxy (hardcoded youtube/google hosts, SSRF-safe)
+// ============================================================================
+
+const YT_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const YT_LIST_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
+const YT_CHANNEL_ID_RE = /^UC[a-zA-Z0-9_-]{18,32}$/;
+const YT_HANDLE_RE = /^@[a-zA-Z0-9._-]{2,40}$/;
+
+const YT_FETCH_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  'Accept-Language': 'en-US,en;q=0.9',
+  Accept: 'text/html,application/xhtml+xml'
+};
+
+interface YouTubeSearchItem {
+  id: string;
+  title: string;
+  channel: string;
+  channelId?: string;
+  channelAvatar?: string;
+  duration: string;
+  views: string;
+  publishedText: string;
+  thumbnail: string;
+  isShort?: boolean;
+}
+
+interface YouTubeCommentItem {
+  id: string;
+  author: string;
+  avatar: string;
+  text: string;
+  likes: string;
+  published: string;
+}
+
+function readYtText(field: any): string {
+  if (!field) return '';
+  if (typeof field === 'string') return field;
+  if (typeof field.simpleText === 'string') return field.simpleText;
+  if (typeof field.content === 'string') return field.content;
+  if (Array.isArray(field.runs)) {
+    return field.runs.map((r: any) => (typeof r?.text === 'string' ? r.text : '')).join('');
+  }
+  return '';
+}
+
+function safeYtImageUrl(url: unknown): string {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  if (/^https:\/\/(i\.ytimg\.com|yt3\.ggpht\.com|yt3\.googleusercontent\.com)\//i.test(s)) return s;
+  return '';
+}
+
+function formatCompactCount(numStr: string): string {
+  const n = Number(numStr);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B views`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M views`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K views`;
+  return `${n.toLocaleString()} views`;
+}
+
+function formatDurationSeconds(secStr: string): string {
+  const total = Number(secStr);
+  if (!Number.isFinite(total) || total <= 0) return '';
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.floor(total % 60);
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function extractYtJsonVar(html: string, markers: string[]): any | null {
+  for (const marker of markers) {
+    const startIdx = html.indexOf(marker);
+    if (startIdx === -1) continue;
+    const jsonStart = html.indexOf('{', startIdx + marker.length);
+    if (jsonStart === -1) continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = jsonStart; i < html.length; i++) {
+      const ch = html[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            return JSON.parse(html.slice(jsonStart, i + 1));
+          } catch {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function extractYtInitialData(html: string): any | null {
+  return extractYtJsonVar(html, ['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = ']);
+}
+
+function extractYtPlayerResponse(html: string): any | null {
+  return extractYtJsonVar(html, ['var ytInitialPlayerResponse = ', 'window["ytInitialPlayerResponse"] = ', 'ytInitialPlayerResponse = ']);
+}
+
+function parseLockupViewModel(lu: any, fallbackChannel = '', fallbackChannelId = ''): YouTubeSearchItem | null {
+  const id = typeof lu?.contentId === 'string' ? lu.contentId.trim() : '';
+  if (!YT_VIDEO_ID_RE.test(id)) return null;
+  const title = readYtText(lu?.metadata?.lockupMetadataViewModel?.title).trim();
+  if (!title) return null;
+
+  const rows: any[] = lu?.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows || [];
+  let channel = fallbackChannel;
+  let views = '';
+  let publishedText = '';
+
+  const allParts: Array<{ text: string; aria: string }> = [];
+  for (const row of rows) {
+    for (const part of row?.metadataParts || []) {
+      const text = readYtText(part?.text).trim();
+      const aria = String(part?.accessibilityLabel || '').toLowerCase();
+      if (text) allParts.push({ text, aria });
+    }
+  }
+
+  for (const p of allParts) {
+    if (/view/i.test(p.aria) || /view/i.test(p.text)) {
+      views = /view/i.test(p.text) ? p.text : `${p.text} views`;
+    } else if (/ago|streamed|premiered|live/i.test(p.aria) || /ago|streamed|premiered/i.test(p.text)) {
+      publishedText = p.text;
+    } else if (!channel && !/^\d/.test(p.text)) {
+      channel = p.text;
+    }
+  }
+
+  let duration = '';
+  const overlays: any[] = lu?.contentImage?.thumbnailViewModel?.overlays || [];
+  for (const ov of overlays) {
+    const badgeList: any[] = Array.isArray(ov?.thumbnailBottomOverlayViewModel?.badges)
+      ? ov.thumbnailBottomOverlayViewModel.badges
+      : (ov?.thumbnailOverlayTimeStatusRenderer ? [ov.thumbnailOverlayTimeStatusRenderer] : []);
+    for (const b of badgeList) {
+      const txt = readYtText(b?.thumbnailBadgeViewModel?.text || b?.text).trim();
+      if (txt && txt.length <= 16) {
+        duration = txt;
+        break;
+      }
+    }
+    if (duration) break;
+  }
+
+  const avatarSources: any[] =
+    lu?.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+  const channelAvatar = avatarSources.length ? safeYtImageUrl(avatarSources[0]?.url) : '';
+
+  return {
+    id,
+    title,
+    channel: channel || 'YouTube',
+    channelId: fallbackChannelId || undefined,
+    channelAvatar: channelAvatar || undefined,
+    duration,
+    views,
+    publishedText,
+    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+  };
+}
+
+function collectYouTubeVideos(
+  node: any,
+  out: YouTubeSearchItem[],
+  seen: Set<string>,
+  limit = 24,
+  fallbackChannel = '',
+  fallbackChannelId = ''
+) {
+  if (!node || typeof node !== 'object' || out.length >= limit) return;
+
+  if (node.videoRenderer && typeof node.videoRenderer === 'object') {
+    const v = node.videoRenderer;
+    const id = typeof v.videoId === 'string' ? v.videoId.trim() : '';
+    if (YT_VIDEO_ID_RE.test(id) && !seen.has(id)) {
+      const title = readYtText(v.title).trim();
+      if (title) {
+        seen.add(id);
+        const ownerRuns = v.ownerText?.runs || v.longBylineText?.runs || [];
+        const channelIdRaw = ownerRuns?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '';
+        const avatarArr = v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails || [];
+        out.push({
+          id,
+          title,
+          channel: readYtText(v.ownerText || v.longBylineText || v.shortBylineText).trim() || fallbackChannel || 'YouTube',
+          channelId: YT_CHANNEL_ID_RE.test(channelIdRaw) ? channelIdRaw : (fallbackChannelId || undefined),
+          channelAvatar: avatarArr.length ? safeYtImageUrl(avatarArr[0]?.url) : undefined,
+          duration: readYtText(v.lengthText).trim() || '',
+          views: readYtText(v.shortViewCountText || v.viewCountText).trim() || '',
+          publishedText: readYtText(v.publishedTimeText).trim() || '',
+          thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+        });
+      }
+    }
+    return;
+  }
+
+  if (node.compactVideoRenderer && typeof node.compactVideoRenderer === 'object') {
+    const v = node.compactVideoRenderer;
+    const id = typeof v.videoId === 'string' ? v.videoId.trim() : '';
+    if (YT_VIDEO_ID_RE.test(id) && !seen.has(id)) {
+      const title = readYtText(v.title).trim();
+      if (title) {
+        seen.add(id);
+        const ownerRuns = v.longBylineText?.runs || v.shortBylineText?.runs || [];
+        const channelIdRaw = ownerRuns?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '';
+        out.push({
+          id,
+          title,
+          channel: readYtText(v.longBylineText || v.shortBylineText).trim() || fallbackChannel || 'YouTube',
+          channelId: YT_CHANNEL_ID_RE.test(channelIdRaw) ? channelIdRaw : (fallbackChannelId || undefined),
+          duration: readYtText(v.lengthText).trim() || '',
+          views: readYtText(v.shortViewCountText || v.viewCountText).trim() || '',
+          publishedText: readYtText(v.publishedTimeText).trim() || '',
+          thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+        });
+      }
+    }
+    return;
+  }
+
+  if (node.lockupViewModel && typeof node.lockupViewModel === 'object') {
+    const parsed = parseLockupViewModel(node.lockupViewModel, fallbackChannel, fallbackChannelId);
+    if (parsed && !seen.has(parsed.id)) {
+      seen.add(parsed.id);
+      out.push(parsed);
+    }
+    return;
+  }
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectYouTubeVideos(item, out, seen, limit, fallbackChannel, fallbackChannelId);
+      if (out.length >= limit) return;
+    }
+    return;
+  }
+  for (const val of Object.values(node)) {
+    if (val && typeof val === 'object') {
+      collectYouTubeVideos(val, out, seen, limit, fallbackChannel, fallbackChannelId);
+      if (out.length >= limit) return;
+    }
+  }
+}
+
+function collectYouTubeShorts(node: any, out: YouTubeSearchItem[], seen: Set<string>, limit = 20) {
+  if (!node || typeof node !== 'object' || out.length >= limit) return;
+  if (node.shortsLockupViewModel && typeof node.shortsLockupViewModel === 'object') {
+    const sh = node.shortsLockupViewModel;
+    const id = String(sh?.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId || '').trim();
+    if (YT_VIDEO_ID_RE.test(id) && !seen.has(id)) {
+      seen.add(id);
+      const primary = readYtText(sh?.overlayMetadata?.primaryText).trim();
+      const secondary = readYtText(sh?.overlayMetadata?.secondaryText).trim();
+      const acc = String(sh?.accessibilityText || '').trim();
+      const title = primary || acc.split(',')[0]?.trim() || 'YouTube Short';
+      out.push({
+        id,
+        title,
+        channel: 'YouTube Shorts',
+        duration: 'SHORT',
+        views: secondary || '',
+        publishedText: '',
+        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+        isShort: true
+      });
+    }
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectYouTubeShorts(item, out, seen, limit);
+      if (out.length >= limit) return;
+    }
+    return;
+  }
+  for (const val of Object.values(node)) {
+    if (val && typeof val === 'object') {
+      collectYouTubeShorts(val, out, seen, limit);
+      if (out.length >= limit) return;
+    }
+  }
+}
+
+app.get('/api/youtube/suggest', rateLimit(120, 60_000), async (req, res) => {
+  const q = String(req.query?.q || '').trim().slice(0, 100);
+  if (!q) return res.json({ suggestions: [] });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(q)}`;
+    const response = await fetch(url, { signal: controller.signal, headers: YT_FETCH_HEADERS });
+    if (!response.ok) return res.json({ suggestions: [] });
+    const data = await response.json() as any;
+    const suggestions = Array.isArray(data?.[1])
+      ? data[1].filter((s: unknown) => typeof s === 'string').slice(0, 8)
+      : [];
+    return res.json({ suggestions });
+  } catch {
+    return res.json({ suggestions: [] });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/youtube/search', rateLimit(60, 60_000), async (req, res) => {
+  const q = String(req.query?.q || '').trim().slice(0, 140);
+  if (!q) {
+    return res.status(400).json({ error: 'Search query is required.' });
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const targetUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en&gl=US`;
+    const response = await fetch(targetUrl, { signal: controller.signal, headers: YT_FETCH_HEADERS });
+    if (!response.ok) {
+      return res.status(502).json({ error: `YouTube returned HTTP ${response.status}.`, videos: [] });
+    }
+    const html = await response.text();
+    const initialData = extractYtInitialData(html);
+    if (!initialData) {
+      return res.status(502).json({ error: 'Could not parse live YouTube results right now. Try pasting a YouTube video link.', videos: [] });
+    }
+    const videos: YouTubeSearchItem[] = [];
+    collectYouTubeVideos(initialData, videos, new Set<string>(), 28);
+    return res.json({ query: q, videos });
+  } catch (err: any) {
+    const msg = err?.name === 'AbortError'
+      ? 'YouTube search timed out. Try again or paste a direct video link.'
+      : 'Unable to reach YouTube search right now. Try pasting a direct video link.';
+    return res.status(502).json({ error: msg, videos: [] });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/youtube/shorts', rateLimit(40, 60_000), async (req, res) => {
+  const q = String(req.query?.q || 'shorts viral').trim().slice(0, 100) || 'shorts viral';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const targetUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en&gl=US`;
+    const response = await fetch(targetUrl, { signal: controller.signal, headers: YT_FETCH_HEADERS });
+    if (!response.ok) {
+      return res.status(502).json({ error: `YouTube returned HTTP ${response.status}.`, shorts: [] });
+    }
+    const html = await response.text();
+    const initialData = extractYtInitialData(html);
+    const shorts: YouTubeSearchItem[] = [];
+    if (initialData) collectYouTubeShorts(initialData, shorts, new Set<string>(), 20);
+    return res.json({ query: q, shorts });
+  } catch {
+    return res.status(502).json({ error: 'Unable to load Shorts right now.', shorts: [] });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/youtube/watch', rateLimit(60, 60_000), async (req, res) => {
+  const videoId = String(req.query?.v || '').trim();
+  if (!YT_VIDEO_ID_RE.test(videoId)) {
+    return res.status(400).json({ error: 'Valid YouTube video ID is required.' });
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en&gl=US`;
+    const response = await fetch(watchUrl, { signal: controller.signal, headers: YT_FETCH_HEADERS });
+    if (!response.ok) {
+      return res.status(502).json({ error: `YouTube returned HTTP ${response.status}.` });
+    }
+    const html = await response.text();
+    const initialData = extractYtInitialData(html);
+    const playerData = extractYtPlayerResponse(html);
+    const vd = playerData?.videoDetails || {};
+
+    const twoCol = initialData?.contents?.twoColumnWatchNextResults;
+    const contents: any[] = twoCol?.results?.results?.contents || [];
+    const primary = contents.find((c) => c?.videoPrimaryInfoRenderer)?.videoPrimaryInfoRenderer;
+    const secondary = contents.find((c) => c?.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer;
+    const owner = secondary?.owner?.videoOwnerRenderer;
+
+    const topButtons: any[] = primary?.videoActions?.menuRenderer?.topLevelButtons || [];
+    let likes = '';
+    for (const btn of topButtons) {
+      const vmTitle =
+        btn?.segmentedLikeDislikeButtonViewModel?.likeButtonViewModel?.likeButtonViewModel?.toggleButtonViewModel?.toggleButtonViewModel?.defaultButtonViewModel?.buttonViewModel?.title;
+      if (typeof vmTitle === 'string' && vmTitle.trim()) {
+        likes = vmTitle.trim();
+        break;
+      }
+      const legacy = readYtText(btn?.segmentedLikeDislikeButtonRenderer?.likeButton?.toggleButtonRenderer?.defaultText);
+      if (legacy) {
+        likes = legacy.trim();
+        break;
+      }
+    }
+
+    const ownerAvatarArr: any[] = owner?.thumbnail?.thumbnails || [];
+    const channelId = String(vd?.channelId || owner?.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '').trim();
+    const related: YouTubeSearchItem[] = [];
+    const secResults = twoCol?.secondaryResults?.secondaryResults;
+    if (secResults) collectYouTubeVideos(secResults, related, new Set<string>([videoId]), 20);
+
+    // Fetch real YouTube comments via InnerTube next endpoint when continuation token is present
+    const comments: YouTubeCommentItem[] = [];
+    const apiKey = (html.match(/"INNERTUBE_API_KEY":"([^"]+)"/) || [])[1] || '';
+    const clientVer = (html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/) || [])[1] || '2.20250101.00.00';
+    const commentSec = contents.find((c) => c?.itemSectionRenderer?.sectionIdentifier === 'comment-item-section');
+    const contToken = commentSec?.itemSectionRenderer?.contents?.[0]?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token || '';
+
+    if (apiKey && contToken) {
+      try {
+        const cCtrl = new AbortController();
+        const cTimer = setTimeout(() => cCtrl.abort(), 4500);
+        try {
+          const cResp = await fetch(`https://www.youtube.com/youtubei/v1/next?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            signal: cCtrl.signal,
+            headers: { ...YT_FETCH_HEADERS, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              context: { client: { hl: 'en', gl: 'US', clientName: 'WEB', clientVersion: clientVer } },
+              continuation: contToken
+            })
+          });
+          if (cResp.ok) {
+            const cData = await cResp.json() as any;
+            const muts: any[] = cData?.frameworkUpdates?.entityBatchUpdate?.mutations || [];
+            for (const m of muts) {
+              const p = m?.payload?.commentEntityPayload;
+              if (!p) continue;
+              const text = String(p?.properties?.content?.content || '').trim();
+              if (!text) continue;
+              comments.push({
+                id: String(p?.properties?.commentId || comments.length),
+                author: String(p?.author?.displayName || 'YouTube User'),
+                avatar: safeYtImageUrl(p?.author?.avatarThumbnailUrl),
+                text: text.slice(0, 1200),
+                likes: String(p?.toolbar?.likeCountNotliked || '').trim(),
+                published: String(p?.properties?.publishedTime || '').trim()
+              });
+              if (comments.length >= 20) break;
+            }
+          }
+        } finally {
+          clearTimeout(cTimer);
+        }
+      } catch {
+        // Comments are best-effort; never fail watch page if YouTube omits them
+      }
+    }
+
+    return res.json({
+      video: {
+        id: videoId,
+        title: String(vd?.title || readYtText(primary?.title) || 'YouTube Video').slice(0, 240),
+        channel: String(vd?.author || readYtText(owner?.title) || 'YouTube').slice(0, 120),
+        channelId: YT_CHANNEL_ID_RE.test(channelId) ? channelId : '',
+        channelAvatar: ownerAvatarArr.length ? safeYtImageUrl(ownerAvatarArr[ownerAvatarArr.length - 1]?.url || ownerAvatarArr[0]?.url) : '',
+        subscriberCount: readYtText(owner?.subscriberCountText).trim(),
+        views: vd?.viewCount ? formatCompactCount(String(vd.viewCount)) : readYtText(primary?.viewCount?.videoViewCountRenderer?.shortViewCount).trim(),
+        exactViews: vd?.viewCount ? `${Number(vd.viewCount).toLocaleString()} views` : '',
+        likes,
+        publishedText: readYtText(primary?.dateText).trim(),
+        duration: vd?.lengthSeconds ? formatDurationSeconds(String(vd.lengthSeconds)) : '',
+        description: String(vd?.shortDescription || '').slice(0, 8000),
+        isLive: Boolean(vd?.isLiveContent),
+        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+      },
+      related,
+      comments
+    });
+  } catch (err: any) {
+    return res.status(502).json({
+      error: err?.name === 'AbortError' ? 'Timed out loading video details.' : 'Unable to load video details right now.'
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/youtube/channel', rateLimit(40, 60_000), async (req, res) => {
+  const id = String(req.query?.id || '').trim();
+  let channelUrl = '';
+  if (YT_CHANNEL_ID_RE.test(id)) {
+    channelUrl = `https://www.youtube.com/channel/${encodeURIComponent(id)}/videos?hl=en&gl=US`;
+  } else if (YT_HANDLE_RE.test(id)) {
+    channelUrl = `https://www.youtube.com/${encodeURIComponent(id)}/videos?hl=en&gl=US`;
+  } else {
+    return res.status(400).json({ error: 'Valid YouTube channel ID or @handle is required.' });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(channelUrl, { signal: controller.signal, headers: YT_FETCH_HEADERS });
+    if (!response.ok) {
+      return res.status(502).json({ error: `YouTube returned HTTP ${response.status}.` });
+    }
+    const html = await response.text();
+    const initialData = extractYtInitialData(html);
+    if (!initialData) {
+      return res.status(502).json({ error: 'Unable to parse channel data right now.' });
+    }
+    const meta = initialData?.metadata?.channelMetadataRenderer || {};
+    const headerVm = initialData?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel;
+    const rows: any[] = headerVm?.metadata?.contentMetadataViewModel?.metadataRows || [];
+    let handle = '';
+    let subscribers = '';
+    for (const row of rows) {
+      for (const part of row?.metadataParts || []) {
+        const txt = readYtText(part?.text).trim();
+        if (txt.startsWith('@') && !handle) handle = txt;
+        else if (/subscriber/i.test(txt) && !subscribers) subscribers = txt;
+        else if (!subscribers && /^\d[\d.,]*[KMB]?$/i.test(txt)) subscribers = `${txt} subscribers`;
+      }
+    }
+    const resolvedId = YT_CHANNEL_ID_RE.test(String(meta?.externalId || '')) ? String(meta.externalId) : (YT_CHANNEL_ID_RE.test(id) ? id : '');
+    const channelName = String(meta?.title || headerVm?.title?.dynamicTextViewModel?.text?.content || 'YouTube Channel').slice(0, 120);
+    const avatarArr: any[] = meta?.avatar?.thumbnails || [];
+    const videos: YouTubeSearchItem[] = [];
+    collectYouTubeVideos(initialData?.contents, videos, new Set<string>(), 24, channelName, resolvedId);
+
+    return res.json({
+      channel: {
+        id: resolvedId,
+        name: channelName,
+        handle: handle || (YT_HANDLE_RE.test(id) ? id : ''),
+        subscribers,
+        avatar: avatarArr.length ? safeYtImageUrl(avatarArr[avatarArr.length - 1]?.url || avatarArr[0]?.url) : '',
+        description: String(meta?.description || '').slice(0, 2000),
+        url: resolvedId ? `https://www.youtube.com/channel/${resolvedId}` : `https://www.youtube.com/${handle || id}`
+      },
+      videos
+    });
+  } catch {
+    return res.status(502).json({ error: 'Unable to load channel right now.' });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/youtube/oembed', rateLimit(60, 60_000), async (req, res) => {
+  const videoId = String(req.query?.v || '').trim();
+  const listId = String(req.query?.list || '').trim();
+  let canonicalUrl = '';
+  if (videoId && YT_VIDEO_ID_RE.test(videoId)) {
+    canonicalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+  } else if (listId && YT_LIST_ID_RE.test(listId)) {
+    canonicalUrl = `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`;
+  } else {
+    return res.status(400).json({ error: 'Valid YouTube video ID or playlist ID is required.' });
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+    const response = await fetch(oembedUrl, { signal: controller.signal });
+    if (!response.ok) {
+      return res.status(404).json({ error: 'Video details unavailable.' });
+    }
+    const data = await response.json() as any;
+    return res.json({
+      id: videoId || '',
+      listId: listId || '',
+      title: String(data?.title || 'YouTube Video').slice(0, 200),
+      channel: String(data?.author_name || 'YouTube').slice(0, 120),
+      thumbnail: videoId && YT_VIDEO_ID_RE.test(videoId)
+        ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+        : safeYtImageUrl(data?.thumbnail_url)
+    });
+  } catch {
+    return res.status(502).json({ error: 'Could not load video metadata.' });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+// ============================================================================
 // Health Endpoint & Vite / Production Static Mounting
 // ============================================================================
 
@@ -2921,6 +3544,25 @@ async function startServer() {
       res.status(404).send('Robots.txt not found');
     }
   });
+
+  const staticTextMetaFiles: Array<{ route: string; relPath: string; contentType: string }> = [
+    { route: '/llms.txt', relPath: 'llms.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/humans.txt', relPath: 'humans.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/ai.txt', relPath: 'ai.txt', contentType: 'text/plain; charset=utf-8' },
+    { route: '/.well-known/security.txt', relPath: path.join('.well-known', 'security.txt'), contentType: 'text/plain; charset=utf-8' },
+    { route: '/manifest.json', relPath: 'manifest.json', contentType: 'application/manifest+json; charset=utf-8' },
+  ];
+  for (const metaFile of staticTextMetaFiles) {
+    app.get(metaFile.route, (_req, res) => {
+      const targetPath = path.resolve(process.cwd(), 'public', metaFile.relPath);
+      if (fs.existsSync(targetPath)) {
+        res.setHeader('Content-Type', metaFile.contentType);
+        res.sendFile(targetPath);
+      } else {
+        res.status(404).send('Not found');
+      }
+    });
+  }
 
   if (!isDev && hasDist) {
     const distPath = path.resolve(process.cwd(), 'dist');

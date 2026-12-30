@@ -141,8 +141,8 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
   'app_photopea': { id: 'app_photopea', name: 'Photopea' },
   'instagram': { id: 'app_instagram', name: 'Instagram' },
   'app_instagram': { id: 'app_instagram', name: 'Instagram' },
-  'youtube': { id: 'app_youtube', name: 'YouTube' },
-  'app_youtube': { id: 'app_youtube', name: 'YouTube' },
+  'youtube': { id: 'youtube', name: 'YouTube' },
+  'app_youtube': { id: 'youtube', name: 'YouTube' },
   'gmail': { id: 'app_gmail', name: 'Gmail' },
   'github': { id: 'app_github', name: 'GitHub' },
   'wikipedia': { id: 'browser', name: 'Wikipedia' },
@@ -2577,6 +2577,8 @@ Documented autonomously by ATLAS AI on ${new Date().toLocaleDateString()}
         const workflowSysInstruction = `You are ATLAS, the high-speed operating system intelligence and autonomous agent inside MashOS v1.8.0 with FULL OS control, visual screen perception, and an animated Mouse Pointer.
 ${liveWorkflowScreen.textSummary}
 
+BRAND PRONUNCIATION RULE: Whenever referring to spoken pronunciation or speaking "MashOS" (voice, TTS, introductions, announcements), always pronounce it as "MASH-OSS" ("Mash" like the English word + "OS" as the letters O-S, "MASH-oh-ess"). Never "May-shos", "Mash-ohs", or "MAY-shOS".
+
 WEBSITE FINDING & OPENING RULE:
 When finding, searching, visiting, or opening ANY website, NEVER open any separate browser app ([ACTION:OPEN_APP app="browser"] is forbidden). ALWAYS open it inside ATLAS AI's built-in Side Tab using [ACTION:BROWSE url="https://..."] or [ACTION:BROWSE query="topic or site name"].
 
@@ -2849,6 +2851,7 @@ Built-in apps: market, atlas, files, notes, docs, spreadsheets, slides, chat, co
 ${ATLAS_MASHSCRIPT_GUIDE}
 
 CRITICAL RULES:
+- BRAND PRONUNCIATION: Whenever referring to spoken pronunciation or speaking "MashOS" (voice, TTS, introductions, announcements), always pronounce it as "MASH-OSS" ("Mash" like the English word + "OS" as the letters O-S, "MASH-oh-ess"). Never "May-shos", "Mash-ohs", or "MAY-shOS".
 - LIVE VISUAL SCREEN & MOUSE POINTER: An up-to-date screenshot of the desktop AND the numbered clickable screen elements list are attached. When the user asks how the screen looks, what is open/visible, or asks you to click, hover, type into, scroll, drag, or interact with screen elements, inspect the attached screen image + Interactive Screen Elements list and emit pointer tags!
 - CLOSE MEANS CLOSE, NEVER MINIMIZE: When asked to close any tab, window, or app, use [ACTION:CLOSE_TAB target="current"] or [ACTION:CLOSE_APP app="..."] or [ACTION:WINDOW cmd="close" target="..."]. Never minimize unless explicitly told to minimize.
 - WEBSITE FINDING RULE: Whenever asked to find/visit/open a website, NEVER open separate browser app ([ACTION:OPEN_APP app="browser"] is forbidden). ALWAYS open it inside ATLAS Side Tab via [ACTION:BROWSE url="https://..."] or [ACTION:BROWSE query="topic or official site"]. Do NOT write an overview unless asked.

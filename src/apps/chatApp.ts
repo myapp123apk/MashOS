@@ -88,7 +88,7 @@ export const chatApp: AppDefinition = {
           photoURL: undefined,
           emoji: vmOs === 'win11' ? '🪟' : vmOs === 'macos' ? '🍎' : '🖥️'
         }
-      : (authManager.getCurrentUser() || {
+      : (authManager.getDisplayUser() || {
           uid: 'guest',
           username: 'guest',
           cleanUsername: 'guest',

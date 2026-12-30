@@ -11,9 +11,11 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
-  updateDoc
+  updateDoc,
+  where
 } from 'firebase/firestore';
 import firebaseAppletConfig from '../../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase.ts';
@@ -243,6 +245,46 @@ function buildSanitizedMetadataFields(input: {
   return extra;
 }
 
+async function mapConnectionDoc(uid: string, docIdFallback: string, data: Record<string, any>): Promise<PersistedGoogleConnection | null> {
+  const email = normalizeEmail(data.email);
+  if (!email || !email.includes('@')) return null;
+
+  const provider: MailProviderId =
+    data.provider === 'outlook' || data.provider === 'yahoo' ? data.provider : 'gmail';
+  const docId = String(data.id || docIdFallback);
+  const connectedAt = Number(data.connectedAt || 0) || Date.now();
+  connectedAtCache.set(`${uid}:${docId}`, connectedAt);
+
+  const decrypted = await decryptTokenEnvelope(
+    uid,
+    typeof data.ciphertext === 'string' ? data.ciphertext : '',
+    typeof data.iv === 'string' ? data.iv : ''
+  );
+
+  const expiresAt = Number(decrypted?.expiresAt || data.expiresAt || 0) || 0;
+  const scope = String(decrypted?.scope || data.scope || '').slice(0, 2048);
+
+  return {
+    id: docId,
+    accountId: `${provider}:${email}`,
+    provider,
+    email,
+    displayName: String(data.displayName || email.split('@')[0]).slice(0, 120),
+    picture: typeof data.picture === 'string' && data.picture.startsWith('https://') ? data.picture : undefined,
+    scope,
+    accessToken: decrypted?.accessToken || '',
+    expiresAt,
+    historyId: typeof data.historyId === 'string' && data.historyId ? data.historyId : undefined,
+    lastSyncedAt: typeof data.lastSyncedAt === 'number' ? data.lastSyncedAt : undefined,
+    messagesTotal: typeof data.messagesTotal === 'number' ? data.messagesTotal : undefined,
+    threadsTotal: typeof data.threadsTotal === 'number' ? data.threadsTotal : undefined,
+    needsUserAction: Boolean(data.needsUserAction),
+    connectedAt,
+    updatedAt: Number(data.updatedAt || connectedAt) || connectedAt,
+    tokenDecrypted: Boolean(decrypted?.accessToken)
+  };
+}
+
 export async function loadGoogleConnectionsFromFirestore(): Promise<PersistedGoogleConnection[]> {
   const uid = getAuthenticatedUid();
   if (!uid || !db) return [];
@@ -250,7 +292,13 @@ export async function loadGoogleConnectionsFromFirestore(): Promise<PersistedGoo
   const path = `users/${uid}/${GOOGLE_CONNECTIONS_COLLECTION}`;
   let snap;
   try {
-    snap = await getDocs(query(collection(db, 'users', uid, GOOGLE_CONNECTIONS_COLLECTION), limit(MAX_STORED_CONNECTIONS)));
+    snap = await getDocs(
+      query(
+        collection(db, 'users', uid, GOOGLE_CONNECTIONS_COLLECTION),
+        where('ownerUid', '==', uid),
+        limit(MAX_STORED_CONNECTIONS)
+      )
+    );
   } catch (error) {
     const code = (error as { code?: string })?.code || '';
     if (code === 'permission-denied') {
@@ -261,47 +309,71 @@ export async function loadGoogleConnectionsFromFirestore(): Promise<PersistedGoo
 
   const results: PersistedGoogleConnection[] = [];
   for (const docSnap of snap.docs) {
-    const data = docSnap.data() || {};
-    const email = normalizeEmail(data.email);
-    if (!email || !email.includes('@')) continue;
-
-    const provider: MailProviderId =
-      data.provider === 'outlook' || data.provider === 'yahoo' ? data.provider : 'gmail';
-    const docId = String(data.id || docSnap.id);
-    const connectedAt = Number(data.connectedAt || 0) || Date.now();
-    connectedAtCache.set(`${uid}:${docId}`, connectedAt);
-
-    const decrypted = await decryptTokenEnvelope(
-      uid,
-      typeof data.ciphertext === 'string' ? data.ciphertext : '',
-      typeof data.iv === 'string' ? data.iv : ''
-    );
-
-    const expiresAt = Number(decrypted?.expiresAt || data.expiresAt || 0) || 0;
-    const scope = String(decrypted?.scope || data.scope || '').slice(0, 2048);
-
-    results.push({
-      id: docId,
-      accountId: `${provider}:${email}`,
-      provider,
-      email,
-      displayName: String(data.displayName || email.split('@')[0]).slice(0, 120),
-      picture: typeof data.picture === 'string' && data.picture.startsWith('https://') ? data.picture : undefined,
-      scope,
-      accessToken: decrypted?.accessToken || '',
-      expiresAt,
-      historyId: typeof data.historyId === 'string' && data.historyId ? data.historyId : undefined,
-      lastSyncedAt: typeof data.lastSyncedAt === 'number' ? data.lastSyncedAt : undefined,
-      messagesTotal: typeof data.messagesTotal === 'number' ? data.messagesTotal : undefined,
-      threadsTotal: typeof data.threadsTotal === 'number' ? data.threadsTotal : undefined,
-      needsUserAction: Boolean(data.needsUserAction),
-      connectedAt,
-      updatedAt: Number(data.updatedAt || connectedAt) || connectedAt,
-      tokenDecrypted: Boolean(decrypted?.accessToken)
-    });
+    const mapped = await mapConnectionDoc(uid, docSnap.id, docSnap.data() || {});
+    if (mapped) results.push(mapped);
   }
 
   return results;
+}
+
+export function subscribeGoogleConnectionsFromFirestore(
+  uid: string,
+  onUpdate: (payload: { connections: PersistedGoogleConnection[]; removedAccountIds: string[]; isInitial: boolean }) => void
+): () => void {
+  if (!uid || !db) return () => {};
+  const path = `users/${uid}/${GOOGLE_CONNECTIONS_COLLECTION}`;
+  const q = query(
+    collection(db, 'users', uid, GOOGLE_CONNECTIONS_COLLECTION),
+    where('ownerUid', '==', uid),
+    limit(MAX_STORED_CONNECTIONS)
+  );
+  let active = true;
+  let initialSnapshot = true;
+
+  const unsub = onSnapshot(
+    q,
+    (snap) => {
+      if (!active || getAuthenticatedUid() !== uid) return;
+      const removedAccountIds: string[] = [];
+      for (const change of snap.docChanges()) {
+        if (change.type === 'removed') {
+          const data = change.doc.data() || {};
+          const email = normalizeEmail(data.email);
+          const provider: MailProviderId =
+            data.provider === 'outlook' || data.provider === 'yahoo' ? data.provider : 'gmail';
+          if (email && email.includes('@')) {
+            removedAccountIds.push(`${provider}:${email}`);
+          }
+          connectedAtCache.delete(`${uid}:${change.doc.id}`);
+        }
+      }
+      const isInitial = initialSnapshot;
+      initialSnapshot = false;
+
+      void (async () => {
+        const connections: PersistedGoogleConnection[] = [];
+        for (const docSnap of snap.docs) {
+          const mapped = await mapConnectionDoc(uid, docSnap.id, docSnap.data() || {});
+          if (mapped) connections.push(mapped);
+        }
+        if (!active || getAuthenticatedUid() !== uid) return;
+        onUpdate({ connections, removedAccountIds, isInitial });
+      })();
+    },
+    (error) => {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'permission-denied') {
+        handleFirestoreError(error, OperationType.LIST, path);
+      }
+    }
+  );
+
+  return () => {
+    active = false;
+    try {
+      unsub();
+    } catch { /* ignore */ }
+  };
 }
 
 export async function saveGoogleConnectionToFirestore(input: SaveGoogleConnectionInput): Promise<void> {

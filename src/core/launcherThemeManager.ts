@@ -2109,7 +2109,7 @@ export class LauncherThemeManager {
         startMenu.innerHTML = MASHOS_START_MENU_HTML;
       }
       (window as any).MashUI?.renderStartMenu?.();
-      authManager.syncUserIdentityAcrossUI(authManager.getCurrentUser());
+      authManager.syncUserIdentityAcrossUI(authManager.getDisplayUser());
     }
 
     const dock = document.querySelector('aside');

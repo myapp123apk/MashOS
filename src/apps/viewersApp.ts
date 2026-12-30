@@ -2,6 +2,8 @@ import { filesystem } from '../core/filesystem.ts';
 import { compileMashScript } from '../core/mashScriptEngine.ts';
 import type { AppDefinition } from '../core/types.ts';
 import { escapeHTML, formatBytes, isSafeHttpUrl, isSafeImageUrl } from '../core/utils.ts';
+import { buildSandboxedPreviewDoc, canPreviewLanguage, INTERACTIVE_PREVIEW_SANDBOX, isPythonLanguage } from './ai/aiShared.ts';
+import { mountPythonPreviewPanel, type PythonPreviewHandle } from './ai/pythonPreviewPanel.ts';
 
 interface ViewerFilePayload {
   path?: string;
@@ -453,10 +455,13 @@ export const textViewerApp: AppDefinition = {
     const file = getActiveViewerFile({ name: 'Code File', content: '', mime: 'text/plain' });
     const lowerName = file.name.toLowerCase();
     const mimeLow = (file.mime || '').toLowerCase();
+    const ext = lowerName.includes('.') ? lowerName.split('.').pop() || '' : '';
+    const isMsh = lowerName.endsWith('.msh');
+    const isPy = isPythonLanguage(ext) || mimeLow.includes('python');
     const isHtml = lowerName.endsWith('.html') || lowerName.endsWith('.htm') || mimeLow === 'text/html';
+    const isInteractivePreview = isHtml || (!isMsh && !isPy && canPreviewLanguage(ext));
     const isMd = lowerName.endsWith('.md') || lowerName.endsWith('.markdown') || mimeLow === 'text/markdown';
     const isJson = lowerName.endsWith('.json') || mimeLow === 'application/json';
-    const isMsh = lowerName.endsWith('.msh');
 
     let formattedContent = String(file.content ?? '');
     if (isJson && formattedContent.trim()) {
@@ -485,9 +490,14 @@ export const textViewerApp: AppDefinition = {
                 Run App
               </button>
             ` : ''}
-            ${isHtml ? `
-              <button id="text-viewer-html-btn" type="button" onclick="window.TextViewerCtrl.togglePreview()" class="px-2.5 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-[11px] cursor-pointer">
-                Preview HTML
+            ${isPy ? `
+              <button id="text-viewer-py-btn" type="button" onclick="window.TextViewerCtrl.togglePythonPreview()" class="px-2.5 py-1 bg-emerald-600 text-white rounded hover:bg-emerald-500 transition text-[11px] font-semibold cursor-pointer whitespace-nowrap">
+                Run &amp; Test Python
+              </button>
+            ` : ''}
+            ${isInteractivePreview ? `
+              <button id="text-viewer-html-btn" type="button" onclick="window.TextViewerCtrl.togglePreview()" class="px-2.5 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 transition text-[11px] cursor-pointer whitespace-nowrap">
+                Interactive Preview
               </button>
             ` : ''}
             ${isMd ? `
@@ -537,7 +547,9 @@ export const textViewerApp: AppDefinition = {
           <!-- Markdown Rendered Preview (hidden by default) -->
           <div id="text-viewer-md" class="hidden flex-1 p-6 overflow-auto bg-white text-gray-800 font-sans leading-relaxed text-sm select-text"></div>
           <!-- HTML Safe Preview Iframe (hidden by default) -->
-          <iframe id="text-viewer-frame" sandbox="allow-scripts" class="hidden flex-1 w-full h-full bg-white border-none"></iframe>
+          <iframe id="text-viewer-frame" sandbox="${INTERACTIVE_PREVIEW_SANDBOX}" allow="fullscreen; pointer-lock" class="hidden flex-1 w-full h-full bg-white border-none"></iframe>
+          <!-- Python Interactive Sandbox Preview (hidden by default) -->
+          <div id="text-viewer-python" class="hidden flex-1 min-h-0 w-full h-full bg-slate-950 overflow-hidden"></div>
         </div>
       </div>
     `;
@@ -546,7 +558,9 @@ export const textViewerApp: AppDefinition = {
     const file = getActiveViewerFile({ name: 'Code File', content: '', mime: 'text/plain' });
     (window as any).TextViewerCtrl = {
       isPreview: false,
+      isPyPreview: false,
       isMdPreview: false,
+      pythonHandle: null as PythonPreviewHandle | null,
       mshView: 'source' as 'source' | 'compiled' | 'ast',
       setMshView(mode: 'source' | 'compiled' | 'ast') {
         this.mshView = mode;
@@ -587,6 +601,30 @@ export const textViewerApp: AppDefinition = {
         (window as any)._activeOpenFile = { ...file };
         (window as any).MashCore?.apps?.open('notes', { reload: true });
       },
+      togglePythonPreview() {
+        this.isPyPreview = !this.isPyPreview;
+        const srcEl = document.getElementById('text-viewer-source');
+        const pyEl = document.getElementById('text-viewer-python');
+        const btn = document.getElementById('text-viewer-py-btn');
+        if (srcEl && pyEl) {
+          srcEl.classList.toggle('hidden', this.isPyPreview);
+          pyEl.classList.toggle('hidden', !this.isPyPreview);
+          if (this.isPyPreview) {
+            if (this.pythonHandle) {
+              this.pythonHandle.dispose();
+              this.pythonHandle = null;
+            }
+            this.pythonHandle = mountPythonPreviewPanel(pyEl, () => String(file.content || ''), {
+              title: `${file.name} · Python 3.12`,
+              autoWarmup: true
+            });
+          } else if (this.pythonHandle) {
+            this.pythonHandle.dispose();
+            this.pythonHandle = null;
+          }
+          if (btn) btn.innerText = this.isPyPreview ? 'View Source' : 'Run & Test Python';
+        }
+      },
       togglePreview() {
         this.isPreview = !this.isPreview;
         const srcEl = document.getElementById('text-viewer-source');
@@ -596,9 +634,11 @@ export const textViewerApp: AppDefinition = {
           srcEl.classList.toggle('hidden', this.isPreview);
           frameEl.classList.toggle('hidden', !this.isPreview);
           if (this.isPreview) {
-            frameEl.srcdoc = file.content || '';
+            const lower = String(file.name || '').toLowerCase();
+            const lang = lower.includes('.') ? lower.split('.').pop() || 'html' : 'html';
+            frameEl.srcdoc = buildSandboxedPreviewDoc(String(file.content || ''), lang);
           }
-          if (btn) btn.innerText = this.isPreview ? 'View Source' : 'Preview HTML';
+          if (btn) btn.innerText = this.isPreview ? 'View Source' : 'Interactive Preview';
         }
       },
       toggleMarkdownPreview() {
@@ -616,6 +656,13 @@ export const textViewerApp: AppDefinition = {
         }
       }
     };
+  },
+  onClose() {
+    const ctrl = (window as any).TextViewerCtrl;
+    if (ctrl?.pythonHandle) {
+      ctrl.pythonHandle.dispose();
+      ctrl.pythonHandle = null;
+    }
   }
 };
 

@@ -239,8 +239,27 @@ export function extractLatestCodeBlock(text: string): CodeBlock | null {
   return last;
 }
 
+export const INTERACTIVE_PREVIEW_SANDBOX =
+  'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads allow-popups';
+
+export function isMashScriptLanguage(lang: string): boolean {
+  const clean = (lang || '').toLowerCase();
+  return clean === 'mashscript' || clean === 'msh';
+}
+
+export function isPythonLanguage(lang: string): boolean {
+  const clean = (lang || '').toLowerCase();
+  return clean === 'python' || clean === 'py' || clean === 'python3' || clean === 'py3';
+}
+
 export function canPreviewLanguage(lang: string): boolean {
-  return ['html', 'htm', 'svg', 'xml'].includes((lang || '').toLowerCase());
+  return [
+    'html', 'htm', 'svg', 'xml', 'css',
+    'javascript', 'js', 'mjs', 'cjs',
+    'jsx', 'tsx', 'typescript', 'ts',
+    'python', 'py', 'python3', 'py3',
+    'mashscript', 'msh'
+  ].includes((lang || '').toLowerCase());
 }
 
 export function getExtensionForLanguage(lang: string): string {
@@ -250,6 +269,7 @@ export function getExtensionForLanguage(lang: string): string {
     css: 'css',
     javascript: 'js',
     js: 'js',
+    mjs: 'mjs',
     jsx: 'jsx',
     typescript: 'ts',
     ts: 'ts',
@@ -267,20 +287,90 @@ export function getExtensionForLanguage(lang: string): string {
     go: 'go',
     java: 'java',
     cpp: 'cpp',
-    c: 'c'
+    c: 'c',
+    mashscript: 'msh',
+    msh: 'msh'
   };
   return map[(lang || '').toLowerCase()] || 'txt';
 }
 
+const PREVIEW_ERROR_SHIM = `<script>
+(function(){
+  function showErr(msg){
+    var el = document.getElementById('__mash_preview_err__');
+    if(!el){
+      el = document.createElement('div');
+      el.id = '__mash_preview_err__';
+      el.style.cssText = 'position:fixed;left:10px;right:10px;bottom:10px;z-index:999999;background:#450a0a;color:#fecaca;border:1px solid #ef4444;border-radius:10px;padding:8px 12px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;box-shadow:0 8px 24px rgba(0,0,0,.45)';
+      var btn = document.createElement('button');
+      btn.textContent = '×';
+      btn.style.cssText = 'float:right;background:none;border:0;color:#fecaca;font-size:15px;cursor:pointer;line-height:1;margin-left:8px';
+      btn.onclick = function(){ el.remove(); };
+      el.appendChild(btn);
+      var span = document.createElement('span');
+      span.id = '__mash_preview_err_txt__';
+      el.appendChild(span);
+      (document.body || document.documentElement).appendChild(el);
+    }
+    var txt = document.getElementById('__mash_preview_err_txt__');
+    if(txt) txt.textContent = msg;
+  }
+  window.addEventListener('error', function(e){
+    showErr((e && e.message) ? e.message : 'Runtime error');
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e && e.reason;
+    showErr('Promise rejected: ' + ((r && r.message) ? r.message : String(r)));
+  });
+})();
+<\/script>`;
+
 export function buildSandboxedPreviewDoc(code: string, lang: string): string {
   const cleanLang = (lang || '').toLowerCase();
-  if (cleanLang === 'svg') {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#fff;font-family:system-ui,sans-serif}</style></head><body>${code}</body></html>`;
+  const safeScriptClose = (src: string) => src.replace(/<\/script/gi, '<\\/script');
+
+  if (cleanLang === 'svg' || cleanLang === 'xml') {
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:#0f172a;font-family:system-ui,sans-serif;overflow:hidden}.stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center;cursor:grab;user-select:none}.stage:active{cursor:grabbing}.stage>svg{max-width:92%;max-height:92%;transition:transform .08s ease;filter:drop-shadow(0 8px 24px rgba(0,0,0,.35))}.hud{position:fixed;right:10px;bottom:10px;display:flex;gap:4px;background:rgba(15,23,42,.85);border:1px solid rgba(148,163,184,.25);border-radius:8px;padding:4px}.hud button{background:#1e293b;color:#e2e8f0;border:0;border-radius:6px;padding:4px 8px;font:600 11px system-ui,sans-serif;cursor:pointer}.hud button:hover{background:#334155}</style>${PREVIEW_ERROR_SHIM}</head><body><div class="stage" id="stage">${code}</div><div class="hud"><button id="zi" type="button">+</button><button id="zo" type="button">−</button><button id="rst" type="button">Reset</button></div><script>(function(){var s=document.querySelector('#stage>svg');if(!s)return;var z=1,x=0,y=0,d=false,lx=0,ly=0;function a(){s.style.transform='translate('+x+'px,'+y+'px) scale('+z+')';}document.getElementById('zi').onclick=function(){z=Math.min(5,z+.25);a();};document.getElementById('zo').onclick=function(){z=Math.max(.25,z-.25);a();};document.getElementById('rst').onclick=function(){z=1;x=0;y=0;a();};var st=document.getElementById('stage');st.onwheel=function(e){e.preventDefault();z=Math.max(.25,Math.min(5,z+(e.deltaY<0?.15:-.15)));a();};st.onpointerdown=function(e){if(e.target.closest('button,a,input'))return;d=true;lx=e.clientX-x;ly=e.clientY-y;};window.onpointermove=function(e){if(!d)return;x=e.clientX-lx;y=e.clientY-ly;a();};window.onpointerup=function(){d=false;};})();<\/script></body></html>`;
   }
+
+  if (cleanLang === 'css') {
+    const safeCss = code.replace(/<\/style/gi, '<\\/style');
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.5}.preview-grid{display:grid;gap:14px;max-width:680px;margin:0 auto}.preview-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}button,.btn{cursor:pointer}input,textarea,select{font:inherit}</style><style>${safeCss}</style>${PREVIEW_ERROR_SHIM}</head><body><div class="preview-grid"><header><h1>Interactive CSS Preview</h1><p>Interact with elements below to test hover, focus, active, and form states.</p></header><div class="card"><h2>Sample Card</h2><p>This container lets you preview borders, shadows, spacing, and typography live.</p><div class="preview-row"><button type="button" class="btn primary">Primary Action</button><button type="button" class="btn secondary">Secondary</button><a href="#demo" onclick="event.preventDefault()">Sample Link</a></div></div><form class="preview-row" onsubmit="event.preventDefault();this.querySelector('output').textContent='Submitted: '+(this.querySelector('input').value||'empty');"><input type="text" placeholder="Type to test focus state..." /><button type="submit">Submit</button><output style="font-size:12px;color:#475569"></output></form></div></body></html>`;
+  }
+
+  if (cleanLang === 'jsx' || cleanLang === 'tsx') {
+    const cleaned = safeScriptClose(
+      code
+        .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+        .replace(/export\s+default\s+function\s+([A-Za-z0-9_]+)/g, 'function $1; window.__MashDefault = $1; function __noop_$1')
+        .replace(/export\s+default\s+([A-Za-z0-9_]+)\s*;?/g, 'window.__MashDefault = $1;')
+    );
+    const fixedCleaned = safeScriptClose(
+      code
+        .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+        .replace(/export\s+default\s+function\s+([A-Za-z0-9_]+)/g, 'function $1')
+        .replace(/export\s+default\s+/g, 'const __MashExport = ')
+        .replace(/export\s+(const|let|var|function|class)\s+/g, '$1 ')
+    );
+    void cleaned;
+    const matchFn = code.match(/export\s+default\s+function\s+([A-Za-z0-9_]+)/) || code.match(/(?:function|const)\s+([A-Z][A-Za-z0-9_]*)\s*(?:=|\()/);
+    const guessedName = matchFn ? matchFn[1] : '';
+    const preset = cleanLang === 'tsx' ? 'react,typescript' : 'react';
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"><\/script><script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"><\/script><script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"><\/script><style>html,body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#fff;color:#0f172a;line-height:1.5}</style>${PREVIEW_ERROR_SHIM}</head><body><div id="root"></div><script type="text/babel" data-presets="${preset}">const { useState, useEffect, useRef, useMemo, useCallback, useReducer, createContext, useContext } = React;\n${fixedCleaned}\n(function(){var C=typeof __MashExport!=='undefined'?__MashExport:${guessedName ? `(typeof ${guessedName}!=='undefined'?${guessedName}:null)` : 'null'};var r=document.getElementById('root');if(C&&r){ReactDOM.createRoot(r).render(typeof C==='function'?React.createElement(C):C);}else if(r&&!r.innerHTML){r.innerHTML='<p style="color:#64748b;font-size:13px">Export a React component to preview it interactively.</p>';}})();<\/script></body></html>`;
+  }
+
+  if (['javascript', 'js', 'mjs', 'cjs', 'typescript', 'ts'].includes(cleanLang)) {
+    const safeJs = safeScriptClose(code);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif}.bar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:#111827;border-bottom:1px solid #1e293b;font-size:12px}.bar button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer}.bar button.sec{background:#1f2937;color:#cbd5e1;margin-left:6px}#app{padding:14px;background:#fff;color:#0f172a;min-height:120px;border-bottom:1px solid #1e293b}#console{flex:1;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;white-space:pre-wrap}.log{color:#e2e8f0}.warn{color:#fde047}.err{color:#fca5a5}.info{color:#7dd3fc}</style>${PREVIEW_ERROR_SHIM}</head><body><div class="bar"><span>Interactive ${cleanLang.toUpperCase()} Playground</span><div><button id="run-btn" type="button">Run</button><button id="clr-btn" class="sec" type="button">Clear</button></div></div><div id="app"></div><div id="console"></div><script>(function(){var out=document.getElementById('console');var app=document.getElementById('app');function fmt(a){if(typeof a==='object'&&a!==null){try{return JSON.stringify(a,null,2);}catch(e){return String(a);}}return String(a);}function write(cls,args){var d=document.createElement('div');d.className=cls;d.textContent=Array.prototype.slice.call(args).map(fmt).join(' ');out.appendChild(d);out.scrollTop=out.scrollHeight;}console.log=function(){write('log',arguments);};console.info=function(){write('info',arguments);};console.warn=function(){write('warn',arguments);};console.error=function(){write('err',arguments);};function run(){out.innerHTML='';app.innerHTML='';try{(function(){${safeJs}\n})();}catch(e){write('err',[e&&e.stack?e.stack:String(e)]);}}document.getElementById('run-btn').onclick=run;document.getElementById('clr-btn').onclick=function(){out.innerHTML='';};run();})();<\/script></body></html>`;
+  }
+
   if (/<!doctype|<html/i.test(code)) {
-    return code;
+    if (/<\/head>/i.test(code)) {
+      return code.replace(/<\/head>/i, `${PREVIEW_ERROR_SHIM}</head>`);
+    }
+    return `${PREVIEW_ERROR_SHIM}${code}`;
   }
-  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:16px;font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#111;background:#fff}</style></head><body>${code}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:16px;font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#111;background:#fff}</style>${PREVIEW_ERROR_SHIM}</head><body>${code}</body></html>`;
 }
 
 /**

@@ -376,6 +376,14 @@ export class AuthManager {
     return this.currentUser;
   }
 
+  public getDisplayUser(): UserAccount | null {
+    if (this.currentUser) return this.currentUser;
+    if (!isVmSandboxMode() && auth?.currentUser) {
+      return this.buildFallbackAccount(auth.currentUser);
+    }
+    return null;
+  }
+
   public isEmailVerified(): boolean {
     return true;
   }
@@ -553,6 +561,11 @@ export class AuthManager {
 
         if (user) {
           this.verifyingCloudIdentity = true;
+          const provisionalAccount =
+            this.currentUser?.uid === user.uid ? this.currentUser : this.buildFallbackAccount(user);
+          try {
+            this.syncUserIdentityAcrossUI(provisionalAccount);
+          } catch { /* ignore */ }
           lockScreenManager.updateUserBadge();
           try {
             if (typeof navigator === 'undefined' || navigator.onLine) {
@@ -571,7 +584,28 @@ export class AuthManager {
               }
             }
 
-            const account = await this.resolveCloudAccount(user);
+            if (!auth?.currentUser || auth.currentUser.uid !== user.uid) {
+              this.verifyingCloudIdentity = false;
+              return;
+            }
+
+            let account: UserAccount;
+            try {
+              account = await this.withTimeout(
+                this.resolveCloudAccount(user),
+                8000,
+                'resolveCloudAccount'
+              );
+            } catch (resolveErr) {
+              console.warn('Cloud profile lookup timed out, using Firebase fallback:', resolveErr);
+              account = this.currentUser?.uid === user.uid ? this.currentUser : this.buildFallbackAccount(user);
+            }
+
+            if (!auth?.currentUser || auth.currentUser.uid !== user.uid) {
+              this.verifyingCloudIdentity = false;
+              return;
+            }
+
             this.verifyingCloudIdentity = false;
             this.notifyUserChange(account);
 
@@ -592,7 +626,17 @@ export class AuthManager {
           } catch (err) {
             console.warn('Cloud identity verification error:', err);
             this.verifyingCloudIdentity = false;
-            lockScreenManager.updateUserBadge();
+            if (auth?.currentUser && auth.currentUser.uid === user.uid) {
+              const fallback = this.currentUser?.uid === user.uid ? this.currentUser : this.buildFallbackAccount(user);
+              this.notifyUserChange(fallback);
+              if (isSessionUnlocked) {
+                this.showDesktopUI(fallback);
+              } else {
+                lockScreenManager.updateUserBadge();
+              }
+            } else {
+              lockScreenManager.updateUserBadge();
+            }
           }
         } else {
           // No active Firebase Auth session -> keep only stored username and route to login/choice
