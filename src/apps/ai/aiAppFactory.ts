@@ -202,13 +202,13 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
                       ${g.items
                         .map(
                           c => `
-                            <div class="mai-chat-item${c.id === state.activeChatId ? ' is-active' : ''}" onclick="window.${ctrlName}.selectChat('${escapeHTML(c.id)}')">
+                            <div class="mai-chat-item${c.id === state.activeChatId ? ' is-active' : ''}" data-chat-id="${escapeHTML(c.id)}" onclick="window.${ctrlName}.selectChat(this.dataset.chatId)">
                               <span class="mai-chat-item-title">${c.pinned ? '📌 ' : ''}${escapeHTML(c.title)}</span>
                               <div class="mai-chat-item-actions" onclick="event.stopPropagation()">
-                                <button type="button" title="${c.pinned ? 'Unpin' : 'Pin'}" onclick="window.${ctrlName}.togglePin('${escapeHTML(c.id)}')">
+                                <button type="button" title="${c.pinned ? 'Unpin' : 'Pin'}" data-chat-id="${escapeHTML(c.id)}" onclick="window.${ctrlName}.togglePin(this.dataset.chatId)">
                                   <i data-lucide="pin" class="w-3 h-3"></i>
                                 </button>
-                                <button type="button" title="Delete" onclick="window.${ctrlName}.deleteChat('${escapeHTML(c.id)}')">
+                                <button type="button" title="Delete" data-chat-id="${escapeHTML(c.id)}" onclick="window.${ctrlName}.deleteChat(this.dataset.chatId)">
                                   <i data-lucide="trash-2" class="w-3 h-3"></i>
                                 </button>
                               </div>
@@ -244,9 +244,9 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
         <div class="mai-msg mai-msg-user" data-msg-id="${escapeHTML(msg.id)}">
           <div class="mai-user-bubble">${msg.attachment ? `<div class="mai-attach-tag"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> ${escapeHTML(msg.attachment.name)}</div>` : ''}<div class="mai-user-text">${escapeHTML(msg.content)}</div></div>
           <div class="mai-msg-tools is-user">
-            <button type="button" title="Copy" onclick="window.${ctrlName}.copyMessage('${escapeHTML(msg.id)}')"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-            <button type="button" title="Edit & resend" onclick="window.${ctrlName}.editMessage('${escapeHTML(msg.id)}')"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
-            <button type="button" title="Save to ${escapeHTML(skin.memoryLabel)}" onclick="window.${ctrlName}.saveFromMessage('${escapeHTML(msg.id)}')"><i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i></button>
+            <button type="button" title="Copy" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.copyMessage(this.dataset.msgId)"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+            <button type="button" title="Edit & resend" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.editMessage(this.dataset.msgId)"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+            <button type="button" title="Save to ${escapeHTML(skin.memoryLabel)}" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.saveFromMessage(this.dataset.msgId)"><i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i></button>
           </div>
         </div>
       `;
@@ -261,7 +261,7 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
         <div class="mai-assistant-avatar">${skin.brandSvg}</div>
         <div class="mai-assistant-body">
           ${msg.reasoning ? `
-            <details class="mai-reasoning"${showReasoningOpen ? ' open' : ''} ontoggle="window.${ctrlName}.onReasoningToggle('${escapeHTML(msg.id)}', this.open)">
+            <details class="mai-reasoning"${showReasoningOpen ? ' open' : ''} data-msg-id="${escapeHTML(msg.id)}" ontoggle="window.${ctrlName}.onReasoningToggle(this.dataset.msgId, this.open)">
               <summary>${escapeHTML(skin.reasoningLabel)}</summary>
               <div class="mai-reasoning-body">${escapeHTML(msg.reasoning)}</div>
             </details>
@@ -269,9 +269,9 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
           <div class="mai-prose">${rendered.html || (state.streaming && isLastAssistant ? '<span class="mai-cursor"></span>' : '')}</div>
           ${!(state.streaming && isLastAssistant) ? `
             <div class="mai-msg-tools">
-              <button type="button" title="Copy" onclick="window.${ctrlName}.copyMessage('${escapeHTML(msg.id)}')"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
-              <button type="button" title="Regenerate" onclick="window.${ctrlName}.regenerate('${escapeHTML(msg.id)}')"><i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i></button>
-              <button type="button" title="Open in ${escapeHTML(skin.canvasLabel)}" onclick="window.${ctrlName}.openMessageInCanvas('${escapeHTML(msg.id)}')"><i data-lucide="panel-right-open" class="w-3.5 h-3.5"></i></button>
+              <button type="button" title="Copy" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.copyMessage(this.dataset.msgId)"><i data-lucide="copy" class="w-3.5 h-3.5"></i></button>
+              <button type="button" title="Regenerate" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.regenerate(this.dataset.msgId)"><i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i></button>
+              <button type="button" title="Open in ${escapeHTML(skin.canvasLabel)}" data-msg-id="${escapeHTML(msg.id)}" onclick="window.${ctrlName}.openMessageInCanvas(this.dataset.msgId)"><i data-lucide="panel-right-open" class="w-3.5 h-3.5"></i></button>
               ${msg.model ? `<span class="mai-msg-model">${escapeHTML(getModelDisplayName(msg.model))}</span>` : ''}
             </div>
           ` : ''}
@@ -292,7 +292,7 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
             ${skin.promptStarters
               .map(
                 s => `
-                  <button type="button" class="mai-starter" onclick="window.${ctrlName}.useStarter(${escapeHTML(JSON.stringify(s.prompt))})">
+                  <button type="button" class="mai-starter" data-prompt="${escapeHTML(s.prompt)}" onclick="window.${ctrlName}.useStarter(this.dataset.prompt)">
                     <strong>${escapeHTML(s.title)}</strong>
                     <span>${escapeHTML(s.prompt)}</span>
                   </button>
@@ -386,7 +386,7 @@ export function createAIApp(skin: AIAppSkin): AppDefinition {
                         m => `
                           <div class="mai-mem-item">
                             <span>${escapeHTML(m.text)}</span>
-                            <button type="button" class="mai-icon-btn" title="Delete memory" onclick="window.${ctrlName}.deleteMemory('${escapeHTML(m.id)}')">
+                            <button type="button" class="mai-icon-btn" title="Delete memory" data-mem-id="${escapeHTML(m.id)}" onclick="window.${ctrlName}.deleteMemory(this.dataset.memId)">
                               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                             </button>
                           </div>

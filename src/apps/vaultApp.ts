@@ -296,14 +296,14 @@ function renderVault() {
                     </div>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <button onclick="window.MashVaultCtrl.toggleReveal('${escapeHTML(rec.id)}')" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] cursor-pointer">${dec ? 'Hide' : 'Unlock'}</button>
-                    <button onclick="window.MashVaultCtrl.copySecret('${escapeHTML(rec.id)}')" title="Copy secret (auto-clears in 25s)" class="p-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-300 cursor-pointer">
+                    <button data-vault-id="${escapeHTML(rec.id)}" onclick="window.MashVaultCtrl.toggleReveal(this.dataset.vaultId)" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] cursor-pointer">${dec ? 'Hide' : 'Unlock'}</button>
+                    <button data-vault-id="${escapeHTML(rec.id)}" onclick="window.MashVaultCtrl.copySecret(this.dataset.vaultId)" title="Copy secret (auto-clears in 25s)" class="p-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-300 cursor-pointer">
                       <i data-lucide="copy" class="w-3.5 h-3.5"></i>
                     </button>
-                    <button onclick="window.MashVaultCtrl.startEdit('${escapeHTML(rec.id)}')" class="p-1.5 rounded-lg hover:bg-white/15 text-slate-300 cursor-pointer">
+                    <button data-vault-id="${escapeHTML(rec.id)}" onclick="window.MashVaultCtrl.startEdit(this.dataset.vaultId)" class="p-1.5 rounded-lg hover:bg-white/15 text-slate-300 cursor-pointer">
                       <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                     </button>
-                    <button onclick="window.MashVaultCtrl.deleteEntry('${escapeHTML(rec.id)}')" class="p-1.5 rounded-lg hover:bg-rose-500/25 text-slate-300 hover:text-rose-300 cursor-pointer">
+                    <button data-vault-id="${escapeHTML(rec.id)}" onclick="window.MashVaultCtrl.deleteEntry(this.dataset.vaultId)" class="p-1.5 rounded-lg hover:bg-rose-500/25 text-slate-300 hover:text-rose-300 cursor-pointer">
                       <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
                   </div>

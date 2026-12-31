@@ -300,8 +300,8 @@ class MacroManager {
                   <div class="text-[10px] text-slate-400 mt-0.5 truncate">${m.steps.map((s) => escapeHTML(s.label)).join(' → ')}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <button onclick="window.MacroMgr.runMacro('${escapeHTML(m.id)}')" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-[11px] font-semibold cursor-pointer">Run</button>
-                  <button onclick="window.MacroMgr.deleteMacro('${escapeHTML(m.id)}')" class="p-1.5 rounded-xl bg-white/5 hover:bg-rose-500/30 text-slate-300 hover:text-rose-200 cursor-pointer">
+                  <button data-macro-id="${escapeHTML(m.id)}" onclick="window.MacroMgr.runMacro(this.dataset.macroId)" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-[11px] font-semibold cursor-pointer">Run</button>
+                  <button data-macro-id="${escapeHTML(m.id)}" onclick="window.MacroMgr.deleteMacro(this.dataset.macroId)" class="p-1.5 rounded-xl bg-white/5 hover:bg-rose-500/30 text-slate-300 hover:text-rose-200 cursor-pointer">
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   </button>
                 </div>

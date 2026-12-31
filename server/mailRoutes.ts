@@ -437,8 +437,8 @@ function buildMimeRaw(opts: {
   references?: string;
   attachments?: AttachmentUpload[];
 }): string {
-  const boundaryAlt = `mashos_alt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  const boundaryMix = `mashos_mix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  const boundaryAlt = `mashos_alt_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
+  const boundaryMix = `mashos_mix_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
   const headers: string[] = [];
 
   if (opts.from) headers.push(`From: ${sanitizeHeaderValue(opts.from, 300)}`);
@@ -516,6 +516,9 @@ function buildMimeRaw(opts: {
 }
 
 async function gmailFetch(token: string, path: string, init: RequestInit = {}): Promise<any> {
+  if (path.startsWith('http') && path !== GOOGLE_USERINFO_URL) {
+    throw new GmailHttpError(400, 'Disallowed upstream mail endpoint.');
+  }
   const url = path.startsWith('http') ? path : `${GMAIL_API_BASE}${path}`;
   const resp = await fetch(url, {
     ...init,
@@ -938,13 +941,16 @@ export function registerMailRoutes(app: Express, deps: MailRouteDeps) {
     }
     try {
       const filename = sanitizeFilename(req.query.filename);
-      const mimeType = sanitizeMimeType(req.query.mimeType);
+      const rawMime = sanitizeMimeType(req.query.mimeType);
+      const safeDownloadMime = /(html|xml|svg|javascript|ecmascript)/i.test(rawMime)
+        ? 'application/octet-stream'
+        : rawMime;
       const att = await gmailFetch(
         token,
         `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`
       );
       const buf = base64UrlDecodeToBuffer(att?.data);
-      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Type', safeDownloadMime);
       res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/"/g, "'")}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');

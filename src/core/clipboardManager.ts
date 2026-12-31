@@ -2,7 +2,7 @@
 import { userCloudSync, CLOUD_APP_STATE_EVENT } from './userCloudSync.ts';
 import { filesystem } from './filesystem.ts';
 import { notifications } from './notifications.ts';
-import { escapeHTML, refreshIcons } from './utils.ts';
+import { escapeHTML, isSafeImageUrl, refreshIcons } from './utils.ts';
 
 export interface ClipboardItem {
   id: string;
@@ -266,9 +266,11 @@ class ClipboardManager {
     listEl.innerHTML = filtered.map((item) => {
       const icon = item.kind === 'image' ? 'image' : item.kind === 'code' ? 'code-2' : 'align-left';
       const rel = new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const safeItemId = escapeHTML(item.id);
+      const safeImg = item.kind === 'image' && isSafeImageUrl(item.content) ? item.content : '';
       return `
         <div class="group p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 transition flex items-start gap-2.5">
-          <button type="button" onclick="window.ClipboardMgr.pasteItem('${escapeHTML(item.id)}')" class="flex-1 text-left min-w-0 cursor-pointer">
+          <button type="button" data-clip-id="${safeItemId}" onclick="window.ClipboardMgr.pasteItem(this.dataset.clipId)" class="flex-1 text-left min-w-0 cursor-pointer">
             <div class="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1">
               <i data-lucide="${icon}" class="w-3 h-3 text-sky-400 shrink-0"></i>
               <span class="uppercase font-mono">${escapeHTML(item.kind)}</span>
@@ -277,16 +279,18 @@ class ClipboardManager {
               ${item.pinned ? '<span class="text-amber-400 font-semibold">Pinned</span>' : ''}
             </div>
             ${item.kind === 'image'
-              ? `<img src="${escapeHTML(item.content)}" class="max-h-16 rounded-lg border border-white/10" alt="Clipboard image" />`
+              ? (safeImg
+                ? `<img src="${escapeHTML(safeImg)}" class="max-h-16 rounded-lg border border-white/10" alt="Clipboard image" />`
+                : `<div class="text-xs text-rose-300 italic">Blocked unsafe image</div>`)
               : `<div class="text-xs text-slate-100 line-clamp-2 break-words ${item.kind === 'code' ? 'font-mono text-[11px] text-emerald-200' : ''}">${escapeHTML(item.preview)}</div>`
             }
           </button>
           <div class="flex flex-col gap-1 shrink-0">
-            <button type="button" title="${item.pinned ? 'Unpin' : 'Pin'}" onclick="window.ClipboardMgr.togglePin('${escapeHTML(item.id)}')"
+            <button type="button" title="${item.pinned ? 'Unpin' : 'Pin'}" data-clip-id="${safeItemId}" onclick="window.ClipboardMgr.togglePin(this.dataset.clipId)"
               class="p-1 rounded-lg hover:bg-white/15 cursor-pointer ${item.pinned ? 'text-amber-400' : 'text-slate-400'}">
               <i data-lucide="pin" class="w-3 h-3"></i>
             </button>
-            <button type="button" title="Delete" onclick="window.ClipboardMgr.remove('${escapeHTML(item.id)}')"
+            <button type="button" title="Delete" data-clip-id="${safeItemId}" onclick="window.ClipboardMgr.remove(this.dataset.clipId)"
               class="p-1 rounded-lg hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 cursor-pointer">
               <i data-lucide="trash-2" class="w-3 h-3"></i>
             </button>
@@ -404,8 +408,15 @@ class ClipboardManager {
         const editor = document.getElementById('doc-editor');
         const titleInput = document.getElementById('doc-title-input') as HTMLInputElement | null;
         if (editor) {
-          if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(node.name) && node.content?.startsWith('data:image')) {
-            editor.insertAdjacentHTML('beforeend', `<p><img src="${node.content}" alt="${escapeHTML(node.name)}" style="max-width:100%;border-radius:8px;" /></p>`);
+          if (/\.(png|jpg|jpeg|webp|gif|bmp|avif)$/i.test(node.name) && node.content && isSafeImageUrl(node.content)) {
+            const p = document.createElement('p');
+            const img = document.createElement('img');
+            img.src = node.content;
+            img.alt = node.name;
+            img.style.maxWidth = '100%';
+            img.style.borderRadius = '8px';
+            p.appendChild(img);
+            editor.appendChild(p);
           } else {
             const safeText = escapeHTML(node.content || '').replace(/\n/g, '<br/>');
             editor.insertAdjacentHTML('beforeend', `<p>${safeText}</p>`);
@@ -415,7 +426,7 @@ class ClipboardManager {
           notifications.add('Cross-App Drop', `Inserted ${node.name} into Docs.`, 'success');
         }
       } else if (target.appId === 'paint') {
-        if (/\.(png|jpg|jpeg|webp|gif)$/i.test(node.name) && node.content?.startsWith('data:image')) {
+        if (/\.(png|jpg|jpeg|webp|gif|bmp|avif)$/i.test(node.name) && node.content && isSafeImageUrl(node.content)) {
           const canvas = target.el.querySelector('canvas') as HTMLCanvasElement | null;
           if (canvas) {
             const ctx = canvas.getContext('2d');

@@ -449,12 +449,12 @@ export const virtualOsApp: AppDefinition = {
                       </span>
                     </div>
                     <div class="flex items-center space-x-1.5">
-                      <button onclick="window.MashVirtualOSCtrl?.reloadTab('${escapeHTML(tab.id)}')"
+                      <button data-tab-id="${escapeHTML(tab.id)}" onclick="window.MashVirtualOSCtrl?.reloadTab(this.dataset.tabId)"
                         class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 flex items-center space-x-1 cursor-pointer transition text-[10px]">
                         <i data-lucide="rotate-cw" class="w-3 h-3"></i>
                         <span>Reset VM</span>
                       </button>
-                      <button onclick="window.MashVirtualOSCtrl?.closeTab('${escapeHTML(tab.id)}')"
+                      <button data-tab-id="${escapeHTML(tab.id)}" onclick="window.MashVirtualOSCtrl?.closeTab(this.dataset.tabId)"
                         class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/35 text-red-200 flex items-center space-x-1 cursor-pointer transition text-[10px]">
                         <i data-lucide="square" class="w-3 h-3"></i>
                         <span>Power Off</span>

@@ -1181,7 +1181,7 @@ export class DesktopManager {
     grid.innerHTML = icons.map((iconName) => {
       const selected = this.customizingIcon === iconName;
       return `
-        <button type="button" onclick="window.DesktopMgr.selectCustomIcon('${escapeHTML(iconName)}')"
+        <button type="button" data-icon-name="${escapeHTML(iconName)}" onclick="window.DesktopMgr.selectCustomIcon(this.dataset.iconName)"
           title="${escapeHTML(iconName)}"
           class="h-10 rounded-xl border flex items-center justify-center transition cursor-pointer ${
             selected
@@ -1201,7 +1201,7 @@ export class DesktopManager {
     grid.innerHTML = BG_PRESET_CHOICES.map((preset) => {
       const selected = this.customizingBg === preset.value;
       return `
-        <button type="button" onclick="window.DesktopMgr.selectCustomBg('${escapeHTML(preset.value)}')"
+        <button type="button" data-bg-value="${escapeHTML(preset.value)}" onclick="window.DesktopMgr.selectCustomBg(this.dataset.bgValue)"
           title="${escapeHTML(preset.label)}"
           class="h-8 rounded-xl ${preset.value} border-2 transition cursor-pointer flex items-center justify-center ${
             selected ? 'border-white scale-105 ring-2 ring-sky-400/60' : 'border-white/20 hover:scale-105'

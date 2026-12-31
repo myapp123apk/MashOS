@@ -1992,31 +1992,55 @@ export class ChatEngine {
 
     menu.innerHTML = `
       <div class="flex items-center justify-around px-2 py-1.5 border-b border-gray-100 bg-gray-50/80 mb-1">
-        <button type="button" class="hover:scale-125 transition cursor-pointer" onclick="window.MashChatCtrl.addReaction('${msgId}', '👍'); document.getElementById('chat-msg-context-menu')?.remove();">👍</button>
-        <button type="button" class="hover:scale-125 transition cursor-pointer" onclick="window.MashChatCtrl.addReaction('${msgId}', '❤️'); document.getElementById('chat-msg-context-menu')?.remove();">❤️</button>
-        <button type="button" class="hover:scale-125 transition cursor-pointer" onclick="window.MashChatCtrl.addReaction('${msgId}', '😂'); document.getElementById('chat-msg-context-menu')?.remove();">😂</button>
-        <button type="button" class="hover:scale-125 transition cursor-pointer" onclick="window.MashChatCtrl.addReaction('${msgId}', '🔥'); document.getElementById('chat-msg-context-menu')?.remove();">🔥</button>
+        <button type="button" data-reaction="👍" class="hover:scale-125 transition cursor-pointer">👍</button>
+        <button type="button" data-reaction="❤️" class="hover:scale-125 transition cursor-pointer">❤️</button>
+        <button type="button" data-reaction="😂" class="hover:scale-125 transition cursor-pointer">😂</button>
+        <button type="button" data-reaction="🔥" class="hover:scale-125 transition cursor-pointer">🔥</button>
       </div>
       ${msg.text && !msg.isDeleted ? `
-        <button type="button" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left" onclick="navigator.clipboard?.writeText?.(${JSON.stringify(msg.text)}); window.MashCore?.notifications?.add?.('Chat', 'Message copied to clipboard', 'info'); document.getElementById('chat-msg-context-menu')?.remove();">
+        <button type="button" data-action="copy" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left">
           <i data-lucide="copy" class="w-3.5 h-3.5"></i>
           <span>Copy text</span>
         </button>
       ` : ''}
-      <button type="button" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left" onclick="window.MashChatCtrl.replyToMessage('${msgId}'); document.getElementById('chat-msg-context-menu')?.remove();">
+      <button type="button" data-action="reply" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left">
         <i data-lucide="reply" class="w-3.5 h-3.5"></i>
         <span>Reply</span>
       </button>
-      <button type="button" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left" onclick="window.MashChatCtrl.toggleStarMessage('${msgId}'); document.getElementById('chat-msg-context-menu')?.remove();">
+      <button type="button" data-action="star" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-amber-50 hover:text-amber-800 transition cursor-pointer text-left">
         <i data-lucide="star" class="w-3.5 h-3.5 ${msg.isStarred ? 'fill-amber-400 text-amber-500' : ''}"></i>
         <span>${msg.isStarred ? 'Unstar message' : 'Star message'}</span>
       </button>
       <div class="h-px bg-gray-100 my-1"></div>
-      <button type="button" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-red-50 text-red-600 transition cursor-pointer text-left font-semibold" onclick="window.MashChatCtrl.promptDeleteMessage('${msgId}'); document.getElementById('chat-msg-context-menu')?.remove();">
+      <button type="button" data-action="delete" class="w-full flex items-center space-x-2 px-3 py-1.5 hover:bg-red-50 text-red-600 transition cursor-pointer text-left font-semibold">
         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
         <span>Delete message...</span>
       </button>
     `;
+
+    menu.querySelectorAll<HTMLButtonElement>('[data-reaction]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const emoji = btn.dataset.reaction || '';
+        if (emoji) this.addReaction(msgId, emoji);
+        menu.remove();
+      });
+    });
+    menu.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.action;
+        if (action === 'copy' && msg.text) {
+          navigator.clipboard?.writeText?.(msg.text);
+          notifications.add('Chat', 'Message copied to clipboard', 'info');
+        } else if (action === 'reply') {
+          this.replyToMessage(msgId);
+        } else if (action === 'star') {
+          this.toggleStarMessage(msgId);
+        } else if (action === 'delete') {
+          this.promptDeleteMessage(msgId);
+        }
+        menu.remove();
+      });
+    });
 
     document.body.appendChild(menu);
     refreshIcons(menu);

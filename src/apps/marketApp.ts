@@ -139,7 +139,7 @@ function renderFilterBar() {
   bar.innerHTML = FILTER_TABS.map((tab) => {
     const active = activeCategory === tab;
     return `
-      <button type="button" onclick="window.MashMarketCtrl.setCategory('${escapeHTML(tab)}')"
+      <button type="button" data-category="${escapeHTML(tab)}" onclick="window.MashMarketCtrl.setCategory(this.dataset.category)"
         class="px-2.5 py-1 text-xs font-medium rounded-md transition whitespace-nowrap shrink-0 cursor-pointer ${
           active
             ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
@@ -175,7 +175,7 @@ function renderAppList() {
     const installing = marketService.isInstalling(entry.id);
     const rating = marketService.getRating(entry.id);
     return `
-      <button type="button" onclick="window.MashMarketCtrl.selectApp('${escapeHTML(entry.id)}')"
+      <button type="button" data-app-id="${escapeHTML(entry.id)}" onclick="window.MashMarketCtrl.selectApp(this.dataset.appId)"
         class="w-full px-3 py-2.5 flex items-center justify-between gap-2.5 text-left rounded-xl transition cursor-pointer ${
           isSelected
             ? 'bg-white/10 text-white shadow-sm'
@@ -257,19 +257,19 @@ function renderDetailPane() {
               `
               : installed
                 ? `
-                  <button type="button" onclick="window.MashMarketCtrl.openApp('${escapeHTML(entry.id)}')"
+                  <button type="button" data-app-id="${escapeHTML(entry.id)}" onclick="window.MashMarketCtrl.openApp(this.dataset.appId)"
                     class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold flex items-center gap-2 transition active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 shadow-sm">
                     <i data-lucide="external-link" class="w-4 h-4"></i>
                     <span>Open</span>
                   </button>
-                  <button type="button" onclick="window.MashMarketCtrl.uninstallApp('${escapeHTML(entry.id)}')"
+                  <button type="button" data-app-id="${escapeHTML(entry.id)}" onclick="window.MashMarketCtrl.uninstallApp(this.dataset.appId)"
                     class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-rose-500/15 border border-white/15 hover:border-rose-400/40 text-slate-200 hover:text-rose-200 text-sm font-medium flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0">
                     <i data-lucide="trash-2" class="w-4 h-4"></i>
                     <span>Uninstall</span>
                   </button>
                 `
                 : `
-                  <button type="button" onclick="window.MashMarketCtrl.installApp('${escapeHTML(entry.id)}')"
+                  <button type="button" data-app-id="${escapeHTML(entry.id)}" onclick="window.MashMarketCtrl.installApp(this.dataset.appId)"
                     class="px-6 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold flex items-center gap-2 transition active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 shadow-md shadow-sky-900/40">
                     <i data-lucide="download" class="w-4 h-4"></i>
                     <span>Install</span>
@@ -310,7 +310,8 @@ function renderDetailPane() {
             const filled = star <= current;
             return `
               <button type="button"
-                onclick="window.MashMarketCtrl.rateApp('${escapeHTML(entry.id)}', ${star})"
+                data-app-id="${escapeHTML(entry.id)}"
+                onclick="window.MashMarketCtrl.rateApp(this.dataset.appId, ${star})"
                 title="Rate ${star} star${star === 1 ? '' : 's'}"
                 aria-label="Rate ${star} star${star === 1 ? '' : 's'}"
                 class="w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-white/10 ${filled ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'}">

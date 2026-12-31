@@ -1,103 +1,142 @@
 # Security Summary
 
-**Reviewed Files**: 22 core server, frontend, configuration, and rules files
-**Issues Resolved**: 14 fixed in code (4 items require follow-up / external configuration)
+**Reviewed Files**: Core backend routes (`server.ts`, `server/mailRoutes.ts`, `server/openrouterRoutes.ts`, `server/geminiAppRoutes.ts`, `server/securityHeaders.ts`, `server/securityAudit.ts`), security rules (`firestore.rules`, `storage.rules`), `src/core/filesystem.ts`, `src/core/utils.ts`, `src/core/chatEngine.ts`, `src/core/clipboardManager.ts`, `src/core/desktopManager.ts`, `src/core/macroManager.ts`, `src/core/widgetManager.ts`, `src/apps/mailApp.ts`, `src/apps/youtubeApp.ts`, `src/apps/vaultApp.ts`, `src/apps/marketApp.ts`, `src/apps/virtualOsApp.ts`, `src/apps/ai/aiAppFactory.ts`, `src/apps/atlasApp.ts`, `src/apps/codeEditorApp.ts`, and `package.json`.
+**Issues Resolved**: 16 security improvements applied across two passes (plus prior safeguards verified; 3 items need follow-up outside code or in future upstream updates).
 
-### Issues Resolved
+### Issues Resolved (This Pass)
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Stored Script Injection in Live Docs | `src/core/collabManager.ts` | 211 | Shared collaborative document HTML was assigned directly to `#doc-editor.innerHTML` without sanitization, allowing scripts or event handlers in a shared doc to run in collaborators' sessions. | High | Fixed | Added a hardened shared `sanitizeRichHtml()` helper in `src/core/utils.ts` and applied it in both `collabManager.ts` and `docsApp.ts`. |
-| Top-Level Proxy Origin Takeover | `server.ts` | 2005 | `/api/atlas/proxy` relied on iframe `sandbox` attributes on the client, so opening a proxied HTML URL directly in a browser tab could execute untrusted site scripts on the MashOS origin. | High | Fixed | Added a response-level `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'; object-src 'none'; base-uri 'none'` header on proxied HTML plus a 2048-char URL cap and SSRF audit logging. |
-| Critical Vulnerable Build Dependency | `package.json` | 52 | `vite@8.3.2` had a critical remote code execution advisory and 6 other advisories on network-exposed dev servers; `ws` had a high DoS advisory. | Critical | Fixed | Upgraded `vite` to `^8.4.6` and `ws` to `^8.23.4` (`bun audit` dropped from 26 to 19 vulnerabilities; remaining items are transitive). |
-| Active HTML/SVG File Uploads to Storage | `storage.rules`, `src/core/filesystem.ts` | 13, 717 | Firebase Storage rules allowed `text/html`, `image/svg+xml`, and `application/xml` uploads, creating stored script risk if opened directly from storage URLs. | High | Fixed | Restricted `storage.rules` to safe non-HTML/non-SVG MIME types, added path UID validation, and coerced active types to `text/plain` on VFS upload. |
-| Permissive Firestore Rules Gaps | `firestore.rules` | 232, 1029, 1052 | Fallback `app_state` accepted arbitrary maps, `mashos_cloud` updates allowed `ownerId` reassignment, and `global_mass_chat` allowed changing structural metadata fields. | Medium | Fixed | Constrained fallback `app_state` (max 40 keys, forbidden sensitive/privilege keys), locked `ownerId` on `mashos_cloud` updates, and restricted `global_mass_chat` updates to message metadata only. Rules linted and deployed. |
-| Session Cookie Clearing & Proxy HTTPS Detection | `server.ts` | 668, 683 | `/api/auth/session` did not parse comma-separated `X-Forwarded-Proto` values and `/api/auth/logout` cleared cookies without matching `secure`/`sameSite`/`partitioned` flags. | Medium | Fixed | Unified `isHttpsRequest()` parsing and matched cookie attributes during logout clearance. |
-| Invalid Bearer Token Fallback | `server.ts` | 283 | `requireFirebaseAuth` and `requireProxyAuth` fell back to a cookie session even when an explicit `Authorization: Bearer` header failed verification. | Medium | Fixed | Explicitly invalid or empty `Bearer` tokens now immediately return `401` and log an `auth_failure` event. |
-| CSRF Guard Behind Reverse Proxy | `server.ts` | 172 | `csrfOriginGuard` checked only `Host` without `X-Forwarded-Host`, risking proxy mismatches, and did not log blocked requests. | Low | Fixed | Updated `isAllowedOriginHeader()` to honor the first `X-Forwarded-Host` value alongside `Host` and added `csrf_blocked` audit logging. |
-| Missing Per-User Rate Limits & AI Spending Caps | `server.ts`, `server/openrouterRoutes.ts` | 356, 295 | Rate limits keyed only on IP (no per-user UID keying, no `Retry-After`) and AI endpoints lacked hourly per-user usage caps. | Medium | Fixed | Keyed `rateLimit` on authenticated UID (IP fallback), emitted `Retry-After`, and enforced a 200-requests/hour per-user `aiQuotaGuard` on ATLAS and OpenRouter endpoints. |
-| Unbounded WebSocket Message Rates | `server.ts` | 2763, 2956 | `/ws/wireless` and `/ws/atlas-live` checked frame size but had no per-connection message rate limit or rejection audit logging. | Medium | Fixed | Added per-connection sliding-window limits (120 msgs/10s wireless, 250 frames/10s live voice) and logged `ws_rejected`/`ws_rate_limited` events. |
-| Raw Error Details & Missing Global Handler | `server.ts`, `server/mailRoutes.ts`, `server/openrouterRoutes.ts` | 2708, 580, 471 | Several 500/502 handlers echoed raw `err.message` text and there was no global API error handler for malformed JSON or oversized bodies. | Low | Fixed | Added safe generic error responses, server-side logging via `securityAudit.ts`, and a global Express error middleware returning safe 400/413/500 payloads. |
-| Account Enumeration on Login & Reset | `src/core/auth.ts` | 1684, 1930 | Email login and password reset returned different messages for non-existent accounts vs wrong passwords. | Low | Fixed | Returned neutral responses for email sign-in errors and password resets while preserving username lookup guidance. |
-| Missing Audit Logging, Cache-Control & Source Map Control | `server/securityAudit.ts`, `server/securityHeaders.ts`, `vite.config.ts`, `.gitignore` | 1, 101, 15, 10 | No structured backend security audit log existed, sensitive API responses lacked `Cache-Control: no-store`, unused `browserless.io` origins remained in CSP, source maps weren't explicitly disabled, and `.mash_vapid_keys.json` wasn't gitignored. | Medium | Fixed | Added redacted JSON audit logger, `no-store` headers on sensitive API routes, removed unused `browserless.io` CSP origins, set `build.sourcemap: false`, and added `.mash_vapid_keys.json` to `.gitignore`. |
-| Unauthenticated Single-Doc Alias Lookup | `firestore.rules` | 1124 | `account_directory` allows unauthenticated single-document `get` (list is disabled) so username/MO-ID sign-in works across devices before auth. | Medium | Needs Follow-Up | Comment updated to reflect actual behavior; long-term fix requires moving username-to-email sign-in resolution behind a rate-limited backend endpoint or requiring email sign-in. |
-| Remaining Transitive Dependency Advisories | `package.json` / `bun.lock` | — | 19 transitive advisories remain in `firebase` (`@grpc/grpc-js`, `re2js`, `websocket-driver`), `express` (`body-parser@1.20.8`, `qs@6.16.0`), `jspdf` (`dompurify@3.4.18`), `@google/genai` (`ws@8.22.0`), and `eslint` (`cross-spawn`, `minimatch`). | Medium | Needs Follow-Up | Direct packages upgraded safely; monitor upstream releases of `firebase`, `express`, `jspdf`, and `@google/genai` rather than forcing breaking major overrides. |
-| External Cloud / Firebase / Key Settings | External Consoles | — | MFA, enforced email verification, Firebase App Check, Auth domain allowlists, HTTP-referrer restrictions on public Firebase/Maps browser keys, Cloud Run secret rotation, and republishing the shared preview URL cannot be configured from app code. | Medium | Needs Follow-Up | Configure in Firebase Console, Google Cloud Console, and AI Studio Secrets; republish app to apply live production headers on the shared URL. |
-| Browser-Only AI App History & Memory | `src/apps/ai/*` | — | Independent AI apps work over `/api/openrouter/chat` with server-stored `OPENROUTER_API_KEY`; note that any client-cached settings/history live in the user's browser profile. | Low | Needs Follow-Up | Users on shared computers should always sign out via MashOS Logout (which clears local caches and revokes the server session cookie). |
+| Dynamic Script Injection in YouTube Controls | `src/apps/youtubeApp.ts` | 392, 423, 481, 587, 627, 812, 860, 999, 1002, 1006, 1046, 1081 | Channel names, avatars, playlist names, and search suggestions were inserted directly into quoted JavaScript inside HTML click handlers. Quotes or crafted text could break out and run unexpected code. | High | Fixed | Replaced dynamic inline JavaScript arguments with escaped `data-*` attributes read via `this.dataset`, validated playlist IDs, and restricted external channel links to `https://www.youtube.com/`. |
+| Cross-User Wireless Peer Overwrite | `firestore.rules` | 1292 | Update rules for `/wireless_peers/{peerId}` checked only that the incoming `ownerUid` matched the caller, not that the caller owned the existing record. | High | Fixed | Required `existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid` on updates. |
+| Decompression Exhaustion in Web Proxy | `server.ts` | 604 | Upstream compressed responses were limited on wire size (5 MB), but decompression had no output size limit, allowing a tiny compressed payload to exhaust server memory. | High | Fixed | Added an explicit `maxOutputLength` cap (20 MB) to gzip, deflate, brotli, and zstd decompression and converted overflows into a safe payload-too-large error. |
+| Vulnerable AI SDK WebSocket Dependency | `package.json` | 27 | `@google/genai@3.6.1` pulled in an older `ws@8.22.0` package with 5 high-severity denial-of-service advisories. | High | Fixed | Upgraded `@google/genai` to `^3.12.0` (`bun audit` dropped from 29 to 24 advisories; all remaining items are transitive). |
+| Script Uploads in Cloud Storage | `storage.rules`, `src/core/filesystem.ts` | 17, 759 | Storage rules and file offload allowed uploading JavaScript files with executable `text/javascript` or `application/javascript` content types. | Medium | Fixed | Removed JavaScript content types from Storage upload rules and coerced `.js` offloads to `text/plain`. |
+| Firestore Ownership & Attribution Tightening | `firestore.rules` | 804, 1164, 1381 | Chat backup updates allowed changing `ownerId` if present, message deletion did not re-check conversation membership, and shared doc collaborator edits did not require `lastEditedByUid` to match the caller. | Medium | Fixed | Locked `ownerId` on chat backup updates, required `canAccessConversation(convId)` on message deletes, and enforced `lastEditedByUid == request.auth.uid` on shared doc collaborator edits. |
+| Extended Internal Address & Proxy Sandboxing | `server.ts` | 506, 565, 2215, 2232 | Internal address blocking missed trailing dots and transition/documentation IPv6/IPv4 ranges; direct SVG/XML proxy responses lacked a sandbox policy; map tile coordinates lacked upper bounds. | Medium | Fixed | Normalized trailing dots, expanded restricted IPv4/IPv6 ranges, forced a strict `sandbox` policy on proxied SVG/XML/JS responses, and enforced `x < 2^z`, `y < 2^z` tile bounds. |
+| AI Prompt Caps, Safe Errors & Live Voice Limits | `server.ts` | 1672, 1795, 1810, 1865, 3660, 3751, 3857, 4041 | ATLAS text endpoints lacked message/instruction size caps and echoed raw upstream errors; live voice lacked a per-user concurrent session limit and audio frame size cap; wireless pairing queue had no size cap; WebSocket upgrades did not reject `Sec-Fetch-Site: cross-site`. | Medium | Fixed | Added prompt/query caps (100 KB message, 32 KB instructions, 2048 URL / 500 query), replaced raw upstream errors with safe messages, capped concurrent live voice sessions (4 per user) and audio frame size (200 KB), bounded pending pair requests (200), and blocked cross-site WebSocket upgrades. |
+| Mail Proxy Hardening & Cross-Domain Header | `server/mailRoutes.ts`, `server/securityHeaders.ts` | 440, 518, 939, 122 | MIME boundaries used `Math.random()`, `gmailFetch` allowed arbitrary absolute URLs if ever passed one, active attachment types kept their declared MIME type on download, and `X-Permitted-Cross-Domain-Policies` was unset. | Low | Fixed | Switched MIME boundaries to `crypto.randomBytes`, allowlisted `GOOGLE_USERINFO_URL` for absolute fetches, forced `application/octet-stream` for HTML/XML/SVG/JS attachment downloads, and added `X-Permitted-Cross-Domain-Policies: none`. |
+| Stored Script Injection in Chat Context Menu | `src/core/chatEngine.ts` | 1995–2015 | Right-clicking a chat message inserted `JSON.stringify(msg.text)` and raw `msgId` into inline HTML click handlers. Quotes in a message could break out of the attribute and run arbitrary JavaScript. | High | Fixed | Removed all inline `onclick` handlers from the message context menu and attached safe DOM click listeners reading closure variables directly. |
+| Active HTML Execution in Mail Plain-Text Fallback | `src/apps/mailApp.ts` | 127–138 | `htmlToPlainText()` parsed raw email HTML inside a live `div.innerHTML` element, allowing crafted tags with inline event handlers to execute inside the main MashOS window. | High | Fixed | Switched `htmlToPlainText()` to an inert `DOMParser` document and stripped `<script>`, `<style>`, `<noscript>`, and `<template>` nodes before reading text content. |
+| SVG & Attribute Breakout on Clipboard / Cross-App Drop | `src/core/clipboardManager.ts` | 268–296, 403–428 | Dropping an image file into Docs inserted unescaped `node.content` via `insertAdjacentHTML` and allowed `.svg` files; clipboard thumbnails and Paint drops also lacked `isSafeImageUrl` checks. | High | Fixed | Blocked `.svg` image drops into Docs, validated all dropped and previewed images with `isSafeImageUrl`, constructed the Docs `<img>` safely with DOM APIs, and moved clipboard IDs into `data-clip-id` attributes. |
+| Safe URL Scheme Enforcement in Database Rules | `firestore.rules` | 34–52, 78, 514, 556, 603, 608 | Profile photos, chat sender avatars, and chat media URLs checked size limits only, without blocking `javascript:`, `data:text/html`, or `data:image/svg+xml` at the database layer. | Medium | Fixed | Added `isSafePhotoUrl()` and `isSafeChatMediaUrl()` helpers allowing only `http(s)://`, safe `/assets/` paths, and raster image (or audio/video/PDF for chat media) base64 data URLs. |
+| Inline Click Handler Hardening Across Core Apps | `src/apps/mailApp.ts`, `src/apps/vaultApp.ts`, `src/apps/marketApp.ts`, `src/apps/virtualOsApp.ts`, `src/apps/ai/aiAppFactory.ts`, `src/core/macroManager.ts`, `src/core/widgetManager.ts`, `src/core/desktopManager.ts` | multiple | Dynamic IDs, labels, prompts, and preset values were inserted into single-quoted JavaScript inside inline `onclick`/`oninput` handlers. | Medium | Fixed | Replaced quoted inline interpolations with HTML-escaped `data-*` attributes read safely through `this.dataset.*`. |
+| Dotfile Blocking on Static Production Assets | `server.ts` | 3596 | `express.static(distPath)` used default dotfile handling. | Low | Fixed | Passed `{ dotfiles: 'ignore' }` so hidden files cannot be served from `dist/`. |
 
-### Safeguards Verified
-| Area | File | How It's Protected |
+### Needs Follow-Up
+| Area | File | Why It Needs Follow-Up |
 |---|---|---|
-| API Keys & Secrets | `server.ts`, `server/openrouterRoutes.ts`, `server/mailRoutes.ts` | Private keys (`OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `MAPTILER_KEY`, `SESSION_SECRET`) remain strictly server-side in `process.env` and are absent from the built `dist/` bundle. |
-| HTTP Security Headers | `server/securityHeaders.ts` | Emits `Content-Security-Policy` (`frame-ancestors 'none'` globally, `'self'` only on `/?vmSandbox=1` and `/api/atlas/proxy`), `X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, `X-DNS-Prefetch-Control: off`, `Cache-Control: no-store` on sensitive APIs, and `Strict-Transport-Security` on non-localhost HTTPS. |
-| SSRF Protection | `server.ts` | `validateExternalUrl` and `requestPinnedExternal` reject non-HTTP(S) schemes, embedded credentials, `.internal`/`.local`, loopback/private/link-local/metadata IPs, and DNS rebinding across redirect hops, with a 5 MB response cap. |
-| Authentication & Session Revocation | `server.ts` | Verifies Firebase RS256 ID tokens against Google public certs with audience/issuer/expiry checks; issues `HttpOnly`, HMAC-signed, `jti`-revocable proxy cookies (`mash_proxy_session`). |
-| Database Isolation | `firestore.rules` | Default-deny safety net, strict `ownerUid` isolation on private subcollections, master-gated chat subcollections, and ESLint security-rules validation passing with zero errors (deployed via `DeployRules`). |
+| Develop Admin Verification | `firestore.rules`, `src/apps/developApp.ts` | `isDevelopAdmin()` checks the synthetic email `dmdash@admin.mos` without `email_verified == true` so the existing admin account is not locked out. Migrate admin authorization to a Firebase custom claim or verified email when convenient. |
+| Remaining Transitive Advisories | `package.json` / `bun.lock` | 24 transitive advisories remain in `firebase` (`@grpc/grpc-js`, `re2js`, `websocket-driver`), `express` (`body-parser`, `qs`), `jspdf` (`dompurify`), and `eslint` (`cross-spawn`, `minimatch`). Track upstream updates instead of forcing breaking major upgrades. |
+| Account Directory Pre-Auth Lookup | `firestore.rules` | Unauthenticated single-document reads on `/account_directory` remain enabled so username/MO-ID sign-in works across devices (listing is disabled). Long-term improvement: move alias resolution to a rate-limited server endpoint. |
 
 ## PoC Verification
 
-### Stored Script Injection in Collaborative Docs
+### Inline Script Breakout via YouTube Metadata
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Stored Script Injection |
+| Issue Type | Cross-Site Scripting in Inline Click Handlers |
 | Impact | High |
-| Affected File | `src/core/collabManager.ts:211` |
-| Test Scenario | A shared document containing `<img src=x onerror="alert(1)"><script>fetch('/api/auth/session')</script>` is opened or received via real-time sync in Docs. |
+| Affected File | `src/apps/youtubeApp.ts` |
+| Test Scenario | A channel name or playlist name containing `'); window.__test = 1; //` is rendered inside a video card, sidebar subscription, watch page, or playlist view and clicked. |
 
 #### How It Was Fixed
-Both initial load and live update handlers in `src/core/collabManager.ts` now pass document HTML through the hardened `sanitizeRichHtml()` helper in `src/core/utils.ts` before setting `editorEl.innerHTML`.
+Removed all dynamic string interpolation from `onclick` and `onmousedown` JavaScript bodies and stored untrusted strings in HTML-escaped `data-*` attributes read via `this.dataset`.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Remote Firestore snapshot delivers `rec.content` to `collabManager.ts:211` / `215` | Untrusted HTML enters handler |
-| 2 | `sanitizeRichHtml()` parses HTML via `DOMParser`, removes `<script>`, `<iframe>`, `<svg>`, `<math>`, `<style>`, forms, all `on*` attributes, `srcset`/`srcdoc`, and unsafe URLs/styles | Active markup stripped |
-| 3 | Safe formatted HTML is assigned to `#doc-editor` | **Handled Safely** |
+| 1 | Metadata arrives containing quotes, backslashes, or script characters | Escaped with `escapeHTML()` inside `data-cname` / `data-list-name` / `data-yt-suggest` |
+| 2 | User clicks the button | Static handler calls `openChannel(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')` |
+| 3 | Browser passes the raw string safely as a data argument without parsing it as code | **Handled Safely** |
 
 #### Conclusion
-**Fix Verified** - Shared collaborative documents can no longer inject executable scripts or event handlers into another user's MashOS session.
+**Fix Verified** - Untrusted YouTube names and search suggestions can no longer break out of click handlers or run scripts.
 
-### Top-Level Origin Takeover via `/api/atlas/proxy`
+### Unauthorized Wireless Peer Update & Cloud Storage Script Upload
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Missing Server-Side Content Sandboxing |
+| Issue Type | Access Control & Unsafe Upload Types |
 | Impact | High |
-| Affected File | `server.ts:2005` |
-| Test Scenario | A signed-in user opens `/api/atlas/proxy?url=https://example.com` directly as a top-level tab where client iframe `sandbox` attributes do not apply. |
+| Affected File | `firestore.rules`, `storage.rules` |
+| Test Scenario | A signed-in user attempts to overwrite another user's `/wireless_peers/{peerId}` record with their own `ownerUid`, or upload a file with `contentType: 'application/javascript'`. |
 
 #### How It Was Fixed
-The server now attaches `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self'; object-src 'none'; base-uri 'none'` directly to every proxied HTML response.
+Added `existing().ownerUid == request.auth.uid` to `/wireless_peers` update rules, removed JavaScript MIME types from `storage.rules`, coerced `.js` offloads to `text/plain` in `src/core/filesystem.ts`, and validated rules with ESLint before deploying.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Browser requests `GET /api/atlas/proxy?url=...` | Auth verified via `requireProxyAuth` |
-| 2 | URL length (<= 2048) and SSRF target rules run at `validateExternalUrl` | Private/metadata hosts rejected with `400` + `ssrf_blocked` log |
-| 3 | Proxied HTML response returns with HTTP `CSP: sandbox allow-scripts allow-forms allow-popups` (without `allow-same-origin`) | Browser isolates page in an opaque origin without access to MashOS cookies or `localStorage` |
+| 1 | Attacker sends update to another user's `/wireless_peers/{peerId}` | Rule checks `existing().ownerUid == request.auth.uid` → denied |
+| 2 | Attacker uploads `application/javascript` to Firebase Storage | Rule rejects MIME type not in allowlist → denied |
+| 3 | Legitimate user updates own peer or saves a `.js` file in MashOS Files | Peer update matches `existing().ownerUid`; `.js` file saves cleanly as `text/plain` |
 
 #### Conclusion
-**Fix Verified** - Even if opened outside the MashOS iframe, proxied pages cannot read MashOS tokens or invoke same-origin APIs.
+**Fix Verified** - `npx eslint firestore.rules` passed with zero issues and updated rules were deployed.
 
-### SSRF, CSRF, Unauthenticated Access & Malformed Error Probes
+### Proxy Decompression Bomb & Cross-Site WebSocket Upgrade
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Server Boundary Verification |
+| Issue Type | Resource Exhaustion & Cross-Origin Connection |
 | Impact | High |
-| Affected File | `server.ts`, `tests/security.test.ts` |
-| Test Scenario | Automated live HTTP checks against `http://127.0.0.1:3000` sending cross-site `POST` requests, unauthenticated requests to protected APIs (including metadata SSRF URL), invalid Bearer tokens, invalid OpenRouter app IDs, and malformed JSON bodies. |
+| Affected File | `server.ts` |
+| Test Scenario | A proxied upstream returns a heavily compressed payload designed to expand past 20 MB, or a third-party site attempts a WebSocket upgrade with `Sec-Fetch-Site: cross-site`. |
 
 #### How It Was Fixed
-Enforced `csrfOriginGuard`, strict `requireFirebaseAuth`/`requireProxyAuth` (no cookie fallback when explicit Bearer token fails), `aiQuotaGuard`, `rateLimit`, and a global Express error middleware.
+Passed `maxOutputLength` (`20 MB`) into Node's synchronous decompression calls and rejected WebSocket upgrades carrying `Sec-Fetch-Site: cross-site` with `403 Forbidden`.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Cross-site `POST /api/auth/logout` with `Origin: https://evil.example.com` or `Sec-Fetch-Site: cross-site` | Blocked with `403` and logged as `csrf_blocked` |
-| 2 | Unauthenticated requests to `/api/auth/session`, `/api/openrouter/chat`, `/api/atlas/chat`, `/api/atlas/web`, `/api/mail/profile`, `/api/atlas/proxy?url=http://169.254.169.254/...` | Blocked with `401` |
-| 3 | `POST /api/openrouter/chat` with invalid `Bearer` token | Blocked with `401` and logged as `auth_failure` |
-| 4 | `POST /api/openrouter/chat` with malformed JSON `{bad-json` | Returns `400 {"error":"Invalid JSON request payload."}` without stack trace |
+| 1 | Compressed upstream payload expands beyond 20 MB in `decodeUpstreamBody` | Node raises `ERR_BUFFER_TOO_LARGE`, caught and turned into `UpstreamPayloadTooLargeError` (502 safe page) |
+| 2 | Cross-site browser attempts `/ws/wireless` or `/ws/atlas-live` upgrade | Rejected with `403 Forbidden` and logged via `ws_rejected` |
 
 #### Conclusion
-**Fix Verified** - Live automated security checks confirmed all tested server boundaries reject malicious or unauthenticated requests safely.
+**Fix Verified** - Server memory and real-time connections are protected against both payloads and cross-site upgrades.
+
+### Stored Script Execution via Chat Context Menu & Mail Plain-Text Parser
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Cross-Site Scripting in Message Handling |
+| Impact | High |
+| Affected Files | `src/core/chatEngine.ts`, `src/apps/mailApp.ts` |
+| Test Scenario | A sender sends a chat message containing double quotes and event-handler syntax, or an email containing an `<img onerror=...>` tag is converted to plain text. |
+
+#### How It Was Fixed
+Removed inline `onclick` attributes from the chat message context menu in favor of direct `addEventListener` bindings, and replaced `div.innerHTML` inside `htmlToPlainText()` with an inert `DOMParser` document.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | User right-clicks a crafted chat message | Menu binds `click` listeners using closure variables instead of HTML-interpolated JavaScript strings |
+| 2 | Mail converts raw HTML to plain text | `DOMParser().parseFromString()` parses in an inert document that never fires image/event handlers |
+| 3 | User clicks "Copy text" or reads plain-text mail | Text is copied/displayed safely with zero script execution |
+
+#### Conclusion
+**Fix Verified** - Neither chat messages nor raw email HTML can execute JavaScript inside MashOS.
+
+### Unsafe Image Drop & Database Media URL Validation
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Script Injection via Image Data URLs |
+| Impact | High |
+| Affected Files | `src/core/clipboardManager.ts`, `firestore.rules` |
+| Test Scenario | A crafted `.svg` or `data:image/svg+xml` payload is dropped into Docs/Paint, previewed in Clipboard History, or written directly to Firestore as `photoURL`/`mediaUrl`. |
+
+#### How It Was Fixed
+Gated all clipboard thumbnails and Docs/Paint cross-app image drops through `isSafeImageUrl()` (blocking SVG), constructed dropped `<img>` nodes via `document.createElement`, and enforced `isSafePhotoUrl()` / `isSafeChatMediaUrl()` inside `firestore.rules`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Attacker drops a file with `data:image/svg+xml` or quote-breakout content into Docs | Rejected by `isSafeImageUrl()` and `.svg` extension exclusion; never injected as raw HTML |
+| 2 | Attacker writes `javascript:` or `data:text/html` to Firestore `photoURL` or `mediaUrl` | Rejected by `firestore.rules` allowlist |
+| 3 | Legitimate raster image (`.png`/`.jpg`/`.webp`) or voice note is shared | Passes both client and database validation cleanly |
+
+#### Conclusion
+**Fix Verified** - `npx eslint firestore.rules` passed with zero issues and updated rules were deployed.
+

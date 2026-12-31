@@ -504,8 +504,11 @@ function isRestrictedIp(ip: string): boolean {
     if (a === 169 && b === 254) return true; // link-local / cloud metadata 169.254.0.0/16
     if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
     if (a === 192 && b === 0 && parts[2] === 0) return true; // 192.0.0.0/24
+    if (a === 192 && b === 0 && parts[2] === 2) return true; // TEST-NET-1 192.0.2.0/24
     if (a === 192 && b === 168) return true; // 192.168.0.0/16
     if (a === 198 && (b === 18 || b === 19)) return true; // benchmark 198.18.0.0/15
+    if (a === 198 && b === 51 && parts[2] === 100) return true; // TEST-NET-2 198.51.100.0/24
+    if (a === 203 && b === 0 && parts[2] === 113) return true; // TEST-NET-3 203.0.113.0/24
     if (a >= 224) return true; // multicast & reserved
     return false;
   }
@@ -517,6 +520,10 @@ function isRestrictedIp(ip: string): boolean {
     if (net.isIP(v4Part) === 4) return isRestrictedIp(v4Part);
     return true;
   }
+  if (normalized.startsWith('::') && normalized.includes('.')) return true; // deprecated IPv4-compatible IPv6
+  if (normalized.startsWith('64:ff9b:')) return true; // NAT64 well-known prefix
+  if (normalized.startsWith('2002:')) return true; // 6to4 prefix (can embed private IPv4)
+  if (normalized.startsWith('2001:db8:')) return true; // IPv6 documentation prefix
   if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // ULA fc00::/7
   if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) {
     return true; // link-local fe80::/10
@@ -562,7 +569,7 @@ async function validateExternalUrl(rawUrl: string): Promise<ValidatedExternalTar
     throw new Error('Embedded credentials in URLs are not permitted');
   }
 
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   if (!hostname || BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith('.internal') || hostname.endsWith('.local')) {
     throw new Error('Destination host is restricted by network policy');
   }
@@ -604,14 +611,18 @@ function getHeaderSingle(headers: Record<string, string | string[] | undefined>,
 function decodeUpstreamBody(buf: Buffer, contentEncoding: string): Buffer {
   const enc = (contentEncoding || '').toLowerCase().trim();
   if (!enc || enc === 'identity') return buf;
+  const maxOutputLength = MAX_EXTERNAL_PROXY_BYTES * 4;
   try {
-    if (enc.includes('gzip')) return zlib.gunzipSync(buf);
-    if (enc.includes('deflate')) return zlib.inflateSync(buf);
-    if (enc.includes('br')) return zlib.brotliDecompressSync(buf);
+    if (enc.includes('gzip')) return zlib.gunzipSync(buf, { maxOutputLength });
+    if (enc.includes('deflate')) return zlib.inflateSync(buf, { maxOutputLength });
+    if (enc.includes('br')) return zlib.brotliDecompressSync(buf, { maxOutputLength });
     if (enc.includes('zstd') && typeof (zlib as any).zstdDecompressSync === 'function') {
-      return (zlib as any).zstdDecompressSync(buf);
+      return (zlib as any).zstdDecompressSync(buf, { maxOutputLength });
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new UpstreamPayloadTooLargeError();
+    }
     // Return raw buffer if upstream mislabeled encoding
   }
   return buf;
@@ -1673,6 +1684,9 @@ app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, aiQuot
   if (!message || typeof message !== 'string') {
     return res.status(400).json({ error: 'Message string is required' });
   }
+  if (message.length > 100_000) {
+    return res.status(400).json({ error: 'Message exceeds maximum allowed length.' });
+  }
 
   const client = createGeminiClient();
   if (!client) {
@@ -1712,7 +1726,9 @@ app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, aiQuot
 
   let streamedAny = false;
   let lastError: any = null;
-  const sysPrompt = typeof systemInstruction === 'string' && systemInstruction ? systemInstruction : ATLAS_SYSTEM_INSTRUCTION;
+  const sysPrompt = typeof systemInstruction === 'string' && systemInstruction
+    ? systemInstruction.slice(0, 32_000)
+    : ATLAS_SYSTEM_INSTRUCTION;
 
   for (let i = 0; i < GEMINI_CANDIDATE_MODELS.length; i++) {
     const modelName = GEMINI_CANDIDATE_MODELS[i];
@@ -1798,8 +1814,8 @@ app.post('/api/atlas/stream', rateLimit(30, 60_000), requireFirebaseAuth, aiQuot
     const msg = isQuotaOrRateLimitError(lastError)
       ? 'Gemini API quota exceeded (429 RESOURCE_EXHAUSTED). Wait a moment and retry, or select a billing-enabled key in Settings > Secrets.'
       : isAuthOrKeyError(lastError)
-        ? `Gemini API key error: ${lastError?.message || 'Invalid key'}. Check your key in Settings > Secrets.`
-        : (lastError?.message || 'Unable to generate response from Gemini API');
+        ? 'Gemini API key error. Please verify your key in Settings > Secrets.'
+        : 'Unable to generate response from Gemini API right now.';
     res.write(`data: ${JSON.stringify({ error: msg, done: true })}\n\n`);
     res.end();
   }
@@ -1810,6 +1826,9 @@ app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaG
     const { message, systemInstruction, screenImageBase64 } = req.body || {};
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'Message string is required' });
+    }
+    if (message.length > 100_000) {
+      return res.status(400).json({ error: 'Message exceeds maximum allowed length.' });
     }
 
     const client = createGeminiClient();
@@ -1833,7 +1852,9 @@ app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaG
         }
       : message;
 
-    const sysPrompt = typeof systemInstruction === 'string' && systemInstruction ? systemInstruction : ATLAS_SYSTEM_INSTRUCTION;
+    const sysPrompt = typeof systemInstruction === 'string' && systemInstruction
+      ? systemInstruction.slice(0, 32_000)
+      : ATLAS_SYSTEM_INSTRUCTION;
     let lastError: any = null;
 
     for (let i = 0; i < GEMINI_CANDIDATE_MODELS.length; i++) {
@@ -1871,11 +1892,11 @@ app.post('/api/atlas/chat', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaG
     }
     if (isAuthOrKeyError(lastError)) {
       return res.status(Number(lastError?.status) === 403 ? 403 : 400).json({
-        error: `Gemini API key error: ${lastError?.message || 'Check Settings > Secrets'}`
+        error: 'Gemini API key error. Please check Settings > Secrets.'
       });
     }
     return res.status(502).json({
-      error: lastError?.message || 'Gemini API did not return a response.'
+      error: 'Gemini API did not return a response.'
     });
   } catch (error: any) {
     logSecurityEvent({
@@ -2222,6 +2243,9 @@ app.get('/api/atlas/proxy', rateLimit(240, 60_000), requireProxyAuth, async (req
       return res.send(rewriteAtlasProxyCss(css, finalUrl));
     }
 
+    if (/(svg|xml|javascript|ecmascript)/i.test(lowerType)) {
+      res.setHeader('Content-Security-Policy', "sandbox; frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
+    }
     res.status(response.status);
     res.setHeader('Content-Type', contentType);
     return res.send(response.body);
@@ -2239,6 +2263,9 @@ app.post('/api/atlas/web', rateLimit(30, 60_000), requireFirebaseAuth, aiQuotaGu
 
     if (!rawUrl && !rawQuery) {
       return res.status(400).json({ error: 'Either a website URL or search query is required.' });
+    }
+    if (rawUrl.length > 2048 || rawQuery.length > 500) {
+      return res.status(400).json({ error: 'URL or search query exceeds maximum allowed length.' });
     }
 
     if (rawUrl) {
@@ -2389,7 +2416,7 @@ app.get('/api/maps/tiles/:style/:z/:x/:y', rateLimit(240, 60_000), requireProxyA
   const z = parseInt(req.params.z, 10);
   const x = parseInt(req.params.x, 10);
   const y = parseInt(req.params.y, 10);
-  if (!styleCfg || Number.isNaN(z) || Number.isNaN(x) || Number.isNaN(y) || z < 0 || z > 22 || x < 0 || y < 0) {
+  if (!styleCfg || Number.isNaN(z) || Number.isNaN(x) || Number.isNaN(y) || z < 0 || z > 22 || x < 0 || y < 0 || x >= (1 << z) || y >= (1 << z)) {
     return res.status(400).json({ error: 'Invalid tile parameters' });
   }
   try {
@@ -3566,7 +3593,7 @@ async function startServer() {
 
   if (!isDev && hasDist) {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, { dotfiles: 'ignore' }));
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
@@ -3673,6 +3700,10 @@ async function startServer() {
           safeWsSend(ws, { type: 'pair_error', targetPeerId: targetId, error: 'Target device is unavailable or not discoverable' });
           return;
         }
+        if (pendingPairRequests.size >= 200) {
+          const oldest = pendingPairRequests.keys().next().value;
+          if (oldest) pendingPairRequests.delete(oldest);
+        }
         const code = String(crypto.randomInt(100000, 999999));
         const key = pairMapKey(session.peerId, target.peerId);
         pendingPairRequests.set(key, {
@@ -3762,6 +3793,7 @@ async function startServer() {
   });
 
   const atlasVoiceWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const activeVoiceSessionsByUid = new Map<string, number>();
 
   atlasVoiceWss.on('connection', async (clientWs, req: http.IncomingMessage & { authUid?: string }) => {
     const uid = req.authUid || '';
@@ -3769,6 +3801,26 @@ async function startServer() {
       clientWs.close(1008, 'Unauthorized');
       return;
     }
+    const activeCount = activeVoiceSessionsByUid.get(uid) || 0;
+    if (activeCount >= 4) {
+      logSecurityEvent({
+        event: 'ws_rate_limited',
+        uid,
+        path: '/ws/atlas-live',
+        detail: 'Exceeded concurrent live voice session limit (4)'
+      });
+      clientWs.close(1008, 'Too many concurrent live voice sessions');
+      return;
+    }
+    activeVoiceSessionsByUid.set(uid, activeCount + 1);
+    let slotReleased = false;
+    const releaseVoiceSlot = () => {
+      if (slotReleased) return;
+      slotReleased = true;
+      const cur = activeVoiceSessionsByUid.get(uid) || 0;
+      if (cur <= 1) activeVoiceSessionsByUid.delete(uid);
+      else activeVoiceSessionsByUid.set(uid, cur - 1);
+    };
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
@@ -3824,11 +3876,13 @@ async function startServer() {
 
     clientWs.on('close', () => {
       isClosed = true;
+      releaseVoiceSlot();
       closeUpstreamSession();
     });
 
     clientWs.on('error', () => {
       isClosed = true;
+      releaseVoiceSlot();
       closeUpstreamSession();
     });
 
@@ -3872,7 +3926,7 @@ async function startServer() {
       }
 
       try {
-        if (msg.type === 'audio' && typeof msg.audio === 'string' && msg.audio.length > 0) {
+        if (msg.type === 'audio' && typeof msg.audio === 'string' && msg.audio.length > 0 && msg.audio.length < 200_000) {
           session.sendRealtimeInput({
             audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' }
           });
@@ -4054,6 +4108,18 @@ async function startServer() {
 
       const reqUrl = new URL(req.url || '/', `http://${effectiveHost || 'localhost'}`);
       if (reqUrl.pathname !== '/ws/wireless' && reqUrl.pathname !== '/ws/atlas-live') {
+        return;
+      }
+
+      const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (secFetchSite === 'cross-site') {
+        logSecurityEvent({
+          event: 'ws_rejected',
+          path: reqUrl.pathname,
+          detail: 'Rejected cross-site Sec-Fetch-Site WebSocket upgrade'
+        });
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
         return;
       }
 

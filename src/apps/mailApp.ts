@@ -126,11 +126,15 @@ function formatRelativeSync(ms: number): string {
 
 function htmlToPlainText(html: string): string {
   if (!html) return '';
-  const tmp = document.createElement('div');
-  tmp.innerHTML = html
+  const prepared = html
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n');
-  return (tmp.textContent || tmp.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(prepared, 'text/html');
+    doc.querySelectorAll('script, style, noscript, template').forEach((el) => el.remove());
+    return (doc.body?.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  return prepared.replace(/<[^>]*>/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function plainTextToHtml(text: string): string {
@@ -822,7 +826,7 @@ class MashMailController {
               class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[11px] transition cursor-pointer">
               ${mailService.connecting ? 'Reconnecting...' : 'Reconnect Gmail'}
             </button>
-            <button type="button" onclick="window.MashMailCtrl.disconnect('${escapeHTML(active.id)}')"
+            <button type="button" data-acc-id="${escapeHTML(active.id)}" onclick="window.MashMailCtrl.disconnect(this.dataset.accId)"
               class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-100 text-[11px] transition cursor-pointer">
               Remove
             </button>
@@ -897,12 +901,12 @@ class MashMailController {
                 <div class="group flex items-center gap-1 rounded-lg px-2 h-7 ${
                   isActive ? 'bg-blue-600/20 text-blue-200 font-semibold' : 'text-slate-300 hover:bg-white/5 hover:text-white'
                 }">
-                  <button type="button" onclick="window.MashMailCtrl.selectFolder('${escapeHTML(folderId)}')"
+                  <button type="button" data-folder-id="${escapeHTML(folderId)}" onclick="window.MashMailCtrl.selectFolder(this.dataset.folderId)"
                     class="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer">
                     <i data-lucide="tag" class="w-3 h-3 shrink-0 text-slate-400"></i>
                     <span class="truncate text-[11px]">${escapeHTML(l.name)}</span>
                   </button>
-                  <button type="button" onclick="window.MashMailCtrl.confirmDeleteLabel('${escapeHTML(l.id)}')"
+                  <button type="button" data-label-id="${escapeHTML(l.id)}" onclick="window.MashMailCtrl.confirmDeleteLabel(this.dataset.labelId)"
                     title="Delete label"
                     class="opacity-0 group-hover:opacity-100 w-5 h-5 rounded hover:bg-rose-500/20 flex items-center justify-center text-slate-400 hover:text-rose-300 cursor-pointer transition">
                     <i data-lucide="x" class="w-3 h-3"></i>
@@ -924,7 +928,7 @@ class MashMailController {
           const isCur = acc.id === active?.id;
           return `
             <div class="flex items-center gap-2 px-2 py-1.5 rounded-lg ${isCur ? 'bg-blue-600/15 border border-blue-500/30' : 'hover:bg-white/5'}">
-              <button type="button" onclick="window.MashMailCtrl.switchAccount('${escapeHTML(acc.id)}')" class="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer">
+              <button type="button" data-acc-id="${escapeHTML(acc.id)}" onclick="window.MashMailCtrl.switchAccount(this.dataset.accId)" class="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer">
                 <div class="w-7 h-7 rounded-full ${getAvatarColor(acc.email)} flex items-center justify-center text-[11px] font-semibold text-white shrink-0 relative">
                   ${escapeHTML(getInitials(acc.displayName || acc.email))}
                   <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${acc.connectedInSession ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
@@ -934,7 +938,7 @@ class MashMailController {
                   <div class="text-[10px] text-slate-400 truncate">${escapeHTML(acc.email)}</div>
                 </div>
               </button>
-              <button type="button" onclick="window.MashMailCtrl.disconnect('${escapeHTML(acc.id)}')" title="Disconnect account"
+              <button type="button" data-acc-id="${escapeHTML(acc.id)}" onclick="window.MashMailCtrl.disconnect(this.dataset.accId)" title="Disconnect account"
                 class="w-6 h-6 rounded hover:bg-rose-500/20 flex items-center justify-center text-slate-400 hover:text-rose-300 cursor-pointer shrink-0">
                 <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
               </button>
@@ -1247,7 +1251,7 @@ class MashMailController {
           : userLabels.map((l) => {
               const checked = latest.labelIds.includes(l.id);
               return `
-                <button type="button" onclick="window.MashMailCtrl.toggleMessageLabel('${escapeHTML(latest.id)}', '${escapeHTML(l.id)}', ${checked ? 'false' : 'true'})"
+                <button type="button" data-msg-id="${escapeHTML(latest.id)}" data-label-id="${escapeHTML(l.id)}" data-add="${checked ? 'false' : 'true'}" onclick="window.MashMailCtrl.toggleMessageLabel(this.dataset.msgId, this.dataset.labelId, this.dataset.add === 'true')"
                   class="w-full px-2 py-1 rounded-lg hover:bg-white/10 flex items-center justify-between text-[11px] text-slate-200 cursor-pointer">
                   <span class="truncate">${escapeHTML(l.name)}</span>
                   ${checked ? `<i data-lucide="check" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>` : ''}
@@ -1274,7 +1278,7 @@ class MashMailController {
 
     if (!expanded) {
       return `
-        <div onclick="window.MashMailCtrl.toggleExpandMessage('${escapeHTML(msg.id)}')"
+        <div data-msg-id="${escapeHTML(msg.id)}" onclick="window.MashMailCtrl.toggleExpandMessage(this.dataset.msgId)"
           class="rounded-xl bg-slate-900/70 border border-white/10 px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-900 transition">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-8 h-8 rounded-full ${getAvatarColor(msg.fromEmail || msg.from)} flex items-center justify-center text-xs font-semibold text-white shrink-0">
@@ -1293,7 +1297,7 @@ class MashMailController {
     return `
       <article class="rounded-xl bg-slate-900/70 border border-white/10 overflow-hidden">
         <div class="px-4 py-3 border-b border-white/10 flex items-start justify-between gap-3 ${inThread ? 'cursor-pointer' : ''}"
-          ${inThread ? `onclick="window.MashMailCtrl.toggleExpandMessage('${escapeHTML(msg.id)}')"` : ''}>
+          ${inThread ? `data-msg-id="${escapeHTML(msg.id)}" onclick="window.MashMailCtrl.toggleExpandMessage(this.dataset.msgId)"` : ''}>
           <div class="flex items-start gap-3 min-w-0">
             <div class="w-9 h-9 rounded-full ${getAvatarColor(msg.fromEmail || msg.from)} flex items-center justify-center text-xs font-semibold text-white shrink-0 mt-0.5">
               ${escapeHTML(getInitials(msg.fromName || msg.fromEmail))}
@@ -1316,7 +1320,9 @@ class MashMailController {
           <div class="px-4 py-2.5 bg-slate-900/90 border-b border-white/10 flex flex-wrap items-center gap-2">
             ${msg.attachments.map((att) => `
               <button type="button"
-                onclick="window.MashMailCtrl.saveAttachmentToDownloads('${escapeHTML(msg.id)}', '${escapeHTML(att.attachmentId)}')"
+                data-msg-id="${escapeHTML(msg.id)}"
+                data-att-id="${escapeHTML(att.attachmentId)}"
+                onclick="window.MashMailCtrl.saveAttachmentToDownloads(this.dataset.msgId, this.dataset.attId)"
                 title="Save to MashOS Downloads folder"
                 class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-blue-500/20 border border-white/10 text-slate-200 text-[11px] transition cursor-pointer max-w-[280px]">
                 <i data-lucide="folder-down" class="w-3.5 h-3.5 text-blue-400 shrink-0"></i>
@@ -1326,7 +1332,8 @@ class MashMailController {
             `).join('')}
             ${msg.attachments.length > 1 ? `
               <button type="button"
-                onclick="window.MashMailCtrl.saveAllAttachmentsToDownloads('${escapeHTML(msg.id)}')"
+                data-msg-id="${escapeHTML(msg.id)}"
+                onclick="window.MashMailCtrl.saveAllAttachmentsToDownloads(this.dataset.msgId)"
                 class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/30 text-blue-200 text-[11px] font-medium transition cursor-pointer ml-auto">
                 <i data-lucide="folder-down" class="w-3.5 h-3.5"></i>
                 <span>Save all to Downloads</span>

@@ -1840,7 +1840,7 @@ export class DesktopWidgetManager {
           ${locked ? `<i data-lucide="lock" class="w-3 h-3 text-amber-400 shrink-0" title="Widget Locked"></i>` : ''}
         </div>
         <div class="flex items-center gap-0.5 shrink-0">
-          <button type="button" onclick="window.DesktopWidgetMgr.toggleWidgetAlwaysOnTop('${safeWid}')"
+          <button type="button" data-widget-id="${safeWid}" onclick="window.DesktopWidgetMgr.toggleWidgetAlwaysOnTop(this.dataset.widgetId)"
             class="w-5 h-5 rounded-md flex items-center justify-center transition cursor-pointer ${
               w.alwaysOnTop
                 ? 'bg-sky-500/25 text-sky-400'
@@ -1851,7 +1851,7 @@ export class DesktopWidgetManager {
             title="${w.alwaysOnTop ? 'Always on Top (On)' : 'Pin Always on Top'}">
             <i data-lucide="pin" class="w-3 h-3"></i>
           </button>
-          <button type="button" onclick="window.DesktopWidgetMgr.toggleWidgetLock('${safeWid}')"
+          <button type="button" data-widget-id="${safeWid}" onclick="window.DesktopWidgetMgr.toggleWidgetLock(this.dataset.widgetId)"
             class="w-5 h-5 rounded-md flex items-center justify-center transition cursor-pointer ${
               w.locked
                 ? 'bg-amber-500/25 text-amber-400'
@@ -1862,7 +1862,7 @@ export class DesktopWidgetManager {
             title="${w.locked ? 'Unlock Widget' : 'Lock Position'}">
             <i data-lucide="${w.locked ? 'lock' : 'unlock'}" class="w-3 h-3"></i>
           </button>
-          <button type="button" onclick="window.DesktopWidgetMgr.openWidgetCardMenu(event, '${safeWid}')"
+          <button type="button" data-widget-id="${safeWid}" onclick="window.DesktopWidgetMgr.openWidgetCardMenu(event, this.dataset.widgetId)"
             class="w-5 h-5 rounded-md flex items-center justify-center transition cursor-pointer ${
               isLightCard ? 'hover:bg-black/10 text-black/45 hover:text-black' : 'hover:bg-white/15 text-gray-400 hover:text-white'
             }"
@@ -1924,7 +1924,7 @@ export class DesktopWidgetManager {
         <div class="text-[10px] text-gray-400">Size</div>
         <div class="grid grid-cols-3 gap-1">
           ${(['small', 'medium', 'large'] as WidgetSize[]).map((sz) => `
-            <button type="button" onclick="window.DesktopWidgetMgr.setWidgetSize('${safeId}', '${sz}'); document.getElementById('widget-card-context-menu')?.remove();"
+            <button type="button" data-widget-id="${safeId}" data-widget-size="${sz}" onclick="window.DesktopWidgetMgr.setWidgetSize(this.dataset.widgetId, this.dataset.widgetSize); document.getElementById('widget-card-context-menu')?.remove();"
               class="py-1 rounded-lg text-[10px] font-semibold capitalize cursor-pointer ${curSize === sz ? 'bg-sky-600 text-white' : 'bg-white/10 hover:bg-white/20 text-gray-200'}">
               ${sz}
             </button>
@@ -1936,7 +1936,7 @@ export class DesktopWidgetManager {
         <div class="text-[10px] text-gray-400">Theme</div>
         <div class="grid grid-cols-3 gap-1">
           ${(['inherit', 'dark', 'light', 'amoled', 'glass', 'nord'] as WidgetTheme[]).map((th) => `
-            <button type="button" onclick="window.DesktopWidgetMgr.setWidgetTheme('${safeId}', '${th}'); document.getElementById('widget-card-context-menu')?.remove();"
+            <button type="button" data-widget-id="${safeId}" data-widget-theme="${th}" onclick="window.DesktopWidgetMgr.setWidgetTheme(this.dataset.widgetId, this.dataset.widgetTheme); document.getElementById('widget-card-context-menu')?.remove();"
               class="py-1 rounded-lg text-[10px] font-semibold capitalize cursor-pointer ${curTheme === th ? 'bg-indigo-600 text-white' : 'bg-white/10 hover:bg-white/20 text-gray-200'}">
               ${th === 'inherit' ? 'Auto' : th === 'amoled' ? 'AMOLED' : th}
             </button>
@@ -1949,18 +1949,18 @@ export class DesktopWidgetManager {
           <span>Transparency</span>
           <span class="font-mono text-white tabular-nums">${curOpacity}%</span>
         </div>
-        <input type="range" min="30" max="100" value="${curOpacity}"
-          oninput="window.DesktopWidgetMgr.setWidgetOpacity('${safeId}', Number(this.value)/100)"
+        <input type="range" min="30" max="100" value="${curOpacity}" data-widget-id="${safeId}"
+          oninput="window.DesktopWidgetMgr.setWidgetOpacity(this.dataset.widgetId, Number(this.value)/100)"
           class="w-full accent-sky-500 cursor-pointer" />
       </div>
 
       <div class="border-t border-white/10 pt-1 space-y-0.5">
-        <button type="button" onclick="window.DesktopWidgetMgr.toggleWidgetLock('${safeId}'); document.getElementById('widget-card-context-menu')?.remove();"
+        <button type="button" data-widget-id="${safeId}" onclick="window.DesktopWidgetMgr.toggleWidgetLock(this.dataset.widgetId); document.getElementById('widget-card-context-menu')?.remove();"
           class="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-white/15 flex items-center justify-between cursor-pointer">
           <span>${w.locked ? 'Unlock Position' : 'Lock Position'}</span>
           <span class="text-[10px] text-amber-400 font-semibold">${w.locked ? 'Locked' : 'Free'}</span>
         </button>
-        <button type="button" onclick="window.DesktopWidgetMgr.toggleWidgetAlwaysOnTop('${safeId}'); document.getElementById('widget-card-context-menu')?.remove();"
+        <button type="button" data-widget-id="${safeId}" onclick="window.DesktopWidgetMgr.toggleWidgetAlwaysOnTop(this.dataset.widgetId); document.getElementById('widget-card-context-menu')?.remove();"
           class="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-white/15 flex items-center justify-between cursor-pointer">
           <span>Always on Top</span>
           <span class="text-[10px] text-sky-400 font-semibold">${w.alwaysOnTop ? 'Pinned' : 'Off'}</span>

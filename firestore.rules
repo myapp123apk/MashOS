@@ -31,6 +31,26 @@ service cloud.firestore {
         && !email.matches('.*@(mashos\\.cloud|mashos\\.local)$');
     }
 
+    function isSafePhotoUrl(url) {
+      return url is string
+        && url.size() <= 250000
+        && (
+          url.lower().matches('^https?://.+')
+          || (url.matches('^/assets/[a-zA-Z0-9_./-]+\\.(png|jpe?g|webp|gif|bmp|avif|ico)$') && !url.matches('.*\\.\\..*'))
+          || url.lower().matches('^data:image/(png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\\.microsoft\\.icon)(;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,.+')
+        );
+    }
+
+    function isSafeChatMediaUrl(url) {
+      return url is string
+        && url.size() <= 250000
+        && (
+          url.lower().matches('^https?://.+')
+          || (url.matches('^/assets/[a-zA-Z0-9_./-]+$') && !url.matches('.*\\.\\..*'))
+          || url.lower().matches('^data:(image/(png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\\.microsoft\\.icon)|audio/(mpeg|mp3|wav|ogg|webm|mp4|aac|x-m4a)|video/(mp4|webm|ogg)|application/pdf)(;[a-z0-9._-]+=[a-z0-9._-]+)*;base64,.+')
+        );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -56,7 +76,7 @@ service cloud.firestore {
         && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
         && (!('email' in data) || isValidEmail(data.email))
         && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
-        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('photoURL' in data) || data.photoURL == null || isSafePhotoUrl(data.photoURL))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && (!('theme' in data) || (data.theme is string && data.theme.size() <= 32))
         && (!('wallpaper' in data) || (data.wallpaper is string && data.wallpaper.size() <= 2048))
@@ -493,7 +513,7 @@ service cloud.firestore {
         && (!('name' in data) || (data.name is string && data.name.size() <= 120))
         && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
         && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
-        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('photoURL' in data) || data.photoURL == null || isSafePhotoUrl(data.photoURL))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && (!('lastSeen' in data) || data.lastSeen is number)
         && (!('isOnline' in data) || data.isOnline is bool);
@@ -536,7 +556,7 @@ service cloud.firestore {
         && (!('fullname' in data) || (data.fullname is string && data.fullname.size() <= 120))
         && (!('email' in data) || isValidEmail(data.email))
         && (!('emoji' in data) || data.emoji == null || (data.emoji is string && data.emoji.size() <= 32))
-        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 250000))
+        && (!('photoURL' in data) || data.photoURL == null || isSafePhotoUrl(data.photoURL))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && (!('createdAt' in data) || data.createdAt is number)
         && (!('updatedAt' in data) || data.updatedAt is number);
@@ -584,12 +604,12 @@ service cloud.firestore {
         && data.timestamp is number
         && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120))
         && (!('senderEmoji' in data) || data.senderEmoji == null || (data.senderEmoji is string && data.senderEmoji.size() <= 32))
-        && (!('senderPhoto' in data) || data.senderPhoto == null || (data.senderPhoto is string && data.senderPhoto.size() <= 250000))
+        && (!('senderPhoto' in data) || data.senderPhoto == null || isSafePhotoUrl(data.senderPhoto))
         && (!('recipientId' in data) || (data.recipientId is string && data.recipientId.size() <= 128))
         && (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 10000))
         && (!('status' in data) || (data.status is string && data.status in ['sent', 'delivered', 'read']))
         && (!('mediaType' in data) || data.mediaType == null || (data.mediaType is string && data.mediaType.size() <= 32))
-        && (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 250000))
+        && (!('mediaUrl' in data) || data.mediaUrl == null || isSafeChatMediaUrl(data.mediaUrl))
         && (!('mediaName' in data) || data.mediaName == null || (data.mediaName is string && data.mediaName.size() <= 256))
         && (!('mediaSize' in data) || data.mediaSize == null || (data.mediaSize is string && data.mediaSize.size() <= 64))
         && (!('audioDuration' in data) || data.audioDuration == null || data.audioDuration is number)
@@ -803,6 +823,7 @@ service cloud.firestore {
           && isValidChatBackupDoc(incoming());
         allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
           && isValidChatBackupDoc(incoming())
+          && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'contacts', 'messages', 'statusStories', 'clearedAt', 'totalConversations', 'totalContacts', 'ownerId', 'ownerUid', 'updatedAt'
           ]);
@@ -1162,6 +1183,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reactions', 'isStarred', 'deletedForUsers'])
           );
         allow delete: if isSignedIn() && isValidId(convId) && isValidId(msgId)
+          && canAccessConversation(convId)
           && existing().senderUid == request.auth.uid;
       }
     }
@@ -1291,7 +1313,8 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(peerId) && isValidWirelessPeer(incoming(), peerId);
       allow update: if isSignedIn() && isValidId(peerId)
         && isValidWirelessPeer(incoming(), peerId)
-        && incoming().ownerUid == request.auth.uid;
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid;
       allow delete: if isSignedIn() && isValidId(peerId) && existing().ownerUid == request.auth.uid;
     }
 
@@ -1379,6 +1402,7 @@ service cloud.firestore {
             ])
           ) || (
             existing().permission == 'edit'
+            && incoming().lastEditedByUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'content', 'lastEditedByUid', 'lastEditedByName', 'updatedAt'
             ])

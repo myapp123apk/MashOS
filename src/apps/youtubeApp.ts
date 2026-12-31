@@ -389,7 +389,7 @@ function renderVideoCard(video: YouTubeVideo, idx: number, source: CardSource): 
   const queued = isInQueue(video);
   const safeKey = escapeHTML(videoKey(video));
   const channelClick = video.channelId
-    ? `onclick="window.MashYouTubeCtrl.openChannel('${escapeHTML(video.channelId)}', '${escapeHTML(video.channel)}', '${escapeHTML(video.channelAvatar || '')}')"`
+    ? `data-cid="${escapeHTML(video.channelId)}" data-cname="${escapeHTML(video.channel)}" data-cavatar="${escapeHTML(video.channelAvatar || '')}" onclick="window.MashYouTubeCtrl.openChannel(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"`
     : '';
 
   return `
@@ -420,7 +420,7 @@ function renderVideoCard(video: YouTubeVideo, idx: number, source: CardSource): 
         </div>
       </div>
       <div class="flex items-center gap-3 text-[11px] text-[#aaaaaa] ${source !== 'channel' ? 'pl-10' : ''} opacity-85 group-hover:opacity-100">
-        <button type="button" onclick="window.MashYouTubeCtrl.toggleWatchLaterByKey('${safeKey}', '${source}', ${idx})"
+        <button type="button" data-yt-key="${safeKey}" onclick="window.MashYouTubeCtrl.toggleWatchLaterByKey(this.dataset.ytKey || '', '${source}', ${idx})"
           class="flex items-center gap-1 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${saved ? 'text-white' : ''}">
           <i data-lucide="${saved ? 'bookmark-check' : 'clock'}" class="w-3.5 h-3.5"></i>
           <span>${saved ? 'Saved' : 'Later'}</span>
@@ -478,7 +478,7 @@ function renderSidebar(): string {
         <div class="my-2 border-t border-white/10"></div>
         <div class="px-3 py-1 text-[11px] font-semibold text-[#aaaaaa] uppercase tracking-wider">Subscriptions</div>
         ${state.subscriptions.slice(0, 12).map((ch) => `
-          <button type="button" onclick="window.MashYouTubeCtrl.openChannel('${escapeHTML(ch.id)}', '${escapeHTML(ch.name)}', '${escapeHTML(ch.avatar || '')}')"
+          <button type="button" data-cid="${escapeHTML(ch.id)}" data-cname="${escapeHTML(ch.name)}" data-cavatar="${escapeHTML(ch.avatar || '')}" onclick="window.MashYouTubeCtrl.openChannel(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"
             class="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer min-w-0 ${
               state.view === 'channel' && state.activeChannel?.id === ch.id
                 ? 'bg-[#272727] text-white font-medium'
@@ -584,7 +584,7 @@ function renderWatchView(): string {
   `;
 
   const channelOpenAttr = channelId
-    ? `onclick="window.MashYouTubeCtrl.openChannel('${escapeHTML(channelId)}', '${escapeHTML(channel)}', '${escapeHTML(channelAvatar)}')"`
+    ? `data-cid="${escapeHTML(channelId)}" data-cname="${escapeHTML(channel)}" data-cavatar="${escapeHTML(channelAvatar)}" onclick="window.MashYouTubeCtrl.openChannel(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"`
     : '';
 
   return `
@@ -624,7 +624,7 @@ function renderWatchView(): string {
               ${subCount ? `<div class="text-[12px] text-[#aaaaaa] truncate">${escapeHTML(subCount)}</div>` : ''}
             </div>
             ${channelId ? `
-              <button type="button" onclick="window.MashYouTubeCtrl.toggleSubscribe('${escapeHTML(channelId)}', '${escapeHTML(channel)}', '${escapeHTML(channelAvatar)}')"
+              <button type="button" data-cid="${escapeHTML(channelId)}" data-cname="${escapeHTML(channel)}" data-cavatar="${escapeHTML(channelAvatar)}" onclick="window.MashYouTubeCtrl.toggleSubscribe(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"
                 class="ml-1 px-4 py-2 rounded-full text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   subscribed ? 'bg-[#272727] text-white hover:bg-[#3a3a3a]' : 'bg-white text-[#0f0f0f] hover:bg-neutral-200'
                 }">
@@ -809,14 +809,14 @@ function renderChannelView(): string {
         </div>
         <div class="flex items-center gap-2 shrink-0">
           ${ch.id ? `
-            <button type="button" onclick="window.MashYouTubeCtrl.toggleSubscribe('${escapeHTML(ch.id)}', '${escapeHTML(ch.name)}', '${escapeHTML(ch.avatar || '')}')"
+            <button type="button" data-cid="${escapeHTML(ch.id)}" data-cname="${escapeHTML(ch.name)}" data-cavatar="${escapeHTML(ch.avatar || '')}" onclick="window.MashYouTubeCtrl.toggleSubscribe(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"
               class="px-5 py-2 rounded-full text-[13px] font-semibold cursor-pointer transition-colors ${
                 subscribed ? 'bg-[#272727] text-white hover:bg-[#3a3a3a]' : 'bg-white text-[#0f0f0f] hover:bg-neutral-200'
               }">
               ${subscribed ? 'Subscribed' : 'Subscribe'}
             </button>
           ` : ''}
-          <a href="${escapeHTML(ch.url || 'https://www.youtube.com/')}" target="_blank" rel="noopener noreferrer"
+          <a href="${escapeHTML(ch.url && ch.url.startsWith('https://www.youtube.com/') ? ch.url : 'https://www.youtube.com/')}" target="_blank" rel="noopener noreferrer"
             class="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#3a3a3a] text-white text-[13px] font-medium flex items-center gap-1.5">
             <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
             <span>YouTube</span>
@@ -857,7 +857,7 @@ function renderSubscriptionsView(): string {
       </div>
       <div class="flex items-center gap-3 overflow-x-auto pb-2 no-scrollbar">
         ${state.subscriptions.map((ch) => `
-          <button type="button" onclick="window.MashYouTubeCtrl.openChannel('${escapeHTML(ch.id)}', '${escapeHTML(ch.name)}', '${escapeHTML(ch.avatar || '')}')"
+          <button type="button" data-cid="${escapeHTML(ch.id)}" data-cname="${escapeHTML(ch.name)}" data-cavatar="${escapeHTML(ch.avatar || '')}" onclick="window.MashYouTubeCtrl.openChannel(this.dataset.cid || '', this.dataset.cname || '', this.dataset.cavatar || '')"
             class="flex flex-col items-center gap-1.5 shrink-0 w-20 cursor-pointer group">
             ${renderAvatar(ch.avatar, ch.name, 'w-12 h-12')}
             <span class="text-[11px] text-[#e5e5e5] group-hover:text-white truncate w-full text-center">${escapeHTML(ch.name)}</span>
@@ -995,15 +995,15 @@ function renderPlaylistsView(): string {
             <h2 class="text-lg font-bold text-white">${escapeHTML(selected.name)}</h2>
           </div>
           <div class="flex items-center gap-2">
-            ${selected.externalListId
-              ? `<button type="button" onclick="window.MashYouTubeCtrl.playExternalPlaylist('${escapeHTML(selected.externalListId)}', '${escapeHTML(selected.name)}')"
+            ${selected.externalListId && YT_LIST_ID_RE.test(selected.externalListId)
+              ? `<button type="button" data-list-id="${escapeHTML(selected.externalListId)}" data-list-name="${escapeHTML(selected.name)}" onclick="window.MashYouTubeCtrl.playExternalPlaylist(this.dataset.listId || '', this.dataset.listName || '')"
                    class="px-4 py-1.5 rounded-full bg-white text-[#0f0f0f] text-xs font-semibold cursor-pointer">Play playlist</button>`
               : selected.videos.length > 0
-                ? `<button type="button" onclick="window.MashYouTubeCtrl.queuePlaylist('${escapeHTML(selected.id)}')"
+                ? `<button type="button" data-pl-id="${escapeHTML(selected.id)}" onclick="window.MashYouTubeCtrl.queuePlaylist(this.dataset.plId || '')"
                      class="px-4 py-1.5 rounded-full bg-white text-[#0f0f0f] text-xs font-semibold cursor-pointer">Play all</button>`
                 : ''
             }
-            <button type="button" onclick="window.MashYouTubeCtrl.deletePlaylist('${escapeHTML(selected.id)}')"
+            <button type="button" data-pl-id="${escapeHTML(selected.id)}" onclick="window.MashYouTubeCtrl.deletePlaylist(this.dataset.plId || '')"
               class="px-3 py-1.5 rounded-full bg-[#272727] hover:bg-red-950 text-white hover:text-red-300 text-xs cursor-pointer">Delete</button>
           </div>
         </div>
@@ -1043,7 +1043,7 @@ function renderPlaylistsView(): string {
         ? `<div class="p-10 text-center text-xs text-[#aaaaaa] bg-[#181818] rounded-xl">No playlists yet.</div>`
         : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
              ${state.playlists.map((pl) => `
-               <button type="button" onclick="window.MashYouTubeCtrl.openPlaylist('${escapeHTML(pl.id)}')"
+               <button type="button" data-pl-id="${escapeHTML(pl.id)}" onclick="window.MashYouTubeCtrl.openPlaylist(this.dataset.plId || '')"
                  class="text-left p-4 rounded-xl bg-[#181818] hover:bg-[#272727] transition-colors cursor-pointer space-y-1">
                  <div class="flex items-center gap-2 text-white font-semibold text-sm truncate">
                    <i data-lucide="list-video" class="w-4 h-4 text-red-500 shrink-0"></i>
@@ -1078,7 +1078,7 @@ function renderSuggestionsDropdown(): string {
   return `
     <div id="yt-suggest-box" class="absolute left-0 right-0 top-full mt-1.5 bg-[#212121] border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50">
       ${state.suggestions.map((s) => `
-        <button type="button" onmousedown="event.preventDefault(); window.MashYouTubeCtrl.pickSuggestion(${escapeHTML(JSON.stringify(s))})"
+        <button type="button" data-yt-suggest="${escapeHTML(s)}" onmousedown="event.preventDefault(); window.MashYouTubeCtrl.pickSuggestion(this.dataset.ytSuggest || '')"
           class="w-full px-4 py-2 text-left text-[13px] text-white hover:bg-[#3a3a3a] flex items-center gap-3 cursor-pointer">
           <i data-lucide="search" class="w-3.5 h-3.5 text-[#aaaaaa] shrink-0"></i>
           <span class="truncate">${escapeHTML(s)}</span>
