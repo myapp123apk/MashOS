@@ -17,6 +17,7 @@ import { registerOpenRouterRoutes } from './server/openrouterRoutes.ts';
 import { registerGeminiAppRoutes } from './server/geminiAppRoutes.ts';
 import { securityHeadersMiddleware } from './server/securityHeaders.ts';
 import { logSecurityEvent } from './server/securityAudit.ts';
+import { kernelPathFirewallMiddleware, kernelBodyFirewallMiddleware, inspectWsPacket } from './server/kernelFirewall.ts';
 
 dotenv.config();
 
@@ -24,6 +25,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(securityHeadersMiddleware);
+app.use(kernelPathFirewallMiddleware);
 const PORT = process.env.DEFAULT_APP_PORT || (process.env.PORT && process.env.PORT !== '8080' ? process.env.PORT : 3000);
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'annular-adapter-tln7n';
 const PROXY_SESSION_COOKIE = 'mash_proxy_session';
@@ -59,6 +61,7 @@ app.use((req, res, next) => {
   }
   return globalJsonParser(req, res, next);
 });
+app.use('/api', kernelBodyFirewallMiddleware);
 
 // ============================================================================
 // HTML Escaping & Security Helpers
@@ -969,8 +972,7 @@ const ATLAS_BUILT_IN_APPS_CATALOG = [
   'minesweeper (Minesweeper — puzzle game)',
   'solitaire (Klondike Solitaire — card game)',
   'snake (Neon Snake — snake game)',
-  'marvelcardforge (Marvel Card Forge — card game)',
-  'imageviewer / audioplayer / videoplayer / pdfviewer / textviewer (File viewers)'
+  'marvelcardforge (Marvel Card Forge — card game)'
 ].join('; ');
 
 const ATLAS_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -3663,6 +3665,18 @@ async function startServer() {
         return;
       }
       if (!msg || typeof msg.type !== 'string') return;
+      const wsVerdict = inspectWsPacket(msg);
+      if (!wsVerdict.allowed) {
+        logSecurityEvent({
+          event: 'firewall_blocked',
+          uid,
+          path: '/ws/wireless',
+          detail: wsVerdict.reason || 'Blocked unsafe WebSocket frame',
+          meta: { ruleId: wsVerdict.ruleId || 'KFW-WS' }
+        });
+        safeWsSend(ws, { type: 'transfer_error', error: 'Blocked by MashOS kernel firewall.' });
+        return;
+      }
       session.lastSeen = nowMs;
       session.isAlive = true;
 
@@ -3917,6 +3931,18 @@ async function startServer() {
         return;
       }
       if (!msg || typeof msg.type !== 'string') return;
+      const wsVerdict = inspectWsPacket(msg);
+      if (!wsVerdict.allowed) {
+        logSecurityEvent({
+          event: 'firewall_blocked',
+          uid,
+          path: '/ws/atlas-live',
+          detail: wsVerdict.reason || 'Blocked unsafe voice WebSocket frame',
+          meta: { ruleId: wsVerdict.ruleId || 'KFW-WS' }
+        });
+        sendClientErrorOnce('Blocked unsafe frame by kernel firewall.');
+        return;
+      }
 
       if (!session) {
         if (msg.type === 'context' && msg.context) {

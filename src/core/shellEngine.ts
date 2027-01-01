@@ -5,6 +5,7 @@ import { filesystem } from './filesystem.ts';
 import { processManager } from './processManager.ts';
 import { openFileInApp } from './fileAssociations.ts';
 import { runPythonScript, runPythonTests } from './pythonRunner.ts';
+import { isInternalViewerApp } from './hiddenApps.ts';
 import { evaluateMathExpression } from './utils.ts';
 
 export interface CommandContext {
@@ -740,7 +741,7 @@ Operating System Utilities:
         if (!args[0]) return { stdout: '', stderr: 'open: specify app name or file path', exitCode: 1 };
         const target = args[0];
         const core = (window as any).MashCore;
-        if (core && core.apps && core.apps.registry[target]) {
+        if (core && core.apps && core.apps.registry[target] && !isInternalViewerApp(target)) {
           core.apps.open(target);
           return { stdout: `Opened application: ${target}`, stderr: '', exitCode: 0 };
         }

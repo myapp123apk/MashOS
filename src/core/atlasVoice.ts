@@ -18,6 +18,7 @@ import { desktopManager } from './desktopManager.ts';
 import { refreshIcons, safeGetItem, safeSetItem } from './utils.ts';
 import { atlasPointer } from './atlasPointer.ts';
 import { isScreenLockedOrLogin } from './auth.ts';
+import { isInternalViewerApp } from './hiddenApps.ts';
 import { authManager } from './auth.ts';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db } from './firebase.ts';
@@ -848,13 +849,13 @@ export class AtlasVoiceController {
   private getAvailableAppsList(): Array<{ id: string; name: string }> {
     const registry = ((window as any).MashCore?.apps?.registry || {}) as Record<string, any>;
     return Object.values(registry)
-      .filter((a: any) => a && a.id)
+      .filter((a: any) => a && a.id && !isInternalViewerApp(a.id))
       .map((a: any) => ({ id: String(a.id), name: String(a.name || a.id) }));
   }
 
   private resolveAppId(rawInput: string): { id: string | null; name?: string } {
     const raw = String(rawInput || '').toLowerCase().trim();
-    if (!raw) return { id: null };
+    if (!raw || isInternalViewerApp(raw)) return { id: null };
 
     const registry = ((window as any).MashCore?.apps?.registry || {}) as Record<string, any>;
     if (registry[raw]) {
@@ -862,8 +863,9 @@ export class AtlasVoiceController {
     }
 
     const compact = raw.replace(/[^a-z0-9]/g, '');
+    if (isInternalViewerApp(compact)) return { id: null };
     for (const appDef of Object.values(registry)) {
-      if (!appDef?.id) continue;
+      if (!appDef?.id || isInternalViewerApp(appDef.id)) continue;
       const appIdLow = String(appDef.id).toLowerCase();
       const appNameLow = String(appDef.name || '').toLowerCase();
       const appNameCompact = appNameLow.replace(/[^a-z0-9]/g, '');

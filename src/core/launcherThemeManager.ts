@@ -12,6 +12,7 @@ import { escapeHTML, isSafeImageUrl, refreshIcons } from './utils.ts';
 import { getVmSandboxOs, isVmSandboxMode, readHostLauncherMode, saveHostLauncherMode } from './vmSandbox.ts';
 import { desktopManager } from './desktopManager.ts';
 import { appChangeTracker } from './appChangeTracker.ts';
+import { isInternalViewerApp } from './hiddenApps.ts';
 
 export type LauncherMode = 'default' | 'win11' | 'macos';
 
@@ -850,7 +851,7 @@ export class LauncherThemeManager {
     if (!container) return;
 
     const core = (window as any).MashCore;
-    const all = Object.values(core?.apps?.registry || {}) as any[];
+    const all = (Object.values(core?.apps?.registry || {}) as any[]).filter(a => !isInternalViewerApp(a?.id));
     const filtered = all.filter(a => a.name.toLowerCase().includes(query) || a.id.toLowerCase().includes(query));
 
     const customLabels = desktopManager.getCustomLabels();
@@ -880,7 +881,7 @@ export class LauncherThemeManager {
     if (!container) return;
 
     const core = (window as any).MashCore;
-    const all = Object.values(core?.apps?.registry || {}) as any[];
+    const all = (Object.values(core?.apps?.registry || {}) as any[]).filter(a => !isInternalViewerApp(a?.id));
     const customLabels = desktopManager.getCustomLabels();
     const sorted = [...all].sort((a, b) => (customLabels[a.id] || a.name).localeCompare(customLabels[b.id] || b.name));
 
@@ -2009,7 +2010,7 @@ export class LauncherThemeManager {
     if (!grid) return;
 
     const core = (window as any).MashCore;
-    const all = Object.values(core?.apps?.registry || {}) as any[];
+    const all = (Object.values(core?.apps?.registry || {}) as any[]).filter(a => !isInternalViewerApp(a?.id));
     const customLabels = desktopManager.getCustomLabels();
     const sorted = [...all].sort((a, b) => {
       const nameA = customLabels[a.id] || (a.id === 'virtualos' ? 'Parallels Desktop' : a.name);
@@ -2050,7 +2051,7 @@ export class LauncherThemeManager {
     if (!grid) return;
 
     const core = (window as any).MashCore;
-    const all = Object.values(core?.apps?.registry || {}) as any[];
+    const all = (Object.values(core?.apps?.registry || {}) as any[]).filter(a => !isInternalViewerApp(a?.id));
     const customLabels = desktopManager.getCustomLabels();
     const filtered = all.filter(a => {
       const appName = customLabels[a.id] || (a.id === 'virtualos' ? 'Parallels Desktop' : a.name);

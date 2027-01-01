@@ -3,6 +3,7 @@ import { filesystem } from '../core/filesystem.ts';
 import { openFileInApp } from '../core/fileAssociations.ts';
 import { settings } from '../core/settings.ts';
 import { desktopManager } from '../core/desktopManager.ts';
+import { isInternalViewerApp } from '../core/hiddenApps.ts';
 import { escapeHTML, evaluateMathExpression, refreshIcons } from '../core/utils.ts';
 
 export interface SpotlightItem {
@@ -136,7 +137,7 @@ export class SpotlightSearch {
     const core = (window as any).MashCore;
     if (core && core.apps && core.apps.registry) {
       const customLabels = desktopManager.getCustomLabels();
-      const apps = Object.values(core.apps.registry) as any[];
+      const apps = (Object.values(core.apps.registry) as any[]).filter(a => !isInternalViewerApp(a?.id));
       apps.forEach(app => {
         const displayName = customLabels[app.id] || app.name;
         const isMatch = !q ||

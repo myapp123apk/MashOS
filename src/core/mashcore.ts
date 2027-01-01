@@ -131,6 +131,7 @@ import type { AppDefinition } from './types.ts';
 import { escapeHTML, isSafeHttpUrl, refreshIcons, safeRemoveItem } from './utils.ts';
 import { osAlert, osConfirm } from './osDialog.ts';
 import { toast } from './toast.ts';
+import { isInternalViewerApp } from './hiddenApps.ts';
 
 export class MashCoreEngine {
   public version = "1.8.0";
@@ -660,9 +661,7 @@ export const mashUI = {
     if (!grid) return;
 
     // Filter out internal viewers; installed apps always remain in the Start Menu
-    let launchableApps = Object.values(mashCore.apps.registry).filter(a =>
-      !['imageviewer', 'audioplayer', 'videoplayer', 'pdfviewer', 'textviewer', 'unknownviewer'].includes(a.id)
-    );
+    let launchableApps = Object.values(mashCore.apps.registry).filter(a => !isInternalViewerApp(a.id));
 
     const gameIds = ['racer', 'pingpong', 'chess', 'carrom', 'minesweeper', 'solitaire', 'snake', 'marvelcardforge'];
     const prodIds = ['atlas', 'mail', 'docs', 'spreadsheets', 'slides', 'notes', 'journal', 'codeeditor', 'imageeditor', 'board', 'calendar', 'focustimer', 'chat', 'automate', 'develop', 'voicememos', 'camera', 'mashscript', 'mashscriptlearn'];
@@ -798,7 +797,7 @@ export const mashUI = {
     }
 
     for (const appId of pinnedDesktopApps) {
-      if (shortcutMap.has(appId) || hiddenShortcuts.includes(appId)) continue;
+      if (isInternalViewerApp(appId) || shortcutMap.has(appId) || hiddenShortcuts.includes(appId)) continue;
       const reg = mashCore.apps.registry[appId];
       if (!reg) continue;
       const appAppearance = desktopManager.getAppAppearance(appId, reg.icon || 'app-window');
@@ -920,7 +919,8 @@ export const mashUI = {
 
     const term = q.trim().toLowerCase();
     const matchingApps = Object.values(mashCore.apps.registry).filter(a =>
-      !term || a.name.toLowerCase().includes(term) || a.id.toLowerCase().includes(term)
+      !isInternalViewerApp(a.id) &&
+      (!term || a.name.toLowerCase().includes(term) || a.id.toLowerCase().includes(term))
     );
 
     const matchingFiles = term ? filesystem.searchRecursive(term, 'Home') : [];

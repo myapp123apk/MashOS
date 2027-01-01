@@ -1,6 +1,8 @@
 // MashOS Isolated Client-Side Python Sandbox Runner
 // Executes Python scripts & unit tests inside a reusable browser Web Worker
 // using Pyodide (WebAssembly) with strict execution timeout termination — zero host OS execution.
+import { inspectScriptPayload } from './kernelFirewall.ts';
+import { osPrompt } from './osDialog.ts';
 
 export interface PythonTestCaseResult {
   name: string;
@@ -21,6 +23,9 @@ export interface PythonTestRunResult {
   stdout: string;
   stderr: string;
   timedOut?: boolean;
+  needsInput?: boolean;
+  inputPrompt?: string;
+  inputsConsumed?: number;
 }
 
 export interface PythonExecResult {
@@ -30,6 +35,18 @@ export interface PythonExecResult {
   stderr: string;
   durationMs: number;
   timedOut?: boolean;
+  needsInput?: boolean;
+  inputPrompt?: string;
+  inputsConsumed?: number;
+}
+
+export interface PythonRunOptions {
+  /** Custom async input handler invoked when Python calls input() with no remaining stdin lines. Return null to send EOF. */
+  onInput?: (prompt: string, partialStdout: string) => Promise<string | null>;
+  /** Set false to disable interactive prompting and raise EOFError immediately when stdin is empty. */
+  interactive?: boolean;
+  /** Maximum number of interactive input() prompts allowed per run (default 50). */
+  maxInputs?: number;
 }
 
 const PYODIDE_CDN_SOURCES = [
@@ -40,7 +57,10 @@ const PYODIDE_CDN_SOURCES = [
 
 const PYTHON_HARNESS_CODE = `
 import ast
+import asyncio
 import builtins
+import collections
+import heapq
 import inspect
 import io
 import json
@@ -50,12 +70,279 @@ import traceback
 import types
 import unittest
 
-def __mash_run(code_str, mode, stdin_str=''):
+class _MashNeedsInput(BaseException):
+    pass
+
+class _MashTimerHandle:
+    __slots__ = ('_when', '_callback', '_args', '_cancelled', '_loop', '_context')
+
+    def __init__(self, when, callback, args, loop):
+        self._when = when
+        self._callback = callback
+        self._args = args
+        self._cancelled = False
+        self._loop = loop
+        self._context = None
+
+    def cancel(self):
+        self._cancelled = True
+
+    def cancelled(self):
+        return self._cancelled
+
+    def when(self):
+        return self._when
+
+    def __lt__(self, other):
+        return self._when < other._when
+
+    def _run(self):
+        if not self._cancelled:
+            self._callback(*self._args)
+
+class _MashHandle:
+    __slots__ = ('_callback', '_args', '_cancelled')
+
+    def __init__(self, callback, args):
+        self._callback = callback
+        self._args = args
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def cancelled(self):
+        return self._cancelled
+
+    def _run(self):
+        if not self._cancelled:
+            self._callback(*self._args)
+
+class _MashInlineLoop(asyncio.AbstractEventLoop):
+    """Lightweight pure-Python event loop so asyncio.run() works inside Pyodide's active event loop."""
+
+    def __init__(self):
+        self._ready = collections.deque()
+        self._scheduled = []
+        self._running = False
+        self._closed = False
+        self._stopping = False
+        self._debug = False
+        self._task_factory = None
+        self._exception_handler = None
+        self._pending_input = None
+
+    def get_debug(self):
+        return self._debug
+
+    def set_debug(self, enabled):
+        self._debug = bool(enabled)
+
+    def is_running(self):
+        return self._running
+
+    def is_closed(self):
+        return self._closed
+
+    def time(self):
+        return time.monotonic()
+
+    def stop(self):
+        self._stopping = True
+
+    def close(self):
+        self._closed = True
+        self._ready.clear()
+        self._scheduled.clear()
+
+    def set_task_factory(self, factory):
+        self._task_factory = factory
+
+    def get_task_factory(self):
+        return self._task_factory
+
+    def set_exception_handler(self, handler):
+        self._exception_handler = handler
+
+    def get_exception_handler(self):
+        return self._exception_handler
+
+    def default_exception_handler(self, context):
+        exc = context.get('exception')
+        if isinstance(exc, _MashNeedsInput):
+            self._pending_input = exc
+            self._stopping = True
+            return
+        msg = context.get('message', '')
+        if exc is not None:
+            traceback.print_exception(type(exc), exc, exc.__traceback__)
+        elif msg:
+            print(msg, file=sys.stderr)
+
+    def call_exception_handler(self, context):
+        exc = context.get('exception')
+        if isinstance(exc, _MashNeedsInput):
+            self._pending_input = exc
+            self._stopping = True
+            return
+        if self._exception_handler is None:
+            self.default_exception_handler(context)
+        else:
+            self._exception_handler(self, context)
+
+    def call_soon(self, callback, *args, context=None):
+        h = _MashHandle(callback, args)
+        self._ready.append(h)
+        return h
+
+    def call_soon_threadsafe(self, callback, *args, context=None):
+        return self.call_soon(callback, *args, context=context)
+
+    def call_later(self, delay, callback, *args, context=None):
+        return self.call_at(self.time() + max(0.0, float(delay or 0)), callback, *args, context=context)
+
+    def call_at(self, when, callback, *args, context=None):
+        h = _MashTimerHandle(when, callback, args, self)
+        heapq.heappush(self._scheduled, h)
+        return h
+
+    def create_future(self):
+        return asyncio.Future(loop=self)
+
+    def create_task(self, coro, *, name=None, context=None):
+        if self._task_factory is not None:
+            return self._task_factory(self, coro)
+        kwargs = {'loop': self}
+        if name is not None:
+            kwargs['name'] = name
+        return asyncio.Task(coro, **kwargs)
+
+    def _run_once(self):
+        while self._scheduled and self._scheduled[0]._cancelled:
+            heapq.heappop(self._scheduled)
+        if not self._ready and self._scheduled:
+            delay = self._scheduled[0]._when - self.time()
+            if delay > 0:
+                time.sleep(min(delay, 0.25))
+        now = self.time()
+        while self._scheduled and self._scheduled[0]._when <= now:
+            handle = heapq.heappop(self._scheduled)
+            if not handle._cancelled:
+                self._ready.append(handle)
+        ntodo = len(self._ready)
+        for _ in range(ntodo):
+            if not self._ready or self._stopping:
+                break
+            handle = self._ready.popleft()
+            if not handle._cancelled:
+                try:
+                    handle._run()
+                except _MashNeedsInput as mi:
+                    self._pending_input = mi
+                    self._stopping = True
+                    return
+
+    def run_until_complete(self, future):
+        if self._running:
+            raise RuntimeError('This event loop is already running')
+        if not asyncio.isfuture(future):
+            future = self.create_task(future)
+        prev_running = asyncio.events._get_running_loop()
+        asyncio.events._set_running_loop(self)
+        self._running = True
+        self._stopping = False
+        self._pending_input = None
+        try:
+            while not future.done() and not self._stopping:
+                self._run_once()
+            if self._pending_input is not None:
+                raise self._pending_input
+            if not future.done():
+                raise RuntimeError('Event loop stopped before Future completed.')
+            return future.result()
+        finally:
+            self._running = False
+            asyncio.events._set_running_loop(prev_running)
+
+    def run_forever(self):
+        prev_running = asyncio.events._get_running_loop()
+        asyncio.events._set_running_loop(self)
+        self._running = True
+        self._stopping = False
+        self._pending_input = None
+        try:
+            while not self._stopping:
+                if not self._ready and not self._scheduled:
+                    break
+                self._run_once()
+            if self._pending_input is not None:
+                raise self._pending_input
+        finally:
+            self._running = False
+            asyncio.events._set_running_loop(prev_running)
+
+    async def shutdown_asyncgens(self):
+        return None
+
+    async def shutdown_default_executor(self, timeout=None):
+        return None
+
+def _make_mash_asyncio_run(orig_run):
+    def _mash_asyncio_run(main, *, debug=None, loop_factory=None):
+        try:
+            asyncio.get_running_loop()
+            in_running_loop = True
+        except RuntimeError:
+            in_running_loop = False
+        if not in_running_loop:
+            if loop_factory is not None:
+                return orig_run(main, debug=debug, loop_factory=loop_factory)
+            return orig_run(main, debug=debug)
+        if not asyncio.iscoroutine(main):
+            raise ValueError(f'a coroutine was expected, got {main!r}')
+        loop = _MashInlineLoop()
+        if debug is not None:
+            loop.set_debug(debug)
+        prev_loop = None
+        try:
+            try:
+                prev_loop = asyncio.get_event_loop_policy().get_event_loop()
+            except Exception:
+                prev_loop = None
+            asyncio.set_event_loop(loop)
+            return loop.run_until_complete(main)
+        finally:
+            try:
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            except _MashNeedsInput:
+                pass
+            except Exception:
+                pass
+            loop.close()
+            try:
+                asyncio.set_event_loop(prev_loop)
+            except Exception:
+                pass
+    return _mash_asyncio_run
+
+def __mash_run(code_str, mode, stdin_str='', stdin_lines_json='', interactive_mode=False, eof_on_empty=False, rand_seed=None):
     start_total = time.perf_counter()
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
-    stdin_lines = stdin_str.splitlines() if isinstance(stdin_str, str) and stdin_str else []
+    if isinstance(stdin_lines_json, str) and stdin_lines_json:
+        try:
+            parsed_lines = json.loads(stdin_lines_json)
+            stdin_lines = [str(x) for x in parsed_lines] if isinstance(parsed_lines, list) else []
+        except Exception:
+            stdin_lines = stdin_str.splitlines() if isinstance(stdin_str, str) and stdin_str else []
+    else:
+        stdin_lines = stdin_str.splitlines() if isinstance(stdin_str, str) and stdin_str else []
     stdin_idx = [0]
+    in_test_case = [False]
 
     def __mash_input(prompt=''):
         if prompt:
@@ -65,6 +352,8 @@ def __mash_run(code_str, mode, stdin_str=''):
             stdin_idx[0] += 1
             stdout_buf.write(val + '\\n')
             return val
+        if interactive_mode and not eof_on_empty and not in_test_case[0]:
+            raise _MashNeedsInput(str(prompt))
         raise EOFError('input() called with no remaining stdin lines. Enter values in the stdin box (one per line) and run again.')
 
     try:
@@ -104,6 +393,7 @@ def __mash_run(code_str, mode, stdin_str=''):
     old_argv = list(sys.argv)
     old_input = builtins.input
     old_unittest_main = unittest.main
+    old_asyncio_run = asyncio.run
 
     user_mod = types.ModuleType('__main__')
     user_mod.__file__ = 'user_script.py'
@@ -114,6 +404,7 @@ def __mash_run(code_str, mode, stdin_str=''):
     sys.modules['__main__'] = user_mod
     sys.argv = ['user_script.py']
     builtins.input = __mash_input
+    asyncio.run = _make_mash_asyncio_run(old_asyncio_run)
 
     try:
         if mode == 'test':
@@ -122,8 +413,38 @@ def __mash_run(code_str, mode, stdin_str=''):
             unittest.main = _noop_unittest_main
 
         try:
+            if rand_seed is not None:
+                import random as _mash_random
+                _mash_random.seed(rand_seed)
             compiled = compile(code_str, 'user_script.py', 'exec')
             exec(compiled, user_mod.__dict__)
+        except _MashNeedsInput as _mi:
+            dur = round((time.perf_counter() - start_total) * 1000, 2)
+            if mode == 'run':
+                return json.dumps({
+                    'success': False,
+                    'needsInput': True,
+                    'inputPrompt': str(_mi),
+                    'inputsConsumed': stdin_idx[0],
+                    'exitCode': 0,
+                    'stdout': stdout_buf.getvalue(),
+                    'stderr': stderr_buf.getvalue(),
+                    'durationMs': dur
+                })
+            return json.dumps({
+                'success': False,
+                'needsInput': True,
+                'inputPrompt': str(_mi),
+                'inputsConsumed': stdin_idx[0],
+                'testsRun': 0,
+                'passed': 0,
+                'failed': 0,
+                'errors': 0,
+                'durationMs': dur,
+                'results': [],
+                'stdout': stdout_buf.getvalue(),
+                'stderr': stderr_buf.getvalue()
+            })
         except AssertionError:
             tb = traceback.format_exc()
             dur = round((time.perf_counter() - start_total) * 1000, 2)
@@ -229,6 +550,7 @@ def __mash_run(code_str, mode, stdin_str=''):
                 'durationMs': round((time.perf_counter() - start_total) * 1000, 2)
             })
 
+        in_test_case[0] = True
         results = []
         tests_run = 0
         passed = 0
@@ -337,6 +659,7 @@ def __mash_run(code_str, mode, stdin_str=''):
         sys.argv = old_argv
         builtins.input = old_input
         unittest.main = old_unittest_main
+        asyncio.run = old_asyncio_run
 `;
 
 const WORKER_BOOTSTRAP_JS = `
@@ -400,6 +723,10 @@ self.onmessage = async function (event) {
   var code = typeof payload.code === 'string' ? payload.code : '';
   var mode = payload.mode === 'run' ? 'run' : 'test';
   var stdinStr = typeof payload.stdin === 'string' ? payload.stdin : '';
+  var stdinLinesJson = typeof payload.stdinLinesJson === 'string' ? payload.stdinLinesJson : '';
+  var interactiveMode = Boolean(payload.interactiveMode);
+  var eofOnEmpty = Boolean(payload.eofOnEmpty);
+  var randSeed = (typeof payload.randSeed === 'number' && isFinite(payload.randSeed)) ? Math.floor(payload.randSeed) : null;
   var tStart = performance.now();
 
   if (payload.warmupOnly) {
@@ -454,8 +781,12 @@ self.onmessage = async function (event) {
     pyodide.globals.set('__mash_user_code__', code);
     pyodide.globals.set('__mash_run_mode__', mode);
     pyodide.globals.set('__mash_user_stdin__', stdinStr);
+    pyodide.globals.set('__mash_user_stdin_lines__', stdinLinesJson);
+    pyodide.globals.set('__mash_interactive__', interactiveMode);
+    pyodide.globals.set('__mash_eof_on_empty__', eofOnEmpty);
+    pyodide.globals.set('__mash_rand_seed__', randSeed);
 
-    var jsonResult = await pyodide.runPythonAsync('__mash_run(__mash_user_code__, __mash_run_mode__, __mash_user_stdin__)');
+    var jsonResult = await pyodide.runPythonAsync('__mash_run(__mash_user_code__, __mash_run_mode__, __mash_user_stdin__, __mash_user_stdin_lines__, __mash_interactive__, __mash_eof_on_empty__, __mash_rand_seed__)');
     self.postMessage({ id: id, ok: true, result: JSON.parse(String(jsonResult)) });
   } catch (err) {
     self.postMessage({
@@ -550,12 +881,20 @@ function buildTimeoutResult<T>(mode: 'run' | 'test', timeoutMs: number, message?
   } as unknown as T;
 }
 
+interface WorkerExecExtras {
+  stdinLinesJson?: string;
+  interactiveMode?: boolean;
+  eofOnEmpty?: boolean;
+  randSeed?: number | null;
+}
+
 function executeInWorker<T>(
   code: string,
   mode: 'run' | 'test',
   timeoutMs: number,
   stdin?: string,
-  onReady?: () => void
+  onReady?: () => void,
+  extras?: WorkerExecExtras
 ): Promise<T> {
   if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
     return Promise.reject(new Error('Web Workers are not supported in this environment.'));
@@ -652,7 +991,16 @@ function executeInWorker<T>(
 
         worker.onmessage = onMessage;
         worker.onerror = onError;
-        worker.postMessage({ id: reqId, code, mode, stdin: stdin || '' });
+        worker.postMessage({
+          id: reqId,
+          code,
+          mode,
+          stdin: stdin || '',
+          stdinLinesJson: extras?.stdinLinesJson || '',
+          interactiveMode: Boolean(extras?.interactiveMode),
+          eofOnEmpty: Boolean(extras?.eofOnEmpty),
+          randSeed: typeof extras?.randSeed === 'number' ? extras.randSeed : null
+        });
       })
   );
 
@@ -664,31 +1012,114 @@ function executeInWorker<T>(
   return task;
 }
 
+function parseInitialStdinLines(stdin?: string): string[] {
+  if (!stdin) return [];
+  const normalized = stdin.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const trimmed = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized;
+  return trimmed.length > 0 ? trimmed.split('\n') : [];
+}
+
+function defaultInteractivePrompt(prompt: string, partialStdout: string): Promise<string | null> {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  const tailLines = (partialStdout || '').trimEnd().split('\n').slice(-4).join('\n').trim();
+  const message = prompt
+    ? (tailLines && tailLines !== prompt.trim() ? `${tailLines}\n\n${prompt}` : prompt)
+    : (tailLines ? `${tailLines}\n\nEnter input for your Python script:` : 'Enter input for your Python script:');
+  return osPrompt({
+    title: 'Python input()',
+    message,
+    placeholder: 'Type value and press Enter...',
+    confirmText: 'Submit',
+    cancelText: 'Cancel (EOF)'
+  });
+}
+
 export async function runPythonScript(
   code: string,
   timeoutMs = 30000,
   stdin?: string,
-  onReady?: () => void
+  onReady?: () => void,
+  options?: PythonRunOptions
 ): Promise<PythonExecResult> {
-  if (typeof code !== 'string' || code.length > 100_000) {
+  const fwVerdict = inspectScriptPayload(code, 'python');
+  if (!fwVerdict.allowed) {
     return {
       success: false,
       exitCode: 1,
       stdout: '',
-      stderr: 'Valid Python code string (max 100KB) is required.',
+      stderr: `Kernel Firewall [${fwVerdict.ruleId || 'KFW-SCR'}]: ${fwVerdict.reason || 'Script payload blocked.'}`,
       durationMs: 0
     };
   }
-  return executeInWorker<PythonExecResult>(code, 'run', timeoutMs, stdin, onReady);
+
+  const canPrompt = options?.interactive !== false && (typeof options?.onInput === 'function' || typeof document !== 'undefined');
+  const promptFn = options?.onInput || defaultInteractivePrompt;
+  const maxInputs = Math.min(Math.max(Number(options?.maxInputs) || 50, 1), 200);
+  const stdinLines = parseInitialStdinLines(stdin);
+  const randSeed = canPrompt ? Math.floor(Math.random() * 0x7fffffff) : null;
+  let eofOnEmpty = false;
+  let readyFired = false;
+
+  const notifyReady = () => {
+    if (readyFired) return;
+    readyFired = true;
+    onReady?.();
+  };
+
+  for (let turn = 0; turn <= maxInputs; turn++) {
+    const res = await executeInWorker<PythonExecResult>(
+      code,
+      'run',
+      timeoutMs,
+      stdin,
+      notifyReady,
+      {
+        stdinLinesJson: stdinLines.length > 0 || turn > 0 ? JSON.stringify(stdinLines) : '',
+        interactiveMode: canPrompt && !eofOnEmpty && turn < maxInputs,
+        eofOnEmpty,
+        randSeed
+      }
+    );
+
+    if (!res.needsInput || !canPrompt) {
+      return res;
+    }
+
+    if (turn >= maxInputs) {
+      return {
+        ...res,
+        needsInput: false,
+        exitCode: 1,
+        stderr: `${res.stderr || ''}EOFError: Stopped after ${maxInputs} interactive input() prompts.\n`
+      };
+    }
+
+    const answer = await promptFn(res.inputPrompt || '', res.stdout || '');
+    if (answer === null) {
+      eofOnEmpty = true;
+    } else {
+      stdinLines.push(answer);
+    }
+  }
+
+  return executeInWorker<PythonExecResult>(code, 'run', timeoutMs, stdin, notifyReady, {
+    stdinLinesJson: JSON.stringify(stdinLines),
+    interactiveMode: false,
+    eofOnEmpty: true,
+    randSeed
+  });
 }
 
 export async function runPythonTests(
   code: string,
   timeoutMs = 30000,
   stdin?: string,
-  onReady?: () => void
+  onReady?: () => void,
+  options?: PythonRunOptions
 ): Promise<PythonTestRunResult> {
-  if (typeof code !== 'string' || code.length > 100_000) {
+  const fwVerdict = inspectScriptPayload(code, 'python');
+  if (!fwVerdict.allowed) {
+    const errText = `Kernel Firewall [${fwVerdict.ruleId || 'KFW-SCR'}]: ${fwVerdict.reason || 'Script payload blocked.'}`;
     return {
       success: false,
       testsRun: 1,
@@ -697,15 +1128,72 @@ export async function runPythonTests(
       errors: 1,
       durationMs: 0,
       results: [{
-        name: 'Input Validation',
-        type: 'runtime_error',
+        name: 'Kernel Firewall Check',
+        type: 'security_error',
         status: 'error',
-        error: 'Valid Python code string (max 100KB) is required.',
+        error: errText,
         durationMs: 0
       }],
       stdout: '',
-      stderr: 'Valid Python code string (max 100KB) is required.'
+      stderr: errText
     };
   }
-  return executeInWorker<PythonTestRunResult>(code, 'test', timeoutMs, stdin, onReady);
+
+  const canPrompt = options?.interactive !== false && (typeof options?.onInput === 'function' || typeof document !== 'undefined');
+  const promptFn = options?.onInput || defaultInteractivePrompt;
+  const maxInputs = Math.min(Math.max(Number(options?.maxInputs) || 50, 1), 200);
+  const stdinLines = parseInitialStdinLines(stdin);
+  const randSeed = canPrompt ? Math.floor(Math.random() * 0x7fffffff) : null;
+  let eofOnEmpty = false;
+  let readyFired = false;
+
+  const notifyReady = () => {
+    if (readyFired) return;
+    readyFired = true;
+    onReady?.();
+  };
+
+  for (let turn = 0; turn <= maxInputs; turn++) {
+    const res = await executeInWorker<PythonTestRunResult>(
+      code,
+      'test',
+      timeoutMs,
+      stdin,
+      notifyReady,
+      {
+        stdinLinesJson: stdinLines.length > 0 || turn > 0 ? JSON.stringify(stdinLines) : '',
+        interactiveMode: canPrompt && !eofOnEmpty && turn < maxInputs,
+        eofOnEmpty,
+        randSeed
+      }
+    );
+
+    if (!res.needsInput || !canPrompt) {
+      return res;
+    }
+
+    if (turn >= maxInputs) {
+      return {
+        ...res,
+        needsInput: false,
+        testsRun: 1,
+        errors: 1,
+        stderr: `${res.stderr || ''}EOFError: Stopped after ${maxInputs} interactive input() prompts.\n`
+      };
+    }
+
+    const answer = await promptFn(res.inputPrompt || '', res.stdout || '');
+    if (answer === null) {
+      eofOnEmpty = true;
+    } else {
+      stdinLines.push(answer);
+    }
+  }
+
+  return executeInWorker<PythonTestRunResult>(code, 'test', timeoutMs, stdin, notifyReady, {
+    stdinLinesJson: JSON.stringify(stdinLines),
+    interactiveMode: false,
+    eofOnEmpty: true,
+    randSeed
+  });
 }

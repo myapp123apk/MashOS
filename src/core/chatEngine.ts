@@ -997,11 +997,12 @@ export class ChatEngine {
               </h4>
               <div class="flex items-center gap-1 shrink-0 ml-1">
                 <span class="text-[10px] text-gray-400 font-mono">${escapeHTML(timeStr)}</span>
+                ${c.id === 'global_mass_chat' ? '' : `
                 <button type="button" data-chat-id="${escapeHTML(c.id)}" onclick="event.stopPropagation(); window.MashChatCtrl.deleteChat(this.dataset.chatId)"
                   title="Delete Chat"
                   class="opacity-0 group-hover:opacity-100 p-1 rounded-md hover:bg-red-100 text-gray-400 hover:text-red-600 transition cursor-pointer">
                   <i data-lucide="trash-2" class="w-3 h-3"></i>
-                </button>
+                </button>`}
               </div>
             </div>
             <div class="flex items-center justify-between mt-0.5">
@@ -1094,6 +1095,11 @@ export class ChatEngine {
         `;
       }
     }
+
+    // Hide delete controls for the protected Global Mass Chat channel
+    const isGlobal = chatId === 'global_mass_chat';
+    document.getElementById('chat-header-delete-btn')?.classList.toggle('hidden', isGlobal);
+    document.getElementById('chat-drawer-delete-wrap')?.classList.toggle('hidden', isGlobal);
 
     // Mark messages as read
     this.markChatAsRead(chatId);
@@ -2062,6 +2068,11 @@ export class ChatEngine {
     const targetId = chatId || this.activeChatId;
     if (!targetId) return;
 
+    if (targetId === 'global_mass_chat') {
+      notifications.add('Protected Channel', 'Global Mass Chat cannot be deleted.', 'warning');
+      return;
+    }
+
     const contact = this.contacts.find((c) => c.id === targetId);
     const displayName = contact?.name || 'this conversation';
 
@@ -2079,16 +2090,7 @@ export class ChatEngine {
     }
     this.saveDeletedTombstones();
     delete this.messages[targetId];
-
-    if (targetId === 'global_mass_chat') {
-      if (contact) {
-        contact.lastMessage = undefined;
-        contact.lastMessageTime = undefined;
-        contact.unreadCount = 0;
-      }
-    } else {
-      this.contacts = this.contacts.filter((c) => c.id !== targetId);
-    }
+    this.contacts = this.contacts.filter((c) => c.id !== targetId);
 
     if (this.activeChatId === targetId) {
       this.activeChatId = null;
@@ -2390,12 +2392,17 @@ export class ChatEngine {
             if (idEl) idEl.innerText = contact.userId;
             if (bio) bio.innerText = contact.bio || 'Available';
             if (email) email.innerText = contact.email || `${contact.userId.toLowerCase()}@mashos.cloud`;
+            document.getElementById('chat-drawer-delete-wrap')?.classList.toggle('hidden', contact.id === 'global_mass_chat');
           }
         }
       },
 
       clearChatHistory: () => {
         if (!this.activeChatId) return;
+        if (this.activeChatId === 'global_mass_chat') {
+          notifications.add('Protected Channel', 'Global Mass Chat history cannot be cleared or deleted.', 'warning');
+          return;
+        }
         const existing = this.messages[this.activeChatId] || [];
         for (const m of existing) {
           if (m?.id) this.deletedMessageIds.add(m.id);

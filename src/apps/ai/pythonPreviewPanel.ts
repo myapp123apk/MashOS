@@ -31,6 +31,7 @@ export function mountPythonPreviewPanel(
   let disposed = false;
   let running = false;
   let runSeq = 0;
+  let cancelPendingInput: (() => void) | null = null;
 
   if (options.autoWarmup !== false) {
     warmupPythonRuntime();
@@ -87,26 +88,22 @@ export function mountPythonPreviewPanel(
   header.appendChild(titleGroup);
   header.appendChild(btnGroup);
 
-  // Collapsible / compact stdin section for interactive input()
-  const stdinBar = document.createElement('div');
-  stdinBar.className = 'shrink-0 px-3 py-1.5 bg-slate-900/50 border-b border-slate-800/90 flex flex-col gap-1';
+  // Collapsible optional batch stdin section (hidden by default so console feels like a real terminal)
+  const stdinDetails = document.createElement('details');
+  stdinDetails.className = 'shrink-0 px-3 py-1 bg-slate-900/50 border-b border-slate-800/90';
 
-  const stdinHead = document.createElement('div');
-  stdinHead.className = 'flex items-center justify-between gap-2';
-
-  const stdinLabel = document.createElement('label');
-  stdinLabel.className = 'text-[10px] font-medium text-slate-400';
-  stdinLabel.textContent = 'stdin (optional — one value per line for input())';
+  const stdinSummary = document.createElement('summary');
+  stdinSummary.className = 'text-[10px] font-medium text-slate-400 hover:text-slate-200 cursor-pointer select-none';
+  stdinSummary.textContent = 'Optional: pre-fill batch stdin (or just type directly in the terminal below)';
 
   const stdinTextarea = document.createElement('textarea');
-  stdinTextarea.rows = 1;
-  stdinTextarea.placeholder = 'Example: Alice\n42';
+  stdinTextarea.rows = 2;
+  stdinTextarea.placeholder = 'Optional — one value per line (e.g. Alice\\n42)';
   stdinTextarea.spellcheck = false;
-  stdinTextarea.className = 'w-full min-h-[28px] max-h-24 px-2 py-1 rounded bg-slate-950 border border-slate-700/80 text-slate-200 placeholder:text-slate-600 font-mono text-[11px] resize-y focus:outline-none focus:border-sky-500';
+  stdinTextarea.className = 'w-full mt-1.5 mb-1 min-h-[34px] max-h-24 px-2 py-1 rounded bg-slate-950 border border-slate-700/80 text-slate-200 placeholder:text-slate-600 font-mono text-[11px] resize-y focus:outline-none focus:border-sky-500';
 
-  stdinHead.appendChild(stdinLabel);
-  stdinBar.appendChild(stdinHead);
-  stdinBar.appendChild(stdinTextarea);
+  stdinDetails.appendChild(stdinSummary);
+  stdinDetails.appendChild(stdinTextarea);
 
   // Main scrollable output / test results area
   const body = document.createElement('div');
@@ -132,7 +129,7 @@ export function mountPythonPreviewPanel(
   setIdleMessage();
 
   wrapper.appendChild(header);
-  wrapper.appendChild(stdinBar);
+  wrapper.appendChild(stdinDetails);
   wrapper.appendChild(body);
   host.appendChild(wrapper);
 
@@ -319,14 +316,114 @@ export function mountPythonPreviewPanel(
       renderLoading(mode, 'running');
     };
 
+    const promptInlineInput = (promptText: string, partialStdout: string, activeSeq: number): Promise<string | null> => {
+      if (disposed || activeSeq !== runSeq) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value: string | null) => {
+          if (settled) return;
+          settled = true;
+          cancelPendingInput = null;
+          resolve(value);
+        };
+        cancelPendingInput = () => finish(null);
+
+        statusBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-600 text-white whitespace-nowrap';
+        statusBadge.textContent = 'AWAITING INPUT';
+
+        body.innerHTML = '';
+        const term = document.createElement('div');
+        term.className = 'p-3.5 rounded-xl bg-black/80 border border-slate-700 font-mono text-[12px] leading-relaxed text-emerald-200 min-h-[160px] flex flex-col justify-between cursor-text';
+
+        const screen = document.createElement('div');
+        screen.className = 'whitespace-pre-wrap break-words';
+
+        const historyText = partialStdout && promptText && partialStdout.endsWith(promptText)
+          ? partialStdout.slice(0, partialStdout.length - promptText.length)
+          : partialStdout;
+        if (historyText) {
+          const histSpan = document.createElement('span');
+          histSpan.textContent = historyText;
+          screen.appendChild(histSpan);
+        }
+
+        const form = document.createElement('form');
+        form.className = 'inline-flex flex-wrap items-baseline gap-0 w-full';
+
+        const promptSpan = document.createElement('span');
+        promptSpan.className = 'text-sky-300 whitespace-pre-wrap';
+        promptSpan.textContent = promptText || '>>> ';
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+        input.placeholder = 'type here & press Enter';
+        input.className = 'flex-1 min-w-[140px] bg-transparent border-0 outline-none text-white caret-emerald-400 font-mono text-[12px] placeholder:text-slate-600 p-0';
+
+        form.appendChild(promptSpan);
+        form.appendChild(input);
+        screen.appendChild(form);
+        term.appendChild(screen);
+
+        const hint = document.createElement('div');
+        hint.className = 'mt-4 pt-2 border-t border-slate-800/90 flex items-center justify-between gap-2 text-[10px] font-sans text-slate-400';
+
+        const hintText = document.createElement('span');
+        hintText.textContent = 'Press Enter to send · Ctrl+D to send EOF';
+
+        const eofBtn = document.createElement('button');
+        eofBtn.type = 'button';
+        eofBtn.className = 'px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[10px] font-medium cursor-pointer transition whitespace-nowrap';
+        eofBtn.textContent = 'Send EOF (Ctrl+D)';
+
+        hint.appendChild(hintText);
+        hint.appendChild(eofBtn);
+        term.appendChild(hint);
+
+        body.appendChild(term);
+
+        term.addEventListener('click', (ev) => {
+          if (ev.target !== eofBtn) {
+            try { input.focus(); } catch { /* ignore */ }
+          }
+        });
+        input.addEventListener('keydown', (ev) => {
+          if (ev.ctrlKey && ev.key.toLowerCase() === 'd') {
+            ev.preventDefault();
+            renderLoading(mode, 'running');
+            finish(null);
+          }
+        });
+        form.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          const val = input.value;
+          renderLoading(mode, 'running');
+          finish(val);
+        });
+        eofBtn.addEventListener('click', () => {
+          renderLoading(mode, 'running');
+          finish(null);
+        });
+
+        setTimeout(() => {
+          try { input.focus(); } catch { /* ignore */ }
+        }, 0);
+      });
+    };
+
     try {
       const stdinVal = stdinTextarea.value || '';
       if (mode === 'test') {
-        const res = await runPythonTests(code, 35000, stdinVal, onReady);
+        const res = await runPythonTests(code, 35000, stdinVal, onReady, {
+          onInput: (promptText, partialStdout) => promptInlineInput(promptText, partialStdout, seq)
+        });
         if (disposed || seq !== runSeq) return;
         renderTestResult(res, Math.round(performance.now() - started));
       } else {
-        const res = await runPythonScript(code, 35000, stdinVal, onReady);
+        const res = await runPythonScript(code, 35000, stdinVal, onReady, {
+          onInput: (promptText, partialStdout) => promptInlineInput(promptText, partialStdout, seq)
+        });
         if (disposed || seq !== runSeq) return;
         renderScriptResult(res, Math.round(performance.now() - started));
       }
@@ -367,6 +464,7 @@ export function mountPythonPreviewPanel(
     dispose() {
       disposed = true;
       runSeq++;
+      try { cancelPendingInput?.(); } catch { /* ignore */ }
     }
   };
 }

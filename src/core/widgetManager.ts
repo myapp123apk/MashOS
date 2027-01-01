@@ -18,6 +18,7 @@ import { notifications } from './notifications.ts';
 import { soundSystem } from './soundSystem.ts';
 import { establishServerProxySession, getFirebaseIdToken } from './firebase.ts';
 import { appChangeTracker } from './appChangeTracker.ts';
+import { isInternalViewerApp } from './hiddenApps.ts';
 import {
   ALL_WIDGET_CATALOG,
   DEFAULT_ENGINE_CONFIG,
@@ -2578,7 +2579,7 @@ export class DesktopWidgetManager {
             replyText = rawText.replace(/\[ACTION:([A-Z0-9_]+):(\{[\s\S]*?\})\]/g, (_m, act, jsonStr) => {
               try {
                 const args = JSON.parse(jsonStr);
-                if (act === 'OPEN_APP' && args?.appId) {
+                if (act === 'OPEN_APP' && args?.appId && !isInternalViewerApp(args.appId)) {
                   (window as any).MashCore?.apps?.open?.(args.appId);
                 }
               } catch {

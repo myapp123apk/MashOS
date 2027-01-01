@@ -13,6 +13,7 @@ import { CLOUD_ATLAS_CHAT_EVENT, userCloudSync } from '../core/userCloudSync.ts'
 import type { AppDefinition, AtlasMessage } from '../core/types.ts';
 import { escapeHTML, isSafeHttpUrl, isSafeImageUrl, refreshIcons } from '../core/utils.ts';
 import { appChangeTracker } from '../core/appChangeTracker.ts';
+import { isInternalViewerApp } from '../core/hiddenApps.ts';
 
 export interface AtlasActionItem {
   type: 'settings' | 'file_created' | 'file_deleted' | 'file_moved' | 'file_copied' | 'code' | 'browse' | 'app_opened' | 'window' | 'process' | 'command' | 'note' | 'system' | 'media' | 'pointer';
@@ -231,20 +232,25 @@ export const ATLAS_APP_MAPPING: Record<string, { id: string; name: string }> = {
 
 export function resolveAtlasAppTarget(nameOrId: string): { id: string; name: string } {
   const raw = (nameOrId || '').toLowerCase().trim();
+  if (!raw || isInternalViewerApp(raw)) {
+    return { id: '', name: '' };
+  }
   const registry = ((window as any).MashCore?.apps?.registry || {}) as Record<string, AppDefinition>;
-  if (raw && registry[raw]) {
+  if (raw && registry[raw] && !isInternalViewerApp(raw)) {
     return { id: raw, name: registry[raw].name };
   }
   if (ATLAS_APP_MAPPING[raw]) {
     const mapped = ATLAS_APP_MAPPING[raw];
+    if (isInternalViewerApp(mapped.id)) return { id: '', name: '' };
     return { id: mapped.id, name: registry[mapped.id]?.name || mapped.name };
   }
   for (const [key, val] of Object.entries(ATLAS_APP_MAPPING)) {
-    if (raw && raw.includes(key)) {
+    if (raw && raw.includes(key) && !isInternalViewerApp(val.id)) {
       return { id: val.id, name: registry[val.id]?.name || val.name };
     }
   }
   for (const appDef of Object.values(registry)) {
+    if (isInternalViewerApp(appDef?.id)) continue;
     if (appDef?.name && appDef.name.toLowerCase().includes(raw) && raw.length >= 2) {
       return { id: appDef.id, name: appDef.name };
     }
@@ -948,6 +954,14 @@ export const AtlasActionEngine = {
 
   openApp(nameOrId: string): AtlasActionItem {
     const { id: appId, name: appName } = resolveAtlasAppTarget(nameOrId);
+    if (!appId || isInternalViewerApp(appId)) {
+      return {
+        type: 'system',
+        icon: 'ban',
+        title: 'App unavailable',
+        details: 'That internal app cannot be launched directly.'
+      };
+    }
 
     (window as any).MashCore?.apps?.open(appId);
 

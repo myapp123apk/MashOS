@@ -11,6 +11,7 @@ export type SecurityEventType =
   | 'ai_quota_exceeded'
   | 'ai_policy_blocked'
   | 'ssrf_blocked'
+  | 'firewall_blocked'
   | 'ws_rejected'
   | 'ws_rate_limited'
   | 'server_error';

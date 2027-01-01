@@ -1,4 +1,6 @@
 import { getFirebaseIdToken } from '../../core/firebase.ts';
+import { getLanguageDef, getPrimaryExtension, normalizeLanguageId } from '../../core/languageRegistry.ts';
+import { executeLocalSql, parseCsvRows } from '../../core/languageTools.ts';
 import { escapeHTML, isSafeHttpUrl } from '../../core/utils.ts';
 
 export type AIAppId = 'gemini' | 'grok' | 'deepseek' | 'metaai';
@@ -253,45 +255,13 @@ export function isPythonLanguage(lang: string): boolean {
 }
 
 export function canPreviewLanguage(lang: string): boolean {
-  return [
-    'html', 'htm', 'svg', 'xml', 'css',
-    'javascript', 'js', 'mjs', 'cjs',
-    'jsx', 'tsx', 'typescript', 'ts',
-    'python', 'py', 'python3', 'py3',
-    'mashscript', 'msh'
-  ].includes((lang || '').toLowerCase());
+  const id = normalizeLanguageId(lang);
+  const mode = getLanguageDef(id).executionMode;
+  return mode !== 'syntax-only';
 }
 
 export function getExtensionForLanguage(lang: string): string {
-  const map: Record<string, string> = {
-    html: 'html',
-    htm: 'html',
-    css: 'css',
-    javascript: 'js',
-    js: 'js',
-    mjs: 'mjs',
-    jsx: 'jsx',
-    typescript: 'ts',
-    ts: 'ts',
-    tsx: 'tsx',
-    python: 'py',
-    py: 'py',
-    json: 'json',
-    svg: 'svg',
-    markdown: 'md',
-    md: 'md',
-    sql: 'sql',
-    bash: 'sh',
-    sh: 'sh',
-    rust: 'rs',
-    go: 'go',
-    java: 'java',
-    cpp: 'cpp',
-    c: 'c',
-    mashscript: 'msh',
-    msh: 'msh'
-  };
-  return map[(lang || '').toLowerCase()] || 'txt';
+  return getPrimaryExtension(lang);
 }
 
 const PREVIEW_ERROR_SHIM = `<script>
@@ -359,9 +329,83 @@ export function buildSandboxedPreviewDoc(code: string, lang: string): string {
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"><\/script><script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"><\/script><script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"><\/script><style>html,body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:#fff;color:#0f172a;line-height:1.5}</style>${PREVIEW_ERROR_SHIM}</head><body><div id="root"></div><script type="text/babel" data-presets="${preset}">const { useState, useEffect, useRef, useMemo, useCallback, useReducer, createContext, useContext } = React;\n${fixedCleaned}\n(function(){var C=typeof __MashExport!=='undefined'?__MashExport:${guessedName ? `(typeof ${guessedName}!=='undefined'?${guessedName}:null)` : 'null'};var r=document.getElementById('root');if(C&&r){ReactDOM.createRoot(r).render(typeof C==='function'?React.createElement(C):C);}else if(r&&!r.innerHTML){r.innerHTML='<p style="color:#64748b;font-size:13px">Export a React component to preview it interactively.</p>';}})();<\/script></body></html>`;
   }
 
-  if (['javascript', 'js', 'mjs', 'cjs', 'typescript', 'ts'].includes(cleanLang)) {
+  if (['typescript', 'ts', 'mts', 'cts'].includes(cleanLang)) {
+    const safeTs = safeScriptClose(
+      code
+        .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+        .replace(/export\s+(default\s+)?(const|let|var|function|class|interface|type|enum)\s+/g, '$2 ')
+        .replace(/export\s+default\s+/g, 'const __MashTsDefault = ')
+    );
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"><\/script><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif}.bar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:#111827;border-bottom:1px solid #1e293b;font-size:12px}.badge{background:#1d4ed8;color:#dbeafe;padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;margin-left:6px}.bar button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer}.bar button.sec{background:#1f2937;color:#cbd5e1;margin-left:6px}#app{padding:14px;background:#fff;color:#0f172a;min-height:90px;border-bottom:1px solid #1e293b}#console{flex:1;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;white-space:pre-wrap}.log{color:#e2e8f0}.warn{color:#fde047}.err{color:#fca5a5}.info{color:#7dd3fc}</style>${PREVIEW_ERROR_SHIM}</head><body><div class="bar"><span>TypeScript Playground<span class="badge">Babel TS</span></span><div><button id="run-btn" type="button">Run</button><button id="clr-btn" class="sec" type="button">Clear</button></div></div><div id="app"></div><div id="console"></div><script>(function(){var out=document.getElementById('console');var app=document.getElementById('app');function fmt(a){if(typeof a==='object'&&a!==null){try{return JSON.stringify(a,null,2);}catch(e){return String(a);}}return String(a);}function write(cls,args){var d=document.createElement('div');d.className=cls;d.textContent=Array.prototype.slice.call(args).map(fmt).join(' ');out.appendChild(d);out.scrollTop=out.scrollHeight;}console.log=function(){write('log',arguments);};console.info=function(){write('info',arguments);};console.warn=function(){write('warn',arguments);};console.error=function(){write('err',arguments);};window.__mashTsSource=${JSON.stringify(safeTs)};function run(){out.innerHTML='';app.innerHTML='';try{if(!window.Babel){write('warn',['Babel transpiler failed to load from CDN. Check network connectivity.']);return;}var compiled=window.Babel.transform(window.__mashTsSource,{presets:['typescript'],filename:'playground.ts'}).code;new Function(compiled)();}catch(e){write('err',[e&&e.stack?e.stack:String(e)]);}}document.getElementById('run-btn').onclick=run;document.getElementById('clr-btn').onclick=function(){out.innerHTML='';};run();})();<\/script></body></html>`;
+  }
+
+  if (['javascript', 'js', 'mjs', 'cjs'].includes(cleanLang)) {
     const safeJs = safeScriptClose(code);
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif}.bar{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:#111827;border-bottom:1px solid #1e293b;font-size:12px}.bar button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer}.bar button.sec{background:#1f2937;color:#cbd5e1;margin-left:6px}#app{padding:14px;background:#fff;color:#0f172a;min-height:120px;border-bottom:1px solid #1e293b}#console{flex:1;padding:10px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;white-space:pre-wrap}.log{color:#e2e8f0}.warn{color:#fde047}.err{color:#fca5a5}.info{color:#7dd3fc}</style>${PREVIEW_ERROR_SHIM}</head><body><div class="bar"><span>Interactive ${cleanLang.toUpperCase()} Playground</span><div><button id="run-btn" type="button">Run</button><button id="clr-btn" class="sec" type="button">Clear</button></div></div><div id="app"></div><div id="console"></div><script>(function(){var out=document.getElementById('console');var app=document.getElementById('app');function fmt(a){if(typeof a==='object'&&a!==null){try{return JSON.stringify(a,null,2);}catch(e){return String(a);}}return String(a);}function write(cls,args){var d=document.createElement('div');d.className=cls;d.textContent=Array.prototype.slice.call(args).map(fmt).join(' ');out.appendChild(d);out.scrollTop=out.scrollHeight;}console.log=function(){write('log',arguments);};console.info=function(){write('info',arguments);};console.warn=function(){write('warn',arguments);};console.error=function(){write('err',arguments);};function run(){out.innerHTML='';app.innerHTML='';try{(function(){${safeJs}\n})();}catch(e){write('err',[e&&e.stack?e.stack:String(e)]);}}document.getElementById('run-btn').onclick=run;document.getElementById('clr-btn').onclick=function(){out.innerHTML='';};run();})();<\/script></body></html>`;
+  }
+
+  if (cleanLang === 'json' || cleanLang === 'jsonc') {
+    const encoded = safeScriptClose(JSON.stringify(code));
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#0b1120;color:#e2e8f0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#111827;border-bottom:1px solid #1e293b;position:sticky;top:0}.badge{padding:2px 8px;border-radius:999px;font-size:10px;font-weight:700}.ok{background:#065f46;color:#a7f3d0}.err{background:#7f1d1d;color:#fecaca}input{flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 8px;font:11px system-ui,sans-serif;outline:none}pre{margin:0;padding:12px;overflow:auto;white-space:pre-wrap;word-break:break-word}.node{margin-left:14px;border-left:1px solid #1e293b;padding-left:8px}.k{color:#7dd3fc}.s{color:#86efac}.n{color:#fcd34d}.b{color:#f472b6}.null{color:#94a3b8}summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary::before{content:'▾ ';color:#64748b}details:not([open])>summary::before{content:'▸ '}.tree{padding:12px}</style></head><body><div class="bar"><span id="badge" class="badge">JSON</span><input id="q" placeholder="Filter keys or values..." /></div><div id="root" class="tree"></div><script>(function(){var raw=${encoded};var badge=document.getElementById('badge');var root=document.getElementById('root');var data;try{data=JSON.parse(raw);badge.textContent='VALID JSON';badge.className='badge ok';}catch(e){badge.textContent='INVALID JSON';badge.className='badge err';var pre=document.createElement('pre');pre.style.color='#fca5a5';pre.textContent=e.message;root.appendChild(pre);return;}function render(val,key,filter){var isObj=val&&typeof val==='object';var txt=key!==null?String(key):'';if(!isObj){var row=document.createElement('div');var s=JSON.stringify(val);if(filter&&(txt+' '+s).toLowerCase().indexOf(filter)===-1)return null;if(key!==null){var ks=document.createElement('span');ks.className='k';ks.textContent=JSON.stringify(key)+': ';row.appendChild(ks);}var vs=document.createElement('span');vs.className=val===null?'null':typeof val==='string'?'s':typeof val==='number'?'n':'b';vs.textContent=s;row.appendChild(vs);return row;}var entries=Array.isArray(val)?val.map(function(v,i){return[String(i),v];}):Object.keys(val).map(function(k){return[k,val[k]];});var det=document.createElement('details');det.open=true;var sum=document.createElement('summary');if(key!==null){var k2=document.createElement('span');k2.className='k';k2.textContent=JSON.stringify(key)+': ';sum.appendChild(k2);}sum.appendChild(document.createTextNode(Array.isArray(val)?'Array('+entries.length+')':'Object('+entries.length+')'));det.appendChild(sum);var wrap=document.createElement('div');wrap.className='node';var kept=0;entries.forEach(function(e){var child=render(e[1],e[0],filter);if(child){wrap.appendChild(child);kept++;}});if(filter&&kept===0&&txt.toLowerCase().indexOf(filter)===-1)return null;det.appendChild(wrap);return det;}function draw(){root.innerHTML='';var f=document.getElementById('q').value.trim().toLowerCase();var n=render(data,null,f);if(n)root.appendChild(n);else root.textContent='No matching keys or values.';}document.getElementById('q').oninput=draw;draw();})();<\/script></body></html>`;
+  }
+
+  if (cleanLang === 'csv' || cleanLang === 'tsv') {
+    const delim = cleanLang === 'tsv' ? '\t' : ',';
+    const parsed = parseCsvRows(code, delim);
+    const payload = safeScriptClose(JSON.stringify(parsed));
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#0b1120;color:#e2e8f0;font:12px system-ui,-apple-system,sans-serif}.bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#111827;border-bottom:1px solid #1e293b;position:sticky;top:0}input{flex:1;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 8px;font-size:12px;outline:none}.meta{font-size:11px;color:#94a3b8;white-space:nowrap}.wrap{overflow:auto}table{width:100%;border-collapse:collapse}th,td{padding:7px 10px;border-bottom:1px solid #1e293b;text-align:left;white-space:nowrap}th{background:#0f172a;color:#7dd3fc;font-weight:600;cursor:pointer;position:sticky;top:0}tr:hover td{background:#111827}</style></head><body><div class="bar"><input id="q" placeholder="Filter rows..." /><span id="meta" class="meta"></span></div><div class="wrap"><table><thead id="hd"></thead><tbody id="bd"></tbody></table></div><script>(function(){var d=${payload};var sortCol=-1,asc=true;function draw(){var q=document.getElementById('q').value.trim().toLowerCase();var rows=d.rows.filter(function(r){return !q||r.some(function(c){return String(c).toLowerCase().indexOf(q)!==-1;});});if(sortCol>=0){rows=rows.slice().sort(function(a,b){var av=a[sortCol]||'',bv=b[sortCol]||'';var na=Number(av),nb=Number(bv);if(!isNaN(na)&&!isNaN(nb)&&av!==''&&bv!=='')return asc?na-nb:nb-na;return asc?String(av).localeCompare(String(bv)):String(bv).localeCompare(String(av));});}document.getElementById('meta').textContent=rows.length+' / '+d.rows.length+' rows';var hd=document.getElementById('hd');hd.innerHTML='';var htr=document.createElement('tr');d.headers.forEach(function(h,idx){var th=document.createElement('th');th.textContent=h+(sortCol===idx?(asc?' ▲':' ▼'):'');th.onclick=function(){if(sortCol===idx)asc=!asc;else{sortCol=idx;asc=true;}draw();};htr.appendChild(th);});hd.appendChild(htr);var bd=document.getElementById('bd');bd.innerHTML='';rows.forEach(function(r){var tr=document.createElement('tr');d.headers.forEach(function(_,i){var td=document.createElement('td');td.textContent=r[i]!==undefined?r[i]:'';tr.appendChild(td);});bd.appendChild(tr);});}document.getElementById('q').oninput=draw;draw();})();<\/script></body></html>`;
+  }
+
+  if (cleanLang === 'sql') {
+    const exec = executeLocalSql(code);
+    const blocks = exec.results
+      .map((r) => {
+        const badgeClass = r.error ? 'err' : r.kind === 'QUERY' ? 'qry' : 'ok';
+        let body = `<div class="msg ${r.error ? 'errtxt' : ''}">${escapeHTML(r.message)}</div>`;
+        if (r.columns && r.rows) {
+          const head = r.columns.map((c) => `<th>${escapeHTML(c)}</th>`).join('');
+          const rows = r.rows
+            .map(
+              (row) =>
+                `<tr>${r.columns!
+                  .map((c) => `<td>${escapeHTML(row[c] === null ? 'NULL' : String(row[c]))}</td>`)
+                  .join('')}</tr>`
+            )
+            .join('');
+          body += `<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="${r.columns.length}" class="empty">0 rows</td></tr>`}</tbody></table></div>`;
+        }
+        return `<div class="card"><div class="head"><span class="badge ${badgeClass}">${escapeHTML(r.kind)}</span><code>${escapeHTML(r.statement)}</code></div>${body}</div>`;
+      })
+      .join('');
+    const tblList = Object.entries(exec.tables)
+      .map(([n, info]) => `<span class="chip">${escapeHTML(n)} (${info.rowCount} rows)</span>`)
+      .join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;padding:12px;background:#0b1120;color:#e2e8f0;font:12px/1.45 system-ui,-apple-system,sans-serif}.top{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #1e293b}.chip{background:#1e293b;color:#7dd3fc;padding:2px 8px;border-radius:999px;font:11px ui-monospace,monospace}.card{background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px;margin-bottom:10px}.head{display:flex;gap:8px;align-items:flex-start;margin-bottom:6px}.head code{font:11px ui-monospace,monospace;color:#cbd5e1;white-space:pre-wrap;word-break:break-word}.badge{padding:2px 6px;border-radius:5px;font-size:10px;font-weight:700;shrink:0}.ok{background:#065f46;color:#a7f3d0}.qry{background:#1d4ed8;color:#dbeafe}.err{background:#7f1d1d;color:#fecaca}.msg{font-size:11px;color:#94a3b8;margin-bottom:6px}.errtxt{color:#fca5a5}.tw{overflow:auto}table{width:100%;border-collapse:collapse;font:11px ui-monospace,monospace}th,td{padding:5px 8px;border:1px solid #1e293b;text-align:left}th{background:#111827;color:#7dd3fc}.empty{color:#64748b;font-style:italic}</style></head><body><div class="top"><strong>Local In-Memory SQL Results</strong>${tblList || '<span style="color:#64748b;font-size:11px">No tables created yet.</span>'}</div>${blocks || '<p style="color:#64748b">Add SQL statements to run locally.</p>'}</body></html>`;
+  }
+
+  if (['yaml', 'yml', 'toml', 'ini', 'env', 'dotenv', 'conf'].includes(cleanLang)) {
+    const formattedLines = (code || '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => {
+        const esc = escapeHTML(line);
+        const tr = line.trim();
+        if (!tr) return '<div class="ln">&nbsp;</div>';
+        if (tr.startsWith('#') || tr.startsWith(';')) return `<div class="ln cm">${esc}</div>`;
+        if (tr.startsWith('[') && tr.endsWith(']')) return `<div class="ln sec">${esc}</div>`;
+        const kv = line.match(/^(\s*)([A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*)$/);
+        if (kv) {
+          return `<div class="ln">${escapeHTML(kv[1])}<span class="k">${escapeHTML(kv[2])}</span><span class="op">${escapeHTML(kv[3])}</span><span class="v">${escapeHTML(kv[4])}</span></div>`;
+        }
+        return `<div class="ln">${esc}</div>`;
+      })
+      .join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:12px;background:#0b1120;color:#e2e8f0;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}.title{font:700 11px system-ui,sans-serif;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #1e293b}.ln{white-space:pre-wrap;word-break:break-word}.cm{color:#64748b;font-style:italic}.sec{color:#fbbf24;font-weight:700;margin-top:6px}.k{color:#7dd3fc}.op{color:#64748b}.v{color:#86efac}</style></head><body><div class="title">${escapeHTML(cleanLang.toUpperCase())} Structured View</div>${formattedLines}</body></html>`;
+  }
+
+  if (cleanLang === 'markdown' || cleanLang === 'md' || cleanLang === 'mdx') {
+    const rendered = renderSafeMarkdown(code, 'gemini', 'preview', 'Copy').html;
+    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:20px;background:#0f172a;color:#e2e8f0;font:13px/1.6 system-ui,-apple-system,sans-serif}h1,h2,h3{color:#f8fafc;margin:1em 0 .4em}pre{background:#020617;border:1px solid #1e293b;border-radius:8px;padding:10px;overflow:auto;font:12px ui-monospace,monospace}code{background:#1e293b;color:#fcd34d;padding:1px 5px;border-radius:4px;font:12px ui-monospace,monospace}.mai-code-head{display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin-bottom:4px}.mai-code-actions{display:none}blockquote{border-left:3px solid #38bdf8;margin:8px 0;padding-left:12px;color:#94a3b8}a{color:#38bdf8}</style></head><body>${rendered}</body></html>`;
   }
 
   if (/<!doctype|<html/i.test(code)) {

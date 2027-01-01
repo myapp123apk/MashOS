@@ -86,7 +86,8 @@ function buildSystemInstruction(
 ): string {
   const parts: string[] = [
     `You are Gemini (powered directly by "${model}") inside MashOS.`,
-    'Respond clearly, helpfully, and accurately using clean Markdown when appropriate.'
+    'Respond clearly, helpfully, and accurately using clean Markdown when appropriate.',
+    'Important boundary: You are a standalone chat workspace with NO access to or control over the user\'s desktop, windows, files, apps, settings, mouse, or keyboard. Never claim to perform OS actions and never emit [ACTION:...] tags. If the user asks to control the desktop, direct them to ATLAS AI or ATLAS Voice.'
   ];
   if (canvasMode) {
     parts.push(
