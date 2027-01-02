@@ -1,7 +1,6 @@
 import { filesystem } from '../core/filesystem.ts';
 import { openFileInApp, getFileAssociation } from '../core/fileAssociations.ts';
 import { osConfirm, osPrompt } from '../core/osDialog.ts';
-import { isInternalViewerApp } from '../core/hiddenApps.ts';
 import type { AppDefinition, VNode } from '../core/types.ts';
 import { escapeHTML, formatBytes, refreshIcons } from '../core/utils.ts';
 import {
@@ -1784,14 +1783,11 @@ export const filesApp: AppDefinition = {
     const safePath = escapeHTML(path);
 
     let openWithHtml = '';
-    const visibleOpenWithIds = !isDir && assoc
-      ? assoc.compatibleAppIds.filter(appId => !isInternalViewerApp(appId))
-      : [];
-    if (visibleOpenWithIds.length > 0) {
+    if (!isDir && assoc && assoc.compatibleAppIds.length > 1) {
       openWithHtml = `
         <div class="border-t border-gray-100 my-1"></div>
         <div class="px-3 py-1 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Open With</div>
-        ${visibleOpenWithIds.map(appId => `
+        ${assoc.compatibleAppIds.map(appId => `
           <button data-path="${safePath}" data-app-id="${escapeHTML(appId)}"
             onclick="window.MashFilesUI.openWith(this.dataset.path, this.dataset.appId)"
             class="w-full text-left px-3 py-1.5 hover:bg-blue-50 hover:text-blue-600 transition flex items-center space-x-2 cursor-pointer">
